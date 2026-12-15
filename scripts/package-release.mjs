@@ -97,7 +97,8 @@ function runtimeFiles(app) {
 
 function dependencies(app) {
   // npm ci establishes the lockfile tree. Use only its production packages and explicitly fill in target sharp.
-  const selected = new Set(['node_modules/@types/trusted-types', 'node_modules/tslib']);
+  // tslib belongs to the optional WebAssembly fallback. These builds ship native sharp.
+  const selected = new Set(['node_modules/@types/trusted-types']);
   for (const [name, entry] of Object.entries(lock)) {
     if (name && !entry.dev && !entry.optional && !name.startsWith('node_modules/@anthropic-ai/')) selected.add(name);
   }
