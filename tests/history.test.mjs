@@ -119,7 +119,7 @@ test('history HTTP requires token and same origin; import and preview routes rou
 
 test('workbench native import inherits project folders and keeps per-surface provenance through backup', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'starport-native-project-'));
-  const hub = createHub({port: 0, dataDir, historyConnect: fixtureHistoryConnect()});
+  const hub = createHub({port: 0, dataDir, registry, historyConnect: fixtureHistoryConnect()});
   const base = 'http://127.0.0.1:' + await hub.listen();
   t.after(() => hub.close());
   const headers = {'X-Hub-Token': hub.token, 'Content-Type': 'application/json'};
