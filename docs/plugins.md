@@ -50,7 +50,7 @@ Disable a plugin to stop it while keeping its code available. Uninstall it to re
 
 ## Share a plugin
 
-Add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin’s GitHub repository. Then post in **插件分享** (Plugin Showcase) on [StarPort Discussions](https://github.com/dacapo468/StarPort/discussions). Tell people what the plugin does and include the following details.
+Add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin’s GitHub repository. Then post in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) on GitHub Discussions. Tell people what the plugin does and include the following details.
 
 - Link to the source and the release you tested. Specify the StarPort version and operating system you used.
 - Name the `.mjs` file to import and explain how to install any dependencies or assets.

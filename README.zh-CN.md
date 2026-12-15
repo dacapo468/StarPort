@@ -21,7 +21,7 @@
 
 ## 社区插件
 
-想自己写插件，或导入别人做的插件？可以从[插件指南](docs/zh-CN/plugins.md)开始。欢迎在 [GitHub Discussions](https://github.com/dacapo468/StarPort/discussions) 的「插件分享」分类展示作品，给你的插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签，方便大家找到。插件以本机账号权限运行，启用前请先检查代码。
+想自己写插件，或导入别人做的插件？可以从[插件指南](docs/zh-CN/plugins.md)开始。欢迎在 [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) 展示作品，给你的插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签，方便大家找到。插件以本机账号权限运行，启用前请先检查代码。
 
 ## 接入工具
 

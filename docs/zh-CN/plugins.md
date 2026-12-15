@@ -50,7 +50,7 @@ export function apply(ctx) {
 
 ## 分享插件
 
-给你的 GitHub 插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签，方便大家找到。欢迎到[星港讨论区](https://github.com/dacapo468/StarPort/discussions)的「插件分享」分类发帖，介绍插件能做什么。建议附上以下信息。
+给你的 GitHub 插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签，方便大家找到。欢迎到 [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) 发帖，介绍插件能做什么。建议附上以下信息。
 
 - 源码和测试过的版本链接，以及测试时使用的星港版本和操作系统。
 - 要导入的 `.mjs` 文件名，以及额外依赖或资源的安装方法。

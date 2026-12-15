@@ -21,7 +21,7 @@ When available, download the **Windows x64** setup from [Releases](https://githu
 
 ## Community plugins
 
-Follow the [plugin guide](docs/plugins.md) to build or import a plugin. Share yours in **插件分享** (Plugin Showcase) on [GitHub Discussions](https://github.com/dacapo468/StarPort/discussions) and add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin repository. Plugins run with your local account’s permissions. Review the code before enabling one.
+Follow the [plugin guide](docs/plugins.md) to build or import a plugin. Share yours in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) on GitHub Discussions and add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin repository. Plugins run with your local account’s permissions. Review the code before enabling one.
 
 ## Tool connections
 
