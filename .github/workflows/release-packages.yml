@@ -2,42 +2,82 @@ name: Release packages
 
 on:
   workflow_dispatch:
+    inputs:
+      stage:
+        description: Upload verified packages to the matching draft release
+        type: boolean
+        default: false
+      platform:
+        type: choice
+        options: [all, win-x64, linux-x64, darwin-arm64, darwin-x64]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   package:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            platform: darwin-arm64
-          - runner: macos-15-intel
-            platform: darwin-x64
-          - runner: ubuntu-24.04
-            platform: linux-x64
-    runs-on: ${{ matrix.runner }}
+        platform: ${{ fromJSON(inputs.platform == 'all' && '["linux-x64","win-x64","darwin-arm64","darwin-x64"]' || format('["{0}"]', inputs.platform)) }}
+    runs-on: ${{ matrix.platform == 'win-x64' && 'windows-2025' || matrix.platform == 'linux-x64' && 'ubuntu-24.04' || matrix.platform == 'darwin-x64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 30
+    env:
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24.24.0
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Build both releases
-        env:
-          PLATFORM: ${{ matrix.platform }}
+      - name: Build and verify Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          npm run package -- --platform "$PLATFORM" --version 0.3.0-rc.1
-          npm run package -- --platform "$PLATFORM" --version 0.3.0-rc.2
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $file
+          if ((Get-FileHash $file).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') { throw 'Inno Setup checksum mismatch' }
+          $proc = Start-Process -FilePath $file -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$env:RUNNER_TEMP\Inno") -Wait -PassThru -WindowStyle Hidden
+          if ($proc.ExitCode) { throw 'Inno Setup installation failed' }
+          $env:STARPORT_ISCC = "$env:RUNNER_TEMP\Inno\ISCC.exe"
+          node scripts/package-release.mjs --platform win-x64
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/release/windows-drill.ps1 -CandidateVersion $version -NoScreenshot
       - name: Verify install, upgrade, recovery and uninstall
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: sh scripts/release/unix-drill.sh "$PLATFORM"
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm run package -- --platform "$PLATFORM" --version "$version-drill.1"
+          npm run package -- --platform "$PLATFORM"
+          sh scripts/release/unix-drill.sh "$PLATFORM" "$version-drill.1" "$version"
+      - name: Check package digest
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          cd output/release/dist
+          node -e 'const fs=require("node:fs"),crypto=require("node:crypto");const [hash,name]=fs.readFileSync(process.argv[1],"utf8").trim().split("  "); if(crypto.createHash("sha256").update(fs.readFileSync(name)).digest("hex")!==hash)process.exit(1); console.log(hash,name)' StarPort-"$version"-"$PLATFORM"*.sha256
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
           name: StarPort-${{ matrix.platform }}
-          path: output/release/dist/*
+          path: output/release/dist/StarPort-${{ env.VERSION }}-${{ matrix.platform }}*
+          compression-level: 0
           if-no-files-found: error
+      - name: Attach to matching draft only
+        if: inputs.stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="v$VERSION"
+          test "$(gh release view "$tag" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
+          gh release upload "$tag" output/release/dist/StarPort-"$VERSION"-"$PLATFORM"*
