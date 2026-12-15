@@ -1,0 +1,5993 @@
+{
+  "assets": [
+    {
+      "id": "xiaofeiyu_tietie_c1",
+      "name": "xiaofeiyu · 贴贴 C1",
+      "category": "character",
+      "file": "xiaofeiyu_tietie_c1.png",
+      "width": 806,
+      "height": 960,
+      "recommendedHeightPx": 144.0441,
+      "anchorX": 0.427002,
+      "anchorY": 0.981725,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3657,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 443,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_tietie_c1.webp",
+      "pngVersion": "00c69ae0cae1c7d2",
+      "webpVersion": "6744f6d2a462cd7b"
+    },
+    {
+      "id": "xiaofeiyu_tietie_c2",
+      "name": "xiaofeiyu · 贴贴 C2",
+      "category": "character",
+      "file": "xiaofeiyu_tietie_c2.png",
+      "width": 859,
+      "height": 960,
+      "recommendedHeightPx": 142.7906,
+      "anchorX": 0.429023,
+      "anchorY": 0.979638,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4039,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 487,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_tietie_c2.webp",
+      "pngVersion": "06dc654f823690af",
+      "webpVersion": "46d08aa3f2e2108c"
+    },
+    {
+      "id": "claude_tietie_c1",
+      "name": "claude · 贴贴 C1",
+      "category": "character",
+      "file": "claude_tietie_c1.png",
+      "width": 811,
+      "height": 960,
+      "recommendedHeightPx": 134.387,
+      "anchorX": 0.442138,
+      "anchorY": 0.99403,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3014,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_tietie_c1.webp",
+      "pngVersion": "cb59eff271a0a733",
+      "webpVersion": "fe6ed6dead91ebf8"
+    },
+    {
+      "id": "claude_tietie_c2",
+      "name": "claude · 贴贴 C2",
+      "category": "character",
+      "file": "claude_tietie_c2.png",
+      "width": 822,
+      "height": 960,
+      "recommendedHeightPx": 134.3886,
+      "anchorX": 0.422842,
+      "anchorY": 0.99403,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3101,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_tietie_c2.webp",
+      "pngVersion": "10225c638e88e271",
+      "webpVersion": "0449b803b5df49ce"
+    },
+    {
+      "id": "gpt_tietie_c1",
+      "name": "gpt · 贴贴 C1",
+      "category": "character",
+      "file": "gpt_tietie_c1.png",
+      "width": 793,
+      "height": 960,
+      "recommendedHeightPx": 150.3918,
+      "anchorX": 0.422764,
+      "anchorY": 0.994776,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3772,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_tietie_c1.webp",
+      "pngVersion": "38fa4f060c374d06",
+      "webpVersion": "8e363a30802c567f"
+    },
+    {
+      "id": "gpt_tietie_c2",
+      "name": "gpt · 贴贴 C2",
+      "category": "character",
+      "file": "gpt_tietie_c2.png",
+      "width": 731,
+      "height": 960,
+      "recommendedHeightPx": 152.3212,
+      "anchorX": 0.365033,
+      "anchorY": 0.99403,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3709,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_tietie_c2.webp",
+      "pngVersion": "bde048b4b4c01da3",
+      "webpVersion": "a765aff138b996cb"
+    },
+    {
+      "id": "gemini_tietie_c1",
+      "name": "gemini · 贴贴 C1",
+      "category": "character",
+      "file": "gemini_tietie_c1.png",
+      "width": 765,
+      "height": 960,
+      "recommendedHeightPx": 151.4145,
+      "anchorX": 0.440075,
+      "anchorY": 0.994776,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3607,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_tietie_c1.webp",
+      "pngVersion": "fcf0c666b419b66e",
+      "webpVersion": "c4e1e9773acdb2e3"
+    },
+    {
+      "id": "gemini_tietie_c2",
+      "name": "gemini · 贴贴 C2",
+      "category": "character",
+      "file": "gemini_tietie_c2.png",
+      "width": 785,
+      "height": 960,
+      "recommendedHeightPx": 147.8932,
+      "anchorX": 0.437044,
+      "anchorY": 0.994776,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.36,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_tietie_c2.webp",
+      "pngVersion": "48fde355cdc47e7c",
+      "webpVersion": "1db9301546074358"
+    },
+    {
+      "id": "kimi_tietie_c1",
+      "name": "kimi · 贴贴 C1",
+      "category": "character",
+      "file": "kimi_tietie_c1.png",
+      "width": 790,
+      "height": 960,
+      "recommendedHeightPx": 143.8671,
+      "anchorX": 0.42823,
+      "anchorY": 0.994012,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3096,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_tietie_c1.webp",
+      "pngVersion": "a489dcf1e5893be1",
+      "webpVersion": "52505202d4d2f1d7"
+    },
+    {
+      "id": "kimi_tietie_c2",
+      "name": "kimi · 贴贴 C2",
+      "category": "character",
+      "file": "kimi_tietie_c2.png",
+      "width": 790,
+      "height": 960,
+      "recommendedHeightPx": 143.5275,
+      "anchorX": 0.446097,
+      "anchorY": 0.993502,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2971,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_tietie_c2.webp",
+      "pngVersion": "08be741ef7174fcf",
+      "webpVersion": "b8195c5b1e28c8d0"
+    },
+    {
+      "id": "glm_tietie_c1",
+      "name": "glm · 贴贴 C1",
+      "category": "character",
+      "file": "glm_tietie_c1.png",
+      "width": 787,
+      "height": 960,
+      "recommendedHeightPx": 143.5701,
+      "anchorX": 0.426147,
+      "anchorY": 0.994737,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3234,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_tietie_c1.webp",
+      "pngVersion": "af5ef622dea55084",
+      "webpVersion": "8b51e26dde3f3f26"
+    },
+    {
+      "id": "glm_tietie_c2",
+      "name": "glm · 贴贴 C2",
+      "category": "character",
+      "file": "glm_tietie_c2.png",
+      "width": 790,
+      "height": 960,
+      "recommendedHeightPx": 144.3428,
+      "anchorX": 0.42776,
+      "anchorY": 0.994656,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3261,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_tietie_c2.webp",
+      "pngVersion": "fb258120f0bc4b58",
+      "webpVersion": "36c6b49d75151435"
+    },
+    {
+      "id": "qwen_tietie_c1",
+      "name": "qwen · 贴贴 C1",
+      "category": "character",
+      "file": "qwen_tietie_c1.png",
+      "width": 784,
+      "height": 960,
+      "recommendedHeightPx": 140.3419,
+      "anchorX": 0.436526,
+      "anchorY": 0.994386,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2969,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_tietie_c1.webp",
+      "pngVersion": "05dc471ed8b023e2",
+      "webpVersion": "1b77ba1498712f06"
+    },
+    {
+      "id": "qwen_tietie_c2",
+      "name": "qwen · 贴贴 C2",
+      "category": "character",
+      "file": "qwen_tietie_c2.png",
+      "width": 816,
+      "height": 960,
+      "recommendedHeightPx": 139.3656,
+      "anchorX": 0.424339,
+      "anchorY": 0.993411,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.306,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_tietie_c2.webp",
+      "pngVersion": "1e4b8032d34de71c",
+      "webpVersion": "3f9ee07560541c23"
+    },
+    {
+      "id": "grok_tietie_c1",
+      "name": "grok · 贴贴 C1",
+      "category": "character",
+      "file": "grok_tietie_c1.png",
+      "width": 836,
+      "height": 960,
+      "recommendedHeightPx": 147.282,
+      "anchorX": 0.423843,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3302,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_tietie_c1.webp",
+      "pngVersion": "af0f30d2148ff3c2",
+      "webpVersion": "2cd73961ecfd388d"
+    },
+    {
+      "id": "grok_tietie_c2",
+      "name": "grok · 贴贴 C2",
+      "category": "character",
+      "file": "grok_tietie_c2.png",
+      "width": 868,
+      "height": 960,
+      "recommendedHeightPx": 146.1937,
+      "anchorX": 0.41123,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3265,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_tietie_c2.webp",
+      "pngVersion": "b3de7effb1fec133",
+      "webpVersion": "284bbb8c9c35e85c"
+    },
+    {
+      "id": "hunyuan_tietie_c1",
+      "name": "hunyuan · 贴贴 C1",
+      "category": "character",
+      "file": "hunyuan_tietie_c1.png",
+      "width": 873,
+      "height": 960,
+      "recommendedHeightPx": 149.5079,
+      "anchorX": 0.358388,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3774,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_tietie_c1.webp",
+      "pngVersion": "b444439196b39302",
+      "webpVersion": "fb7995d968810f75"
+    },
+    {
+      "id": "hunyuan_tietie_c2",
+      "name": "hunyuan · 贴贴 C2",
+      "category": "character",
+      "file": "hunyuan_tietie_c2.png",
+      "width": 888,
+      "height": 960,
+      "recommendedHeightPx": 148.6338,
+      "anchorX": 0.378027,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3788,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_tietie_c2.webp",
+      "pngVersion": "704322a57fa61f5a",
+      "webpVersion": "0091a83b39204cde"
+    },
+    {
+      "id": "minimax_tietie_c1",
+      "name": "minimax · 贴贴 C1",
+      "category": "character",
+      "file": "minimax_tietie_c1.png",
+      "width": 724,
+      "height": 960,
+      "recommendedHeightPx": 141.5455,
+      "anchorX": 0.49048,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2888,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_tietie_c1.webp",
+      "pngVersion": "c43cf0efeb22bd7f",
+      "webpVersion": "60e6b53a718bb767"
+    },
+    {
+      "id": "minimax_tietie_c2",
+      "name": "minimax · 贴贴 C2",
+      "category": "character",
+      "file": "minimax_tietie_c2.png",
+      "width": 736,
+      "height": 960,
+      "recommendedHeightPx": 140.098,
+      "anchorX": 0.500243,
+      "anchorY": 0.993284,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2993,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_tietie_c2.webp",
+      "pngVersion": "0dd7481019f5e7cc",
+      "webpVersion": "fb37ee2cf7e3a690"
+    },
+    {
+      "id": "xiaofeiyu_idle",
+      "name": "小肥鱼 · 站立",
+      "category": "character",
+      "file": "xiaofeiyu_idle.png",
+      "width": 721,
+      "height": 960,
+      "recommendedHeightPx": 132,
+      "anchorX": 0.38531,
+      "anchorY": 0.98078,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4594,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle.webp",
+      "webpVersion": "b728ba2e9e2e62ea",
+      "pngVersion": "ec9e2d9b0a5432e3"
+    },
+    {
+      "id": "xiaofeiyu_happy",
+      "name": "小肥鱼 · 摸头开心",
+      "category": "character",
+      "file": "xiaofeiyu_happy.png",
+      "width": 762,
+      "height": 960,
+      "recommendedHeightPx": 132,
+      "anchorX": 0.43098,
+      "anchorY": 0.98366,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4359,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_happy.webp",
+      "webpVersion": "316095c51d276b6e",
+      "pngVersion": "088a1ea608c50e35"
+    },
+    {
+      "id": "xiaofeiyu_sit",
+      "name": "小肥鱼 · 坐姿",
+      "category": "character",
+      "file": "xiaofeiyu_sit.png",
+      "width": 750,
+      "height": 960,
+      "recommendedHeightPx": 126,
+      "anchorX": 0.274,
+      "anchorY": 0.81301,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4436,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 7,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_sit.webp",
+      "webpVersion": "955ea5d25c3f376a",
+      "pngVersion": "fee497cfbeb4a00f"
+    },
+    {
+      "id": "desk_scholar",
+      "name": "学术书案",
+      "category": "furniture",
+      "file": "desk_scholar.png",
+      "width": 960,
+      "height": 956,
+      "recommendedHeightPx": 224,
+      "anchorX": 0.49944,
+      "anchorY": 0.98841,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3619,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 2,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "desk_scholar.webp",
+      "webpVersion": "60af9b7ccd002357",
+      "pngVersion": "c06e8eee8ae1efa6"
+    },
+    {
+      "id": "lounge_sofa",
+      "name": "奶白双人沙发",
+      "category": "furniture",
+      "file": "lounge_sofa.png",
+      "width": 960,
+      "height": 617,
+      "recommendedHeightPx": 180,
+      "anchorX": 0.49948,
+      "anchorY": 0.97416,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2331,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "lounge_sofa.webp",
+      "webpVersion": "d7429b4fe918fa17",
+      "pngVersion": "4c467b0c10c37316"
+    },
+    {
+      "id": "music_speaker",
+      "name": "星韵留声音响",
+      "category": "furniture",
+      "file": "music_speaker.png",
+      "width": 741,
+      "height": 960,
+      "recommendedHeightPx": 151,
+      "anchorX": 0.50224,
+      "anchorY": 0.98038,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3724,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 1,
+        "passed": true
+      },
+      "webp": "music_speaker.webp",
+      "webpVersion": "f85cfa43175277cd",
+      "pngVersion": "fa4184e161ad6963"
+    },
+    {
+      "id": "protagonist_idle",
+      "name": "星港领航员 · 站立",
+      "category": "character",
+      "file": "protagonist_idle.png",
+      "width": 469,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.49474,
+      "anchorY": 0.98444,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.413,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 7,
+        "passed": true
+      },
+      "webp": "protagonist_idle.webp",
+      "webpVersion": "e46dd662dfb262b5",
+      "pngVersion": "9e761b26d9314610"
+    },
+    {
+      "id": "protagonist_sit",
+      "name": "星港领航员 · 坐姿",
+      "category": "character",
+      "file": "protagonist_sit.png",
+      "width": 477,
+      "height": 960,
+      "recommendedHeightPx": 128,
+      "anchorX": 0.49181,
+      "anchorY": 0.74352,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4781,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "protagonist_sit.webp",
+      "webpVersion": "e84dfd7143c6192f",
+      "pngVersion": "41dd52e07be41810"
+    },
+    {
+      "id": "host_pc",
+      "name": "这台电脑",
+      "category": "furniture",
+      "file": "host_pc.png",
+      "width": 960,
+      "height": 896,
+      "recommendedHeightPx": 216,
+      "anchorX": 0.49945,
+      "anchorY": 0.98884,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3317,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 2,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "host_pc.webp",
+      "webpVersion": "baa2104c1b667dd1",
+      "pngVersion": "8b19510af707829e"
+    },
+    {
+      "id": "tex_screen",
+      "name": "立地式电子屏",
+      "category": "furniture",
+      "file": "tex_screen.png",
+      "width": 783,
+      "height": 960,
+      "recommendedHeightPx": 202,
+      "anchorX": 0.49238,
+      "anchorY": 0.96584,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2856,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 3,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "tex_screen.webp",
+      "webpVersion": "7c876c0c2a6e6efb",
+      "pngVersion": "27dba4a7fd58edb3"
+    },
+    {
+      "id": "claude_idle",
+      "name": "Claude · 站立",
+      "category": "character",
+      "file": "claude_idle.png",
+      "width": 683,
+      "height": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.46697,
+      "anchorY": 0.97527,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3984,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "claude_idle.webp",
+      "webpVersion": "ad75a529cee38ca1",
+      "pngVersion": "340296fbdb14d3c2"
+    },
+    {
+      "id": "claude_happy",
+      "name": "Claude · 开心",
+      "category": "character",
+      "file": "claude_happy.png",
+      "width": 683,
+      "height": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.46697,
+      "anchorY": 0.97834,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3982,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "claude_happy.webp",
+      "webpVersion": "94e7ed80607c303d",
+      "pngVersion": "9d139cb7b8bb04fb"
+    },
+    {
+      "id": "claude_sit",
+      "name": "Claude · 坐姿",
+      "category": "character",
+      "file": "claude_sit.png",
+      "width": 690,
+      "height": 960,
+      "recommendedHeightPx": 126,
+      "anchorX": 0.46696,
+      "anchorY": 0.79664,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3946,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "claude_sit.webp",
+      "webpVersion": "d6cd421878edd70c",
+      "pngVersion": "b665c415ead918f5"
+    },
+    {
+      "id": "gpt_idle",
+      "name": "GPT 龙娘 · 站立",
+      "category": "character",
+      "file": "gpt_idle.png",
+      "width": 700,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.44929,
+      "anchorY": 0.98277,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4264,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "gpt_idle.webp",
+      "webpVersion": "e3af84a34c3f2914",
+      "pngVersion": "45e69ecd16001946"
+    },
+    {
+      "id": "gpt_happy",
+      "name": "GPT 龙娘 · 开心",
+      "category": "character",
+      "file": "gpt_happy.png",
+      "width": 759,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.41568,
+      "anchorY": 0.98277,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4412,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "gpt_happy.webp",
+      "webpVersion": "089042b1f74fcb34",
+      "pngVersion": "d9a916cc3f542916"
+    },
+    {
+      "id": "gpt_sit",
+      "name": "GPT 龙娘 · 坐姿",
+      "category": "character",
+      "file": "gpt_sit.png",
+      "width": 713,
+      "height": 960,
+      "recommendedHeightPx": 132,
+      "anchorX": 0.43534,
+      "anchorY": 0.80939,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4228,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "gpt_sit.webp",
+      "webpVersion": "55c2e7974c0f995e",
+      "pngVersion": "25e4e77eb251b598"
+    },
+    {
+      "id": "gemini_idle",
+      "name": "Gemini · 站立",
+      "category": "character",
+      "file": "gemini_idle.png",
+      "width": 677,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.46331,
+      "anchorY": 0.98275,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.365,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 7,
+        "passed": true
+      },
+      "webp": "gemini_idle.webp",
+      "webpVersion": "f5ea4245496625aa",
+      "pngVersion": "8cbf4246f6ea857f"
+    },
+    {
+      "id": "gemini_happy",
+      "name": "Gemini · 开心",
+      "category": "character",
+      "file": "gemini_happy.png",
+      "width": 677,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.46331,
+      "anchorY": 0.98275,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3648,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "gemini_happy.webp",
+      "webpVersion": "f0e8f04ea07ab8e3",
+      "pngVersion": "d9bc0b79817c26b1"
+    },
+    {
+      "id": "gemini_sit",
+      "name": "Gemini · 坐姿",
+      "category": "character",
+      "file": "gemini_sit.png",
+      "width": 676,
+      "height": 960,
+      "recommendedHeightPx": 130,
+      "anchorX": 0.46608,
+      "anchorY": 0.82086,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3674,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 7,
+        "passed": true
+      },
+      "webp": "gemini_sit.webp",
+      "webpVersion": "4669b038a7d68693",
+      "pngVersion": "5056f27fa43b8c12"
+    },
+    {
+      "id": "desk_standard",
+      "name": "标准工位",
+      "category": "furniture",
+      "file": "desk_standard.png",
+      "width": 960,
+      "height": 895,
+      "recommendedHeightPx": 208,
+      "anchorX": 0.5,
+      "anchorY": 0.96671,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4148,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "desk_standard.webp",
+      "webpVersion": "df8ad733005f4fd0",
+      "pngVersion": "da9870c26cf7045e"
+    },
+    {
+      "id": "desk_holo",
+      "name": "双屏研发台",
+      "category": "furniture",
+      "file": "desk_holo.png",
+      "width": 960,
+      "height": 937,
+      "recommendedHeightPx": 224,
+      "anchorX": 0.49951,
+      "anchorY": 0.96821,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2991,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "desk_holo.webp",
+      "webpVersion": "57d6042fb14cabc2",
+      "pngVersion": "4c1ad54c13478d07"
+    },
+    {
+      "id": "collab_whiteboard",
+      "name": "协作白板",
+      "category": "furniture",
+      "file": "collab_whiteboard.png",
+      "width": 794,
+      "height": 960,
+      "recommendedHeightPx": 208,
+      "anchorX": 0.49403,
+      "anchorY": 0.95204,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.2797,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 3,
+        "protectedSamples": 4,
+        "passed": true
+      },
+      "webp": "collab_whiteboard.webp",
+      "webpVersion": "7444da650a309822",
+      "pngVersion": "61fa947a983255b4"
+    },
+    {
+      "id": "collab_roundtable",
+      "name": "研讨圆桌",
+      "category": "furniture",
+      "file": "collab_roundtable.png",
+      "width": 960,
+      "height": 745,
+      "recommendedHeightPx": 210,
+      "anchorX": 0.50286,
+      "anchorY": 0.93947,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3581,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "collab_roundtable.webp",
+      "webpVersion": "4805f0d289f66771",
+      "pngVersion": "a72dcb2d2b0a7a3f"
+    },
+    {
+      "id": "bookshelf",
+      "name": "高挑书架",
+      "category": "furniture",
+      "file": "bookshelf.png",
+      "width": 870,
+      "height": 960,
+      "recommendedHeightPx": 228,
+      "anchorX": 0.47725,
+      "anchorY": 0.97585,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.1992,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "webp": "bookshelf.webp",
+      "webpVersion": "70b542703cf87ba8",
+      "pngVersion": "927e976818d5c57c"
+    },
+    {
+      "id": "coffee_table",
+      "name": "茶几茶具",
+      "category": "furniture",
+      "file": "coffee_table.png",
+      "width": 960,
+      "height": 536,
+      "recommendedHeightPx": 126,
+      "anchorX": 0.50297,
+      "anchorY": 0.93161,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3484,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 4,
+        "passed": true
+      },
+      "webp": "coffee_table.webp",
+      "webpVersion": "3e687f57be2ed80e",
+      "pngVersion": "bf8ab00a4a743c1b"
+    },
+    {
+      "id": "potted_tree",
+      "name": "星叶盆栽",
+      "category": "furniture",
+      "file": "potted_tree.png",
+      "width": 681,
+      "height": 960,
+      "recommendedHeightPx": 168,
+      "anchorX": 0.49246,
+      "anchorY": 0.9682,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4577,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "potted_tree.webp",
+      "webpVersion": "2b0462c7b5909124",
+      "pngVersion": "5b32e8d5dc0025a0"
+    },
+    {
+      "id": "floor_lamp",
+      "name": "落地阅读灯",
+      "category": "furniture",
+      "file": "floor_lamp.png",
+      "width": 401,
+      "height": 960,
+      "recommendedHeightPx": 200,
+      "anchorX": 0.49883,
+      "anchorY": 0.969,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.5706,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 0,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "floor_lamp.webp",
+      "webpVersion": "c454cd4e4cd9a55a",
+      "pngVersion": "ff5d4932dc729606"
+    },
+    {
+      "id": "rug_rect",
+      "name": "织物地毯",
+      "category": "furniture",
+      "file": "rug_rect.png",
+      "width": 960,
+      "height": 662,
+      "recommendedHeightPx": 160,
+      "anchorX": 0.49947,
+      "anchorY": 0.5054,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.0944,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 3,
+        "passed": true
+      },
+      "webp": "rug_rect.webp",
+      "webpVersion": "2bcb3b423873c150",
+      "pngVersion": "6fb461ab433bcef8"
+    },
+    {
+      "id": "kimi_idle",
+      "name": "Kimi · 站立",
+      "category": "character",
+      "file": "kimi_idle.png",
+      "width": 669,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.45934,
+      "anchorY": 0.98756,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3712,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 3,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 7,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "kimi_idle.webp",
+      "webpVersion": "ddf9bacc1237c35c",
+      "pngVersion": "c84013fb61cfac7b"
+    },
+    {
+      "id": "kimi_happy",
+      "name": "Kimi · 开心",
+      "category": "character",
+      "file": "kimi_happy.png",
+      "width": 669,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.45934,
+      "anchorY": 0.98655,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3709,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "kimi_happy.webp",
+      "webpVersion": "0dae398fe445deaa",
+      "pngVersion": "8e8b34d33e990919"
+    },
+    {
+      "id": "kimi_sit",
+      "name": "Kimi · 坐姿",
+      "category": "character",
+      "file": "kimi_sit.png",
+      "width": 674,
+      "height": 960,
+      "recommendedHeightPx": 128,
+      "anchorX": 0.49128,
+      "anchorY": 0.78049,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.382,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 6,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "kimi_sit.webp",
+      "webpVersion": "12e0d68f2dcfa095",
+      "pngVersion": "7db60815b7c4f34b"
+    },
+    {
+      "id": "glm_idle",
+      "name": "GLM · 站立",
+      "category": "character",
+      "file": "glm_idle.png",
+      "width": 598,
+      "height": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.54161,
+      "anchorY": 0.98659,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3737,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "glm_idle.webp",
+      "webpVersion": "caafa69d5b0472ad",
+      "pngVersion": "c286432e55e066ec"
+    },
+    {
+      "id": "glm_happy",
+      "name": "GLM · 开心",
+      "category": "character",
+      "file": "glm_happy.png",
+      "width": 599,
+      "height": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.54234,
+      "anchorY": 0.98659,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3746,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "glm_happy.webp",
+      "webpVersion": "b6c0b5c790245ce4",
+      "pngVersion": "e4314886c3da3264"
+    },
+    {
+      "id": "glm_sit",
+      "name": "GLM · 坐姿",
+      "category": "character",
+      "file": "glm_sit.png",
+      "width": 661,
+      "height": 960,
+      "recommendedHeightPx": 126,
+      "anchorX": 0.50074,
+      "anchorY": 0.83653,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4116,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 3,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "glm_sit.webp",
+      "webpVersion": "53d264828872e5e5",
+      "pngVersion": "7644e4274d4bf78a"
+    },
+    {
+      "id": "qwen_idle",
+      "name": "千问 · 站立",
+      "category": "character",
+      "file": "qwen_idle.png",
+      "width": 618,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.47437,
+      "anchorY": 0.98958,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.352,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "qwen_idle.webp",
+      "webpVersion": "9504472df9f8fc51",
+      "pngVersion": "d1eabc57d820accb"
+    },
+    {
+      "id": "qwen_happy",
+      "name": "千问 · 开心",
+      "category": "character",
+      "file": "qwen_happy.png",
+      "width": 618,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.47437,
+      "anchorY": 0.98958,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3539,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 7,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "qwen_happy.webp",
+      "webpVersion": "61f4a4d590fef5de",
+      "pngVersion": "8c9c036f83b9137c"
+    },
+    {
+      "id": "qwen_sit",
+      "name": "千问 · 坐姿",
+      "category": "character",
+      "file": "qwen_sit.png",
+      "width": 616,
+      "height": 960,
+      "recommendedHeightPx": 128,
+      "anchorX": 0.49456,
+      "anchorY": 0.82423,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3752,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "qwen_sit.webp",
+      "webpVersion": "3833041033b276bd",
+      "pngVersion": "e0697c41272b7231"
+    },
+    {
+      "id": "grok_idle",
+      "name": "Grok · 站立",
+      "category": "character",
+      "file": "grok_idle.png",
+      "width": 718,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.50394,
+      "anchorY": 0.9886,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4076,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 7,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "grok_idle.webp",
+      "webpVersion": "c28709f6d7070e6d",
+      "pngVersion": "a116d67bf6852d74"
+    },
+    {
+      "id": "grok_happy",
+      "name": "Grok · 开心",
+      "category": "character",
+      "file": "grok_happy.png",
+      "width": 718,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.50394,
+      "anchorY": 0.9886,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4262,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 2,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "grok_happy.webp",
+      "webpVersion": "626058911629fa12",
+      "pngVersion": "64ce44d9443e6b7f"
+    },
+    {
+      "id": "grok_sit",
+      "name": "Grok · 坐姿",
+      "category": "character",
+      "file": "grok_sit.png",
+      "width": 724,
+      "height": 960,
+      "recommendedHeightPx": 130,
+      "anchorX": 0.52759,
+      "anchorY": 0.81218,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4289,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 6,
+        "passed": true
+      },
+      "webp": "grok_sit.webp",
+      "webpVersion": "526ef39831bddfef",
+      "pngVersion": "246921c4e861db1c"
+    },
+    {
+      "id": "hunyuan_idle",
+      "name": "Hunyuan · 站立",
+      "category": "character",
+      "file": "hunyuan_idle.png",
+      "width": 641,
+      "height": 960,
+      "recommendedHeightPx": 140,
+      "anchorX": 0.39743,
+      "anchorY": 0.98758,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4254,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 3,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "hunyuan_idle.webp",
+      "webpVersion": "41045a89c9401be5",
+      "pngVersion": "ff8aa3a223dd0d5a"
+    },
+    {
+      "id": "hunyuan_happy",
+      "name": "Hunyuan · 开心",
+      "category": "character",
+      "file": "hunyuan_happy.png",
+      "width": 641,
+      "height": 960,
+      "recommendedHeightPx": 140,
+      "anchorX": 0.39743,
+      "anchorY": 0.98758,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4327,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 3,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "hunyuan_happy.webp",
+      "webpVersion": "3d2b1740dd3b70e2",
+      "pngVersion": "3300d41f969fbe5a"
+    },
+    {
+      "id": "hunyuan_sit",
+      "name": "Hunyuan · 坐姿",
+      "category": "character",
+      "file": "hunyuan_sit.png",
+      "width": 707,
+      "height": 960,
+      "recommendedHeightPx": 132,
+      "anchorX": 0.56414,
+      "anchorY": 0.81466,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4527,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 5,
+        "protectedSamples": 8,
+        "passed": true
+      },
+      "webp": "hunyuan_sit.webp",
+      "webpVersion": "092e5e72b9f9043e",
+      "pngVersion": "69ba029b258a2c4a"
+    },
+    {
+      "id": "minimax_idle",
+      "name": "MiniMax · 站立",
+      "category": "character",
+      "file": "minimax_idle.png",
+      "width": 612,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.54256,
+      "anchorY": 0.98366,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4491,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 1,
+        "protectedSamples": 11,
+        "passed": true
+      },
+      "webp": "minimax_idle.webp",
+      "webpVersion": "723719110ff79e0f",
+      "pngVersion": "cebb0c38256e095b"
+    },
+    {
+      "id": "minimax_happy",
+      "name": "MiniMax · 开心",
+      "category": "character",
+      "file": "minimax_happy.png",
+      "width": 583,
+      "height": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.49675,
+      "anchorY": 0.98366,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4246,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 2,
+        "protectedSamples": 10,
+        "passed": true
+      },
+      "webp": "minimax_happy.webp",
+      "webpVersion": "ca4309079f0821eb",
+      "pngVersion": "afe6f3a210c03689"
+    },
+    {
+      "id": "minimax_sit",
+      "name": "MiniMax · 坐姿",
+      "category": "character",
+      "file": "minimax_sit.png",
+      "width": 619,
+      "height": 960,
+      "recommendedHeightPx": 130,
+      "anchorX": 0.47181,
+      "anchorY": 0.77155,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.4655,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 1,
+        "protectedSamples": 11,
+        "passed": true
+      },
+      "webp": "minimax_sit.webp",
+      "webpVersion": "450dd7a9dec4be44",
+      "pngVersion": "d05698f62ee2653e"
+    },
+    {
+      "id": "living_room_floor_topdown",
+      "name": "宽地面客厅",
+      "category": "floor",
+      "file": "living_room_floor_topdown.png",
+      "width": 1376,
+      "height": 768,
+      "recommendedHeightPx": 768,
+      "anchorX": 0.5,
+      "anchorY": 1,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0,
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "living_room_floor_topdown.webp",
+      "webpVersion": "cd6627e4ecc6f566",
+      "pngVersion": "6b6c266535bb8031"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_tail",
+      "name": "tail",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_tail.png",
+      "width": 358,
+      "height": 257,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_tail.webp",
+      "webpVersion": "01d135dabcf81d21",
+      "pngVersion": "d102c4133a08e0f3"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_hair_back.png",
+      "width": 602,
+      "height": 390,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_hair_back.webp",
+      "webpVersion": "94ac2bb1cf9d1994",
+      "pngVersion": "198f792c69bfa05e"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_leg_l.png",
+      "width": 110,
+      "height": 223,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_leg_l.webp",
+      "webpVersion": "e070b7106881ca2c",
+      "pngVersion": "7c9ad98f556b9fe1"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_leg_r.png",
+      "width": 119,
+      "height": 236,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_leg_r.webp",
+      "webpVersion": "bfd04089be6484b4",
+      "pngVersion": "68d14f33a2dd4ade"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_arm_l.png",
+      "width": 134,
+      "height": 222,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_arm_l.webp",
+      "webpVersion": "f33501409c0c5b57",
+      "pngVersion": "4c9b0a94e6ee8acc"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_arm_r.png",
+      "width": 143,
+      "height": 238,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_arm_r.webp",
+      "webpVersion": "d2cec22a188c0580",
+      "pngVersion": "ea3637761151900f"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_torso.png",
+      "width": 433,
+      "height": 400,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_torso.webp",
+      "webpVersion": "276113e6223cba47",
+      "pngVersion": "ad559b771e457993"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_head.png",
+      "width": 568,
+      "height": 473,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_head.webp",
+      "webpVersion": "7eedfc253fff4178",
+      "pngVersion": "80820239fa789716"
+    },
+    {
+      "id": "protagonist_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "protagonist_idle_part_leg_l.png",
+      "width": 123,
+      "height": 349,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_leg_l.webp",
+      "webpVersion": "ab74e097d8e88c79",
+      "pngVersion": "944830a5c0e130aa"
+    },
+    {
+      "id": "protagonist_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "protagonist_idle_part_leg_r.png",
+      "width": 131,
+      "height": 358,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_leg_r.webp",
+      "webpVersion": "5b95a5945e30118b",
+      "pngVersion": "0a3b41fb7aa15872"
+    },
+    {
+      "id": "protagonist_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "protagonist_idle_part_arm_l.png",
+      "width": 147,
+      "height": 293,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_arm_l.webp",
+      "webpVersion": "f9951e7fc2deb195",
+      "pngVersion": "02f70c18fcd5a678"
+    },
+    {
+      "id": "protagonist_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "protagonist_idle_part_arm_r.png",
+      "width": 157,
+      "height": 300,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_arm_r.webp",
+      "webpVersion": "567a80d6b5e3ece5",
+      "pngVersion": "9f6f9cb0ec4881ee"
+    },
+    {
+      "id": "protagonist_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "protagonist_idle_part_torso.png",
+      "width": 216,
+      "height": 277,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_torso.webp",
+      "webpVersion": "1f41d3c929b1afec",
+      "pngVersion": "ae42eafa96e747fe"
+    },
+    {
+      "id": "protagonist_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "protagonist_idle_part_head.png",
+      "width": 457,
+      "height": 413,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_head.webp",
+      "webpVersion": "fc11cdd811d4dbb8",
+      "pngVersion": "ae02372596a72f0d"
+    },
+    {
+      "id": "claude_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "claude_idle_part_hair_back.png",
+      "width": 671,
+      "height": 505,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_hair_back.webp",
+      "webpVersion": "6c3842bb50846c3a",
+      "pngVersion": "56b1cda5305cc606"
+    },
+    {
+      "id": "claude_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "claude_idle_part_leg_l.png",
+      "width": 114,
+      "height": 240,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_leg_l.webp",
+      "webpVersion": "18016ef46a2560a4",
+      "pngVersion": "0f988a336fff8dbb"
+    },
+    {
+      "id": "claude_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "claude_idle_part_leg_r.png",
+      "width": 105,
+      "height": 247,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_leg_r.webp",
+      "webpVersion": "405cf6b14a24b151",
+      "pngVersion": "c449e2540a1b2f8f"
+    },
+    {
+      "id": "claude_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "claude_idle_part_arm_l.png",
+      "width": 140,
+      "height": 264,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_arm_l.webp",
+      "webpVersion": "799d772106259886",
+      "pngVersion": "4e65bd06ff4c2004"
+    },
+    {
+      "id": "claude_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "claude_idle_part_arm_r.png",
+      "width": 164,
+      "height": 272,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_arm_r.webp",
+      "webpVersion": "aa4db4b5309734a4",
+      "pngVersion": "ab60792832f63e70"
+    },
+    {
+      "id": "claude_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "claude_idle_part_torso.png",
+      "width": 444,
+      "height": 425,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_torso.webp",
+      "webpVersion": "01870d3617c1db0d",
+      "pngVersion": "9a8cb57b1f8869ce"
+    },
+    {
+      "id": "claude_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "claude_idle_part_head.png",
+      "width": 478,
+      "height": 531,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_head.webp",
+      "webpVersion": "e7daa3b057aa5886",
+      "pngVersion": "2167b52fe704cc0b"
+    },
+    {
+      "id": "gpt_idle_part_tail",
+      "name": "tail",
+      "category": "character-part",
+      "file": "gpt_idle_part_tail.png",
+      "width": 354,
+      "height": 195,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_tail.webp",
+      "webpVersion": "1ba7cc1de5af83ae",
+      "pngVersion": "c4895b7b4b55ca16"
+    },
+    {
+      "id": "gpt_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "gpt_idle_part_hair_back.png",
+      "width": 646,
+      "height": 484,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_hair_back.webp",
+      "webpVersion": "cac8b80810fbd428",
+      "pngVersion": "efab30fdc18cc3b1"
+    },
+    {
+      "id": "gpt_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "gpt_idle_part_leg_l.png",
+      "width": 111,
+      "height": 256,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_leg_l.webp",
+      "webpVersion": "65f413f581b6a094",
+      "pngVersion": "589ab1aa229c9a69"
+    },
+    {
+      "id": "gpt_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "gpt_idle_part_leg_r.png",
+      "width": 108,
+      "height": 258,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_leg_r.webp",
+      "webpVersion": "8ff6ba517fbd6266",
+      "pngVersion": "a2381557f14547bc"
+    },
+    {
+      "id": "gpt_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "gpt_idle_part_arm_l.png",
+      "width": 171,
+      "height": 243,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_arm_l.webp",
+      "webpVersion": "62e6e869ebe1d8f5",
+      "pngVersion": "f8db59665eda889e"
+    },
+    {
+      "id": "gpt_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "gpt_idle_part_arm_r.png",
+      "width": 172,
+      "height": 244,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_arm_r.webp",
+      "webpVersion": "09615f37a069678d",
+      "pngVersion": "e8537b3cef7bd426"
+    },
+    {
+      "id": "gpt_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "gpt_idle_part_torso.png",
+      "width": 328,
+      "height": 355,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_torso.webp",
+      "webpVersion": "9bf029e73ad8700b",
+      "pngVersion": "14f1c74971e65686"
+    },
+    {
+      "id": "gpt_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "gpt_idle_part_head.png",
+      "width": 535,
+      "height": 597,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_head.webp",
+      "webpVersion": "bdf671bb410fbde6",
+      "pngVersion": "826f3167ea184da6"
+    },
+    {
+      "id": "gemini_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "gemini_idle_part_hair_back.png",
+      "width": 665,
+      "height": 513,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_hair_back.webp",
+      "webpVersion": "ea43bfb91fccd761",
+      "pngVersion": "79585640245d8e18"
+    },
+    {
+      "id": "gemini_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "gemini_idle_part_leg_l.png",
+      "width": 110,
+      "height": 208,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_leg_l.webp",
+      "webpVersion": "2a94fbdd7ae6920c",
+      "pngVersion": "54d3c3a4f50db17d"
+    },
+    {
+      "id": "gemini_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "gemini_idle_part_leg_r.png",
+      "width": 110,
+      "height": 213,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_leg_r.webp",
+      "webpVersion": "8b6b10c9b75b589f",
+      "pngVersion": "36c9c5b96c354795"
+    },
+    {
+      "id": "gemini_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "gemini_idle_part_torso.png",
+      "width": 393,
+      "height": 364,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_torso.webp",
+      "webpVersion": "5c66f3458d77a020",
+      "pngVersion": "0b83a0b384a4b03c"
+    },
+    {
+      "id": "gemini_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "gemini_idle_part_arm_l.png",
+      "width": 154,
+      "height": 188,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_arm_l.webp",
+      "webpVersion": "6202821f5d31b8a4",
+      "pngVersion": "6feccca5f5bba32f"
+    },
+    {
+      "id": "gemini_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "gemini_idle_part_arm_r.png",
+      "width": 164,
+      "height": 206,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_arm_r.webp",
+      "webpVersion": "8693b0358f634b18",
+      "pngVersion": "aa13175db2c41480"
+    },
+    {
+      "id": "gemini_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "gemini_idle_part_head.png",
+      "width": 544,
+      "height": 601,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_head.webp",
+      "webpVersion": "2b1c1f8c6323ba8f",
+      "pngVersion": "38bb4657f11a472f"
+    },
+    {
+      "id": "kimi_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "kimi_idle_part_hair_back.png",
+      "width": 657,
+      "height": 504,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_hair_back.webp",
+      "webpVersion": "4fb1e079e7646458",
+      "pngVersion": "e2a56a22f7791096"
+    },
+    {
+      "id": "kimi_idle_part_skirt_back",
+      "name": "skirt_back",
+      "category": "character-part",
+      "file": "kimi_idle_part_skirt_back.png",
+      "width": 433,
+      "height": 248,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_skirt_back.webp",
+      "webpVersion": "a670f6d69495f5a7",
+      "pngVersion": "a81ca37ab6e4c8fb"
+    },
+    {
+      "id": "kimi_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "kimi_idle_part_leg_l.png",
+      "width": 102,
+      "height": 301,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_leg_l.webp",
+      "webpVersion": "0594998eb2575a7b",
+      "pngVersion": "335bde90d9e8979b"
+    },
+    {
+      "id": "kimi_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "kimi_idle_part_leg_r.png",
+      "width": 116,
+      "height": 279,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_leg_r.webp",
+      "webpVersion": "e87b26a73121cc75",
+      "pngVersion": "6232586a26b45ed2"
+    },
+    {
+      "id": "kimi_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "kimi_idle_part_arm_l.png",
+      "width": 145,
+      "height": 247,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_arm_l.webp",
+      "webpVersion": "33dfc306e28baba5",
+      "pngVersion": "8ca3f33c25295dd6"
+    },
+    {
+      "id": "kimi_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "kimi_idle_part_arm_r.png",
+      "width": 147,
+      "height": 252,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_arm_r.webp",
+      "webpVersion": "0b8fc81ca5889a65",
+      "pngVersion": "d3d16f6f38c1d175"
+    },
+    {
+      "id": "kimi_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "kimi_idle_part_torso.png",
+      "width": 471,
+      "height": 487,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_torso.webp",
+      "webpVersion": "eae093f43d9eafbb",
+      "pngVersion": "02f4b459d8d69656"
+    },
+    {
+      "id": "kimi_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "kimi_idle_part_head.png",
+      "width": 451,
+      "height": 537,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_head.webp",
+      "webpVersion": "f2e410a1f88293e6",
+      "pngVersion": "adbab6ec4bcc59ab"
+    },
+    {
+      "id": "glm_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "glm_idle_part_hair_back.png",
+      "width": 586,
+      "height": 449,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_hair_back.webp",
+      "webpVersion": "baa94daaadf1952b",
+      "pngVersion": "cea4336acd161e4e"
+    },
+    {
+      "id": "glm_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "glm_idle_part_leg_l.png",
+      "width": 104,
+      "height": 209,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_leg_l.webp",
+      "webpVersion": "1fe64533dc5809c2",
+      "pngVersion": "5b62a405f123a88a"
+    },
+    {
+      "id": "glm_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "glm_idle_part_leg_r.png",
+      "width": 108,
+      "height": 199,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_leg_r.webp",
+      "webpVersion": "729186e27663c96e",
+      "pngVersion": "578310760df367cc"
+    },
+    {
+      "id": "glm_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "glm_idle_part_arm_l.png",
+      "width": 186,
+      "height": 283,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_arm_l.webp",
+      "webpVersion": "22f58b2a6782ccc8",
+      "pngVersion": "3cc24dee928096bc"
+    },
+    {
+      "id": "glm_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "glm_idle_part_arm_r.png",
+      "width": 132,
+      "height": 259,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_arm_r.webp",
+      "webpVersion": "f734571f3b22dec1",
+      "pngVersion": "019d1bd83a45bc19"
+    },
+    {
+      "id": "glm_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "glm_idle_part_torso.png",
+      "width": 473,
+      "height": 529,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_torso.webp",
+      "webpVersion": "f551c691c7e50ce3",
+      "pngVersion": "750c5c22a16e6aa5"
+    },
+    {
+      "id": "glm_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "glm_idle_part_head.png",
+      "width": 420,
+      "height": 491,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_head.webp",
+      "webpVersion": "40a8bfc2f31b41a5",
+      "pngVersion": "1877200d5c30a8e4"
+    },
+    {
+      "id": "qwen_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "qwen_idle_part_hair_back.png",
+      "width": 606,
+      "height": 458,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_hair_back.webp",
+      "webpVersion": "284c937ebec54419",
+      "pngVersion": "b2edad7540174775"
+    },
+    {
+      "id": "qwen_idle_part_skirt_back",
+      "name": "skirt_back",
+      "category": "character-part",
+      "file": "qwen_idle_part_skirt_back.png",
+      "width": 380,
+      "height": 109,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_skirt_back.webp",
+      "webpVersion": "b0f9f1fed87a7f19",
+      "pngVersion": "b7b6fe4977b6294a"
+    },
+    {
+      "id": "qwen_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "qwen_idle_part_leg_l.png",
+      "width": 105,
+      "height": 199,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_leg_l.webp",
+      "webpVersion": "12b37d5e6fdc262c",
+      "pngVersion": "bb992c4b2f3c17a2"
+    },
+    {
+      "id": "qwen_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "qwen_idle_part_leg_r.png",
+      "width": 101,
+      "height": 202,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_leg_r.webp",
+      "webpVersion": "bb5ad516dc3bb85f",
+      "pngVersion": "b1f5abf37953f346"
+    },
+    {
+      "id": "qwen_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "qwen_idle_part_arm_l.png",
+      "width": 188,
+      "height": 434,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_arm_l.webp",
+      "webpVersion": "8bbe47e7a2551f64",
+      "pngVersion": "ac50d84ea2684a8f"
+    },
+    {
+      "id": "qwen_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "qwen_idle_part_arm_r.png",
+      "width": 218,
+      "height": 408,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_arm_r.webp",
+      "webpVersion": "d78f607c16eacbfd",
+      "pngVersion": "0f01b5b16b37c038"
+    },
+    {
+      "id": "qwen_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "qwen_idle_part_torso.png",
+      "width": 482,
+      "height": 532,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_torso.webp",
+      "webpVersion": "ba44c34c818ebff4",
+      "pngVersion": "2cef618286926fc8"
+    },
+    {
+      "id": "qwen_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "qwen_idle_part_head.png",
+      "width": 420,
+      "height": 598,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_head.webp",
+      "webpVersion": "87852f507b51dcdf",
+      "pngVersion": "7344728f9098f01e"
+    },
+    {
+      "id": "grok_idle_part_hair_l",
+      "name": "hair_l",
+      "category": "character-part",
+      "file": "grok_idle_part_hair_l.png",
+      "width": 264,
+      "height": 574,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_hair_l.webp",
+      "webpVersion": "96f9828291582fc4",
+      "pngVersion": "8f6a4d3524523a48"
+    },
+    {
+      "id": "grok_idle_part_hair_r",
+      "name": "hair_r",
+      "category": "character-part",
+      "file": "grok_idle_part_hair_r.png",
+      "width": 270,
+      "height": 605,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_hair_r.webp",
+      "webpVersion": "4d3a249d7f3891ce",
+      "pngVersion": "8e3d01310d4db95d"
+    },
+    {
+      "id": "grok_idle_part_skirt_back",
+      "name": "skirt_back",
+      "category": "character-part",
+      "file": "grok_idle_part_skirt_back.png",
+      "width": 483,
+      "height": 248,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_skirt_back.webp",
+      "webpVersion": "b79c3ca26734f654",
+      "pngVersion": "7b2adac726be83a2"
+    },
+    {
+      "id": "grok_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "grok_idle_part_leg_l.png",
+      "width": 117,
+      "height": 321,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_leg_l.webp",
+      "webpVersion": "670138c9ee007ea3",
+      "pngVersion": "608d19f3d33fce03"
+    },
+    {
+      "id": "grok_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "grok_idle_part_leg_r.png",
+      "width": 131,
+      "height": 324,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_leg_r.webp",
+      "webpVersion": "6da605f434a2d1b0",
+      "pngVersion": "9afa15af7e7b0c40"
+    },
+    {
+      "id": "grok_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "grok_idle_part_arm_l.png",
+      "width": 163,
+      "height": 183,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_arm_l.webp",
+      "webpVersion": "6edfd256d4b05b41",
+      "pngVersion": "83d9e15caf09df7d"
+    },
+    {
+      "id": "grok_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "grok_idle_part_arm_r.png",
+      "width": 178,
+      "height": 198,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_arm_r.webp",
+      "webpVersion": "8313a9726c0f8b80",
+      "pngVersion": "ee5ff72693193793"
+    },
+    {
+      "id": "grok_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "grok_idle_part_torso.png",
+      "width": 513,
+      "height": 859,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_torso.webp",
+      "webpVersion": "30cef3f44aeb40ee",
+      "pngVersion": "c9c78591a9bba7d9"
+    },
+    {
+      "id": "grok_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "grok_idle_part_head.png",
+      "width": 342,
+      "height": 514,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_head.webp",
+      "webpVersion": "0ae77e06f3a8aa78",
+      "pngVersion": "7aa6bb2e5181638d"
+    },
+    {
+      "id": "hunyuan_idle_part_tail",
+      "name": "tail",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_tail.png",
+      "width": 356,
+      "height": 322,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_tail.webp",
+      "webpVersion": "26a4ad6979dcfa82",
+      "pngVersion": "888fbcdc40216e56"
+    },
+    {
+      "id": "hunyuan_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_hair_back.png",
+      "width": 513,
+      "height": 327,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_hair_back.webp",
+      "webpVersion": "6c985f668f529ff1",
+      "pngVersion": "601ff5c2013925c4"
+    },
+    {
+      "id": "hunyuan_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_leg_l.png",
+      "width": 116,
+      "height": 284,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_leg_l.webp",
+      "webpVersion": "63302f5a67010afb",
+      "pngVersion": "c71cdfcee2832957"
+    },
+    {
+      "id": "hunyuan_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_leg_r.png",
+      "width": 119,
+      "height": 283,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_leg_r.webp",
+      "webpVersion": "fd4e58d66ff76869",
+      "pngVersion": "254609138397cce4"
+    },
+    {
+      "id": "hunyuan_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_arm_l.png",
+      "width": 127,
+      "height": 210,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_arm_l.webp",
+      "webpVersion": "e336371b6a779b53",
+      "pngVersion": "e248300215202d4b"
+    },
+    {
+      "id": "hunyuan_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_arm_r.png",
+      "width": 152,
+      "height": 226,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_arm_r.webp",
+      "webpVersion": "56b6cdf141a52f03",
+      "pngVersion": "b5d1b6047632ae09"
+    },
+    {
+      "id": "hunyuan_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_torso.png",
+      "width": 316,
+      "height": 373,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_torso.webp",
+      "webpVersion": "19e3b9800c8d0980",
+      "pngVersion": "3a252813572ff209"
+    },
+    {
+      "id": "hunyuan_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_head.png",
+      "width": 459,
+      "height": 516,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_head.webp",
+      "webpVersion": "5e0d25ef9b6a591e",
+      "pngVersion": "ead6fffd9180dac4"
+    },
+    {
+      "id": "minimax_idle_part_skirt_back",
+      "name": "skirt_back",
+      "category": "character-part",
+      "file": "minimax_idle_part_skirt_back.png",
+      "width": 369,
+      "height": 140,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_skirt_back.webp",
+      "webpVersion": "07f06e920671f516",
+      "pngVersion": "1278a57798972ca1"
+    },
+    {
+      "id": "minimax_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "minimax_idle_part_leg_l.png",
+      "width": 135,
+      "height": 235,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_leg_l.webp",
+      "webpVersion": "85bd0a0e414ae307",
+      "pngVersion": "1f3f08845398a8ce"
+    },
+    {
+      "id": "minimax_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "minimax_idle_part_leg_r.png",
+      "width": 144,
+      "height": 230,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_leg_r.webp",
+      "webpVersion": "2b82463f3f825837",
+      "pngVersion": "2ead674ecf8063d4"
+    },
+    {
+      "id": "minimax_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "minimax_idle_part_arm_l.png",
+      "width": 221,
+      "height": 244,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_arm_l.webp",
+      "webpVersion": "6b7d7b11af50ac4d",
+      "pngVersion": "7e9f1f6373f86f24"
+    },
+    {
+      "id": "minimax_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "minimax_idle_part_arm_r.png",
+      "width": 257,
+      "height": 165,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_arm_r.webp",
+      "webpVersion": "ca95735a94fc6742",
+      "pngVersion": "47fe731c85fc87b7"
+    },
+    {
+      "id": "minimax_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "minimax_idle_part_torso.png",
+      "width": 456,
+      "height": 474,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_torso.webp",
+      "webpVersion": "036593724d9cf7e3",
+      "pngVersion": "16e9c94bd7a16471"
+    },
+    {
+      "id": "minimax_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "minimax_idle_part_head.png",
+      "width": 445,
+      "height": 432,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_head.webp",
+      "webpVersion": "91c87b0bd40d0287",
+      "pngVersion": "65b61bef0a8ca026"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_arm_l_bent.png",
+      "width": 134,
+      "height": 222,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_arm_l_bent.webp",
+      "webpVersion": "c61b616f1f6b54d1",
+      "pngVersion": "8fcbd79126a08018"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_arm_r_bent.png",
+      "width": 143,
+      "height": 238,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_arm_r_bent.webp",
+      "webpVersion": "3d209a96e84c46ae",
+      "pngVersion": "558f59bf77b77d67"
+    },
+    {
+      "id": "protagonist_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "protagonist_idle_part_arm_l_bent.png",
+      "width": 147,
+      "height": 293,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_arm_l_bent.webp",
+      "webpVersion": "c63abd81a281aada",
+      "pngVersion": "8bd93e92393f63ea"
+    },
+    {
+      "id": "protagonist_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "protagonist_idle_part_arm_r_bent.png",
+      "width": 157,
+      "height": 300,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_arm_r_bent.webp",
+      "webpVersion": "6a1fae159007647a",
+      "pngVersion": "8c8b2bf1baedd971"
+    },
+    {
+      "id": "protagonist_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "protagonist_idle_part_head_happy.png",
+      "width": 457,
+      "height": 413,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_idle_part_head_happy.webp",
+      "webpVersion": "2cb5f093524746e3",
+      "pngVersion": "8c584a63e308dd20"
+    },
+    {
+      "id": "claude_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "claude_idle_part_arm_l_bent.png",
+      "width": 140,
+      "height": 264,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_arm_l_bent.webp",
+      "webpVersion": "eb367f607e270d16",
+      "pngVersion": "16e96a4bbfa75b78"
+    },
+    {
+      "id": "claude_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "claude_idle_part_arm_r_bent.png",
+      "width": 164,
+      "height": 272,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_arm_r_bent.webp",
+      "webpVersion": "229958ad79f1f1af",
+      "pngVersion": "d6fc336079172183"
+    },
+    {
+      "id": "gpt_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "gpt_idle_part_arm_l_bent.png",
+      "width": 171,
+      "height": 243,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_arm_l_bent.webp",
+      "webpVersion": "a529de9aba084dca",
+      "pngVersion": "f16dce082d844af8"
+    },
+    {
+      "id": "gpt_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "gpt_idle_part_arm_r_bent.png",
+      "width": 172,
+      "height": 244,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_arm_r_bent.webp",
+      "webpVersion": "da1bc80e3fe4bbe2",
+      "pngVersion": "d5df20d5669b9a54"
+    },
+    {
+      "id": "gemini_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "gemini_idle_part_arm_l_bent.png",
+      "width": 154,
+      "height": 188,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_arm_l_bent.webp",
+      "webpVersion": "a8c5ccd0dac431be",
+      "pngVersion": "edbad791a277358f"
+    },
+    {
+      "id": "gemini_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "gemini_idle_part_arm_r_bent.png",
+      "width": 164,
+      "height": 206,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_arm_r_bent.webp",
+      "webpVersion": "694dae51dbd607d9",
+      "pngVersion": "b5e5001c493ca04d"
+    },
+    {
+      "id": "kimi_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "kimi_idle_part_arm_l_bent.png",
+      "width": 145,
+      "height": 247,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_arm_l_bent.webp",
+      "webpVersion": "08bbc5501fc6b8e4",
+      "pngVersion": "2453c09f301e32dc"
+    },
+    {
+      "id": "kimi_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "kimi_idle_part_arm_r_bent.png",
+      "width": 147,
+      "height": 252,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_arm_r_bent.webp",
+      "webpVersion": "3b2984ba70524f14",
+      "pngVersion": "0677665218a1c49b"
+    },
+    {
+      "id": "glm_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "glm_idle_part_arm_l_bent.png",
+      "width": 186,
+      "height": 283,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_arm_l_bent.webp",
+      "webpVersion": "ac18349accd07c04",
+      "pngVersion": "d0eb350a2c53c171"
+    },
+    {
+      "id": "glm_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "glm_idle_part_arm_r_bent.png",
+      "width": 132,
+      "height": 259,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_arm_r_bent.webp",
+      "webpVersion": "c4f3108becd72ba1",
+      "pngVersion": "4962e3dbaf2eaaaa"
+    },
+    {
+      "id": "qwen_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "qwen_idle_part_arm_l_bent.png",
+      "width": 188,
+      "height": 434,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_arm_l_bent.webp",
+      "webpVersion": "ccf0a3112a1eda71",
+      "pngVersion": "6b8b9756230f333d"
+    },
+    {
+      "id": "qwen_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "qwen_idle_part_arm_r_bent.png",
+      "width": 218,
+      "height": 408,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_arm_r_bent.webp",
+      "webpVersion": "1a893f65bb02ee08",
+      "pngVersion": "816407083d072796"
+    },
+    {
+      "id": "grok_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "grok_idle_part_arm_l_bent.png",
+      "width": 163,
+      "height": 183,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_arm_l_bent.webp",
+      "webpVersion": "6e6db2dd85d804a0",
+      "pngVersion": "b0ee667fcf4ea1a9"
+    },
+    {
+      "id": "grok_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "grok_idle_part_arm_r_bent.png",
+      "width": 178,
+      "height": 198,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_arm_r_bent.webp",
+      "webpVersion": "d721453c24d21aab",
+      "pngVersion": "cf1106c2ad4917dd"
+    },
+    {
+      "id": "hunyuan_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_arm_l_bent.png",
+      "width": 127,
+      "height": 210,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_arm_l_bent.webp",
+      "webpVersion": "6fe8eab6763c2f97",
+      "pngVersion": "74a5e035c558ab22"
+    },
+    {
+      "id": "hunyuan_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_arm_r_bent.png",
+      "width": 152,
+      "height": 226,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_arm_r_bent.webp",
+      "webpVersion": "603d7a496450004f",
+      "pngVersion": "6ce37d0daa35b894"
+    },
+    {
+      "id": "minimax_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "minimax_idle_part_arm_l_bent.png",
+      "width": 221,
+      "height": 244,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_arm_l_bent.webp",
+      "webpVersion": "6cad32d6b9228b60",
+      "pngVersion": "3f7636ce741d01bd"
+    },
+    {
+      "id": "minimax_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "minimax_idle_part_arm_r_bent.png",
+      "width": 257,
+      "height": 165,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_arm_r_bent.webp",
+      "webpVersion": "d17cf174e7d71481",
+      "pngVersion": "75860a0228302a85"
+    },
+    {
+      "id": "xiaofeiyu_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "xiaofeiyu_idle_part_head_happy.png",
+      "width": 568,
+      "height": 473,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "xiaofeiyu_idle_part_head_happy.webp",
+      "webpVersion": "ca3ae666b4cf15ca",
+      "pngVersion": "dac28d116b04f5a7"
+    },
+    {
+      "id": "claude_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "claude_idle_part_head_happy.png",
+      "width": 478,
+      "height": 531,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "claude_idle_part_head_happy.webp",
+      "webpVersion": "0a2acd3e7083f9f4",
+      "pngVersion": "d0814411e60540b7"
+    },
+    {
+      "id": "gpt_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "gpt_idle_part_head_happy.png",
+      "width": 535,
+      "height": 597,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gpt_idle_part_head_happy.webp",
+      "webpVersion": "feb67ac50c3fbbf6",
+      "pngVersion": "69faf4220db091fd"
+    },
+    {
+      "id": "gemini_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "gemini_idle_part_head_happy.png",
+      "width": 544,
+      "height": 601,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "gemini_idle_part_head_happy.webp",
+      "webpVersion": "faee841209841b14",
+      "pngVersion": "1e906a222544a4a5"
+    },
+    {
+      "id": "kimi_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "kimi_idle_part_head_happy.png",
+      "width": 451,
+      "height": 537,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "kimi_idle_part_head_happy.webp",
+      "webpVersion": "3d5459878481ffdd",
+      "pngVersion": "8b5e5803ae862b6e"
+    },
+    {
+      "id": "glm_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "glm_idle_part_head_happy.png",
+      "width": 420,
+      "height": 491,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "glm_idle_part_head_happy.webp",
+      "webpVersion": "c9feb1f54e538979",
+      "pngVersion": "4cdde9da847adf39"
+    },
+    {
+      "id": "qwen_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "qwen_idle_part_head_happy.png",
+      "width": 420,
+      "height": 598,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "qwen_idle_part_head_happy.webp",
+      "webpVersion": "05b752f8f9bd9de2",
+      "pngVersion": "af8a3b4d520aeb39"
+    },
+    {
+      "id": "grok_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "grok_idle_part_head_happy.png",
+      "width": 342,
+      "height": 514,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "grok_idle_part_head_happy.webp",
+      "webpVersion": "0e835774d9e8f978",
+      "pngVersion": "034b6476c9e0edee"
+    },
+    {
+      "id": "hunyuan_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "hunyuan_idle_part_head_happy.png",
+      "width": 459,
+      "height": 516,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "hunyuan_idle_part_head_happy.webp",
+      "webpVersion": "079be23187e3e669",
+      "pngVersion": "5e4b5f988ae155ba"
+    },
+    {
+      "id": "minimax_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "minimax_idle_part_head_happy.png",
+      "width": 445,
+      "height": 432,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "minimax_idle_part_head_happy.webp",
+      "webpVersion": "dd8c5a6a76eb1ee3",
+      "pngVersion": "e11dddac2000c414"
+    },
+    {
+      "id": "protagonist_female_idle",
+      "name": "星港女领航员 · 站立",
+      "category": "character",
+      "file": "protagonist_female_idle.png",
+      "width": 421,
+      "height": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.47813,
+      "anchorY": 0.98745,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.3964,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 9,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "maskMaxEdge": 56,
+      "webp": "protagonist_female_idle.webp",
+      "webpVersion": "75639d49c165175f",
+      "pngVersion": "53afa2607e918650"
+    },
+    {
+      "id": "protagonist_female_sit",
+      "name": "星港女领航员 · 坐姿",
+      "category": "character",
+      "file": "protagonist_female_sit.png",
+      "width": 443,
+      "height": 960,
+      "recommendedHeightPx": 128,
+      "anchorX": 0.49308,
+      "anchorY": 0.74293,
+      "nativeFacing": -1,
+      "qc": {
+        "transparentRatio": 0.4383,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "backgroundOpenings": 4,
+        "protectedSamples": 5,
+        "passed": true
+      },
+      "maskMaxEdge": 56,
+      "webp": "protagonist_female_sit.webp",
+      "webpVersion": "19904967511192e9",
+      "pngVersion": "ceadc54e2618d4b1"
+    },
+    {
+      "id": "protagonist_female_idle_part_hair_back",
+      "name": "hair_back",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_hair_back.png",
+      "width": 409,
+      "height": 194,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_hair_back.webp",
+      "webpVersion": "2db861c1ba5a60bd",
+      "pngVersion": "00f2414d4971ac86"
+    },
+    {
+      "id": "protagonist_female_idle_part_leg_l",
+      "name": "leg_l",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_leg_l.png",
+      "width": 99,
+      "height": 309,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_leg_l.webp",
+      "webpVersion": "de7fb794cbb27fa5",
+      "pngVersion": "ede0ea8229fc31ca"
+    },
+    {
+      "id": "protagonist_female_idle_part_leg_r",
+      "name": "leg_r",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_leg_r.png",
+      "width": 99,
+      "height": 317,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_leg_r.webp",
+      "webpVersion": "cb8ec2e22d1c2a16",
+      "pngVersion": "459dd531d6579c80"
+    },
+    {
+      "id": "protagonist_female_idle_part_arm_l",
+      "name": "arm_l",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_arm_l.png",
+      "width": 107,
+      "height": 224,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_arm_l.webp",
+      "webpVersion": "07bdc3499eea08e8",
+      "pngVersion": "3b6d931a5c9fa77a"
+    },
+    {
+      "id": "protagonist_female_idle_part_arm_r",
+      "name": "arm_r",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_arm_r.png",
+      "width": 115,
+      "height": 224,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_arm_r.webp",
+      "webpVersion": "e8789ce5ff11a645",
+      "pngVersion": "5cdbdee1d46e92b2"
+    },
+    {
+      "id": "protagonist_female_idle_part_torso",
+      "name": "torso",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_torso.png",
+      "width": 308,
+      "height": 431,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_torso.webp",
+      "webpVersion": "4d6764bdc365581e",
+      "pngVersion": "fc5950ee7f859038"
+    },
+    {
+      "id": "protagonist_female_idle_part_head",
+      "name": "head",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_head.png",
+      "width": 350,
+      "height": 426,
+      "nativeFacing": 1,
+      "qc": {
+        "isolatedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_head.webp",
+      "webpVersion": "d172e9135216a3c8",
+      "pngVersion": "aa28f61ddccdecf6"
+    },
+    {
+      "id": "protagonist_female_idle_part_arm_l_bent",
+      "name": "arm_l_bent",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_arm_l_bent.png",
+      "width": 107,
+      "height": 224,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_arm_l_bent.webp",
+      "webpVersion": "a9d75f3682e3fd05",
+      "pngVersion": "27877aef34554986"
+    },
+    {
+      "id": "protagonist_female_idle_part_arm_r_bent",
+      "name": "arm_r_bent",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_arm_r_bent.png",
+      "width": 115,
+      "height": 224,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_arm_r_bent.webp",
+      "webpVersion": "2dbc510fb1a5b1ef",
+      "pngVersion": "847d4e224fa7e792"
+    },
+    {
+      "id": "protagonist_female_idle_part_head_happy",
+      "name": "head_happy",
+      "category": "character-part",
+      "file": "protagonist_female_idle_part_head_happy.png",
+      "width": 350,
+      "height": 426,
+      "nativeFacing": 1,
+      "qc": {
+        "whiteFringePixels": 0,
+        "isolatedNoiseComponents": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_idle_part_head_happy.webp",
+      "webpVersion": "bd5a30f3c871b8a0",
+      "pngVersion": "ce46bf94e6762ef4"
+    },
+    {
+      "id": "protagonist_female_claude_tietie_c1",
+      "name": "女领航员 · claude · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_claude_tietie_c1.png",
+      "width": 768,
+      "height": 960,
+      "recommendedHeightPx": 134.387,
+      "anchorX": 0.346052,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3258,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 4,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_claude_tietie_c1.webp",
+      "pngVersion": "77e06edb124b9760",
+      "webpVersion": "b0f2a1cdeec79f65"
+    },
+    {
+      "id": "protagonist_female_claude_tietie_c2",
+      "name": "女领航员 · claude · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_claude_tietie_c2.png",
+      "width": 768,
+      "height": 960,
+      "recommendedHeightPx": 134.387,
+      "anchorX": 0.346052,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3258,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 4,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_claude_tietie_c2.webp",
+      "pngVersion": "7b01e681d8f99351",
+      "webpVersion": "2d4b9c4385d7e585"
+    },
+    {
+      "id": "protagonist_female_xiaofeiyu_tietie_c1",
+      "name": "女领航员 · xiaofeiyu · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_xiaofeiyu_tietie_c1.png",
+      "width": 750,
+      "height": 960,
+      "recommendedHeightPx": 144.0441,
+      "anchorX": 0.344585,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3547,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_xiaofeiyu_tietie_c1.webp",
+      "pngVersion": "a37c0200dc904b4b",
+      "webpVersion": "5bdf762780e0bf04"
+    },
+    {
+      "id": "protagonist_female_xiaofeiyu_tietie_c2",
+      "name": "女领航员 · xiaofeiyu · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_xiaofeiyu_tietie_c2.png",
+      "width": 750,
+      "height": 960,
+      "recommendedHeightPx": 144.0441,
+      "anchorX": 0.344585,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3547,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_xiaofeiyu_tietie_c2.webp",
+      "pngVersion": "421a65168b085269",
+      "webpVersion": "fdd32f546ac44c77"
+    },
+    {
+      "id": "protagonist_female_kimi_tietie_c1",
+      "name": "女领航员 · kimi · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_kimi_tietie_c1.png",
+      "width": 755,
+      "height": 960,
+      "recommendedHeightPx": 143.8671,
+      "anchorX": 0.344866,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3336,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 2,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_kimi_tietie_c1.webp",
+      "pngVersion": "5d2ff7258a498f90",
+      "webpVersion": "334695a3b8f8df69"
+    },
+    {
+      "id": "protagonist_female_kimi_tietie_c2",
+      "name": "女领航员 · kimi · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_kimi_tietie_c2.png",
+      "width": 755,
+      "height": 960,
+      "recommendedHeightPx": 143.8671,
+      "anchorX": 0.344866,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3336,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 2,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_kimi_tietie_c2.webp",
+      "pngVersion": "bcde8311b28821fa",
+      "webpVersion": "072e49efd7af1dda"
+    },
+    {
+      "id": "protagonist_female_hunyuan_tietie_c1",
+      "name": "女领航员 · hunyuan · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_hunyuan_tietie_c1.png",
+      "width": 792,
+      "height": 960,
+      "recommendedHeightPx": 149.5079,
+      "anchorX": 0.311302,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3851,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 6,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_hunyuan_tietie_c1.webp",
+      "pngVersion": "c1956667db98261c",
+      "webpVersion": "10d39ca6f87cef70"
+    },
+    {
+      "id": "protagonist_female_hunyuan_tietie_c2",
+      "name": "女领航员 · hunyuan · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_hunyuan_tietie_c2.png",
+      "width": 792,
+      "height": 960,
+      "recommendedHeightPx": 149.5079,
+      "anchorX": 0.311302,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3851,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 6,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_hunyuan_tietie_c2.webp",
+      "pngVersion": "10a8d98779242a7e",
+      "webpVersion": "0b31d92a6e4b822c"
+    },
+    {
+      "id": "protagonist_female_minimax_tietie_c1",
+      "name": "女领航员 · minimax · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_minimax_tietie_c1.png",
+      "width": 675,
+      "height": 960,
+      "recommendedHeightPx": 141.5455,
+      "anchorX": 0.369718,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3267,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 2,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_minimax_tietie_c1.webp",
+      "pngVersion": "97767835a3bef83e",
+      "webpVersion": "115940f35747c9a2"
+    },
+    {
+      "id": "protagonist_female_minimax_tietie_c2",
+      "name": "女领航员 · minimax · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_minimax_tietie_c2.png",
+      "width": 675,
+      "height": 960,
+      "recommendedHeightPx": 141.5455,
+      "anchorX": 0.369718,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3267,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 2,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_minimax_tietie_c2.webp",
+      "pngVersion": "11dd0ac8da7965d2",
+      "webpVersion": "26ce91275dfd3bb1"
+    },
+    {
+      "id": "protagonist_female_glm_tietie_c1",
+      "name": "女领航员 · glm · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_glm_tietie_c1.png",
+      "width": 738,
+      "height": 960,
+      "recommendedHeightPx": 143.5701,
+      "anchorX": 0.35034,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3293,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_glm_tietie_c1.webp",
+      "pngVersion": "44d08931cedeaa48",
+      "webpVersion": "fee9e34715792234"
+    },
+    {
+      "id": "protagonist_female_glm_tietie_c2",
+      "name": "女领航员 · glm · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_glm_tietie_c2.png",
+      "width": 738,
+      "height": 960,
+      "recommendedHeightPx": 143.5701,
+      "anchorX": 0.35034,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3293,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_glm_tietie_c2.webp",
+      "pngVersion": "b260dc77cde38ab0",
+      "webpVersion": "ceb73ef5698496f5"
+    },
+    {
+      "id": "protagonist_female_qwen_tietie_c1",
+      "name": "女领航员 · qwen · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_qwen_tietie_c1.png",
+      "width": 716,
+      "height": 960,
+      "recommendedHeightPx": 140.3419,
+      "anchorX": 0.336028,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3286,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_qwen_tietie_c1.webp",
+      "pngVersion": "b941ad510eaa79f3",
+      "webpVersion": "7eb69aa60c07ce6d"
+    },
+    {
+      "id": "protagonist_female_qwen_tietie_c2",
+      "name": "女领航员 · qwen · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_qwen_tietie_c2.png",
+      "width": 716,
+      "height": 960,
+      "recommendedHeightPx": 140.3419,
+      "anchorX": 0.336028,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3286,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_qwen_tietie_c2.webp",
+      "pngVersion": "e42dc2486e35360a",
+      "webpVersion": "e401317a880ce6ae"
+    },
+    {
+      "id": "protagonist_female_grok_tietie_c1",
+      "name": "女领航员 · grok · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_grok_tietie_c1.png",
+      "width": 751,
+      "height": 960,
+      "recommendedHeightPx": 147.282,
+      "anchorX": 0.34307,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3302,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_grok_tietie_c1.webp",
+      "pngVersion": "ec7e3a72eb6140be",
+      "webpVersion": "841936620dc4b4e4"
+    },
+    {
+      "id": "protagonist_female_grok_tietie_c2",
+      "name": "女领航员 · grok · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_grok_tietie_c2.png",
+      "width": 751,
+      "height": 960,
+      "recommendedHeightPx": 147.282,
+      "anchorX": 0.34307,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3302,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_grok_tietie_c2.webp",
+      "pngVersion": "122cfa1e8b8eda90",
+      "webpVersion": "923ba4e687e3fd01"
+    },
+    {
+      "id": "protagonist_female_gpt_tietie_c1",
+      "name": "女领航员 · gpt · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_gpt_tietie_c1.png",
+      "width": 738,
+      "height": 960,
+      "recommendedHeightPx": 150.3918,
+      "anchorX": 0.330262,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3639,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_gpt_tietie_c1.webp",
+      "pngVersion": "127a3ffe195c1968",
+      "webpVersion": "883ea2a09308725d"
+    },
+    {
+      "id": "protagonist_female_gpt_tietie_c2",
+      "name": "女领航员 · gpt · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_gpt_tietie_c2.png",
+      "width": 738,
+      "height": 960,
+      "recommendedHeightPx": 150.3918,
+      "anchorX": 0.330262,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3639,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 1,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_gpt_tietie_c2.webp",
+      "pngVersion": "c621f213883d0774",
+      "webpVersion": "9b05af3139c8d8e1"
+    },
+    {
+      "id": "protagonist_female_gemini_tietie_c1",
+      "name": "女领航员 · gemini · 贴贴 C1",
+      "category": "character",
+      "file": "protagonist_female_gemini_tietie_c1.png",
+      "width": 768,
+      "height": 960,
+      "recommendedHeightPx": 151.4145,
+      "anchorX": 0.325016,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3779,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_gemini_tietie_c1.webp",
+      "pngVersion": "e65a8e0850486a0a",
+      "webpVersion": "5090a0bbcac4efd4"
+    },
+    {
+      "id": "protagonist_female_gemini_tietie_c2",
+      "name": "女领航员 · gemini · 贴贴 C2",
+      "category": "character",
+      "file": "protagonist_female_gemini_tietie_c2.png",
+      "width": 768,
+      "height": 960,
+      "recommendedHeightPx": 151.4145,
+      "anchorX": 0.325016,
+      "anchorY": 0.989062,
+      "nativeFacing": 1,
+      "qc": {
+        "transparentRatio": 0.3779,
+        "isolatedNoiseComponents": 0,
+        "removedNoiseComponents": 0,
+        "whiteFringePixels": 0,
+        "passed": true
+      },
+      "webp": "protagonist_female_gemini_tietie_c2.webp",
+      "pngVersion": "f00029664e385945",
+      "webpVersion": "c6278e557bf481f4"
+    }
+  ],
+  "rigs": {
+    "xiaofeiyu_idle": {
+      "baseAssetId": "xiaofeiyu_idle",
+      "baseWidth": 721,
+      "baseHeight": 960,
+      "recommendedHeightPx": 132,
+      "anchorX": 0.38531,
+      "anchorY": 0.98078,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "tail",
+          "assetId": "xiaofeiyu_idle_part_tail",
+          "parent": "torso",
+          "pivot": [
+            433,
+            756
+          ],
+          "cropOffset": [
+            357,
+            614
+          ],
+          "tip": [
+            696,
+            629
+          ]
+        },
+        {
+          "id": "hair_back",
+          "assetId": "xiaofeiyu_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            263,
+            351
+          ],
+          "cropOffset": [
+            6,
+            312
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "xiaofeiyu_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            210,
+            754
+          ],
+          "cropOffset": [
+            170,
+            725
+          ],
+          "sole": [
+            205,
+            942
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "xiaofeiyu_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            322,
+            753
+          ],
+          "cropOffset": [
+            270,
+            718
+          ],
+          "sole": [
+            328,
+            948
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "xiaofeiyu_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            185,
+            478
+          ],
+          "cropOffset": [
+            75,
+            444
+          ],
+          "elbow": [
+            83,
+            103
+          ],
+          "palm": [
+            23,
+            198
+          ],
+          "bentAssetId": "xiaofeiyu_idle_part_arm_l_bent",
+          "elbowRadius": 35
+        },
+        {
+          "id": "arm_r",
+          "assetId": "xiaofeiyu_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            371,
+            478
+          ],
+          "cropOffset": [
+            325,
+            438
+          ],
+          "elbow": [
+            55,
+            110
+          ],
+          "palm": [
+            118,
+            212
+          ],
+          "bentAssetId": "xiaofeiyu_idle_part_arm_r_bent",
+          "elbowRadius": 40
+        },
+        {
+          "id": "torso",
+          "assetId": "xiaofeiyu_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            263,
+            635
+          ],
+          "cropOffset": [
+            54,
+            393
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "xiaofeiyu_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            260,
+            414
+          ],
+          "cropOffset": [
+            15,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.8,
+      "walkStride": 32,
+      "stepReach": 9.3,
+      "tailDrag": -1,
+      "mouth": [
+        253,
+        388
+      ],
+      "happyHead": "xiaofeiyu_idle_part_head_happy"
+    },
+    "protagonist_idle": {
+      "baseAssetId": "protagonist_idle",
+      "baseWidth": 469,
+      "baseHeight": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.49474,
+      "anchorY": 0.98444,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "leg_l",
+          "assetId": "protagonist_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            171,
+            616
+          ],
+          "cropOffset": [
+            104,
+            596
+          ],
+          "sole": [
+            142,
+            939
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "protagonist_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            267,
+            638
+          ],
+          "cropOffset": [
+            210,
+            596
+          ],
+          "sole": [
+            287,
+            948
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "protagonist_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            143,
+            457
+          ],
+          "cropOffset": [
+            49,
+            416
+          ],
+          "elbow": [
+            81,
+            120
+          ],
+          "palm": [
+            36,
+            256
+          ],
+          "bentAssetId": "protagonist_idle_part_arm_l_bent",
+          "elbowRadius": 32
+        },
+        {
+          "id": "arm_r",
+          "assetId": "protagonist_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            307,
+            459
+          ],
+          "cropOffset": [
+            264,
+            413
+          ],
+          "elbow": [
+            71,
+            123
+          ],
+          "palm": [
+            119,
+            262
+          ],
+          "bentAssetId": "protagonist_idle_part_arm_r_bent",
+          "elbowRadius": 34
+        },
+        {
+          "id": "torso",
+          "assetId": "protagonist_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            223,
+            615
+          ],
+          "cropOffset": [
+            116,
+            376
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "protagonist_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            229,
+            390
+          ],
+          "cropOffset": [
+            6,
+            6
+          ]
+        }
+      ],
+      "walkStride": 34,
+      "stepReach": 10.4,
+      "happyHead": "protagonist_idle_part_head_happy",
+      "mouth": [
+        196,
+        353
+      ],
+      "legTravel": {
+        "x": [
+          -12,
+          12
+        ],
+        "y": [
+          -52,
+          8
+        ]
+      }
+    },
+    "claude_idle": {
+      "baseAssetId": "claude_idle",
+      "baseWidth": 683,
+      "baseHeight": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.46697,
+      "anchorY": 0.97527,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "claude_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            317,
+            319
+          ],
+          "cropOffset": [
+            6,
+            291
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "claude_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            272,
+            747
+          ],
+          "cropOffset": [
+            212,
+            707
+          ],
+          "sole": [
+            250,
+            940
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "claude_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            381,
+            747
+          ],
+          "cropOffset": [
+            336,
+            707
+          ],
+          "sole": [
+            376,
+            949
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "claude_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            213,
+            438
+          ],
+          "cropOffset": [
+            109,
+            396
+          ],
+          "elbow": [
+            83,
+            124
+          ],
+          "palm": [
+            37,
+            232
+          ],
+          "bentAssetId": "claude_idle_part_arm_l_bent",
+          "elbowRadius": 33
+        },
+        {
+          "id": "arm_r",
+          "assetId": "claude_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            418,
+            437
+          ],
+          "cropOffset": [
+            379,
+            398
+          ],
+          "elbow": [
+            67,
+            128
+          ],
+          "palm": [
+            120,
+            239
+          ],
+          "bentAssetId": "claude_idle_part_arm_r_bent",
+          "elbowRadius": 41
+        },
+        {
+          "id": "torso",
+          "assetId": "claude_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            318,
+            656
+          ],
+          "cropOffset": [
+            96,
+            359
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "claude_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            315,
+            390
+          ],
+          "cropOffset": [
+            93,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.65,
+      "hairLimit": 0.07,
+      "walkStride": 31,
+      "stepReach": 9.5,
+      "mouth": [
+        310,
+        345
+      ],
+      "happyHead": "claude_idle_part_head_happy"
+    },
+    "gpt_idle": {
+      "baseAssetId": "gpt_idle",
+      "baseWidth": 700,
+      "baseHeight": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.44929,
+      "anchorY": 0.98277,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "tail",
+          "assetId": "gpt_idle_part_tail",
+          "parent": "torso",
+          "pivot": [
+            385,
+            738
+          ],
+          "cropOffset": [
+            340,
+            676
+          ],
+          "tip": [
+            673,
+            689
+          ]
+        },
+        {
+          "id": "hair_back",
+          "assetId": "gpt_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            303,
+            397
+          ],
+          "cropOffset": [
+            6,
+            335
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "gpt_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            247,
+            733
+          ],
+          "cropOffset": [
+            192,
+            693
+          ],
+          "sole": [
+            235,
+            943
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "gpt_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            362,
+            736
+          ],
+          "cropOffset": [
+            311,
+            696
+          ],
+          "sole": [
+            364,
+            948
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "gpt_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            213,
+            513
+          ],
+          "cropOffset": [
+            77,
+            460
+          ],
+          "elbow": [
+            105,
+            108
+          ],
+          "palm": [
+            41,
+            203
+          ],
+          "bentAssetId": "gpt_idle_part_arm_l_bent",
+          "elbowRadius": 30
+        },
+        {
+          "id": "arm_r",
+          "assetId": "gpt_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            411,
+            514
+          ],
+          "cropOffset": [
+            373,
+            460
+          ],
+          "elbow": [
+            66,
+            109
+          ],
+          "palm": [
+            130,
+            204
+          ],
+          "bentAssetId": "gpt_idle_part_arm_r_bent",
+          "elbowRadius": 30
+        },
+        {
+          "id": "torso",
+          "assetId": "gpt_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            303,
+            636
+          ],
+          "cropOffset": [
+            139,
+            436
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "gpt_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            310,
+            466
+          ],
+          "cropOffset": [
+            59,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.65,
+      "tailLimit": 0.24,
+      "hairLimit": 0.09,
+      "walkStride": 31,
+      "stepReach": 9.5,
+      "tailDrag": -1,
+      "mouth": [
+        305,
+        428
+      ],
+      "happyHead": "gpt_idle_part_head_happy"
+    },
+    "gemini_idle": {
+      "baseAssetId": "gemini_idle",
+      "baseWidth": 677,
+      "baseHeight": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.46331,
+      "anchorY": 0.98275,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "gemini_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            333,
+            385
+          ],
+          "cropOffset": [
+            6,
+            326
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "gemini_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            266,
+            765
+          ],
+          "cropOffset": [
+            213,
+            739
+          ],
+          "sole": [
+            249,
+            941
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "gemini_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            364,
+            766
+          ],
+          "cropOffset": [
+            321,
+            741
+          ],
+          "sole": [
+            372,
+            949
+          ]
+        },
+        {
+          "id": "torso",
+          "assetId": "gemini_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            318,
+            622
+          ],
+          "cropOffset": [
+            119,
+            452
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "gemini_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            224,
+            557
+          ],
+          "cropOffset": [
+            102,
+            527
+          ],
+          "elbow": [
+            95,
+            77
+          ],
+          "palm": [
+            40,
+            161
+          ],
+          "bentAssetId": "gemini_idle_part_arm_l_bent",
+          "elbowRadius": 35
+        },
+        {
+          "id": "arm_r",
+          "assetId": "gemini_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            394,
+            556
+          ],
+          "cropOffset": [
+            376,
+            525
+          ],
+          "elbow": [
+            63,
+            84
+          ],
+          "palm": [
+            122,
+            176
+          ],
+          "bentAssetId": "gemini_idle_part_arm_r_bent",
+          "elbowRadius": 38
+        },
+        {
+          "id": "head",
+          "assetId": "gemini_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            308,
+            486
+          ],
+          "cropOffset": [
+            65,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.5,
+      "hairLimit": 0.078,
+      "dashArmL": 0.09,
+      "dashArmR": -0.11,
+      "dashLegScale": 0.84,
+      "walkStride": 29,
+      "stepReach": 8.7,
+      "mouth": [
+        292,
+        449
+      ],
+      "happyHead": "gemini_idle_part_head_happy"
+    },
+    "kimi_idle": {
+      "baseAssetId": "kimi_idle",
+      "baseWidth": 669,
+      "baseHeight": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.45934,
+      "anchorY": 0.98756,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "kimi_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            333,
+            323
+          ],
+          "cropOffset": [
+            6,
+            283
+          ]
+        },
+        {
+          "id": "skirt_back",
+          "assetId": "kimi_idle_part_skirt_back",
+          "parent": "torso",
+          "pivot": [
+            314,
+            629
+          ],
+          "cropOffset": [
+            98,
+            679
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "kimi_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            254,
+            688
+          ],
+          "cropOffset": [
+            204,
+            648
+          ],
+          "sole": [
+            245,
+            942
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "kimi_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            354,
+            715
+          ],
+          "cropOffset": [
+            301,
+            675
+          ],
+          "sole": [
+            369,
+            948
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "kimi_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            218,
+            488
+          ],
+          "cropOffset": [
+            104,
+            438
+          ],
+          "elbow": [
+            97,
+            106
+          ],
+          "palm": [
+            36,
+            208
+          ],
+          "bentAssetId": "kimi_idle_part_arm_l_bent",
+          "elbowRadius": 38
+        },
+        {
+          "id": "arm_r",
+          "assetId": "kimi_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            417,
+            488
+          ],
+          "cropOffset": [
+            380,
+            436
+          ],
+          "elbow": [
+            49,
+            108
+          ],
+          "palm": [
+            110,
+            213
+          ],
+          "bentAssetId": "kimi_idle_part_arm_r_bent",
+          "elbowRadius": 40
+        },
+        {
+          "id": "torso",
+          "assetId": "kimi_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            305,
+            627
+          ],
+          "cropOffset": [
+            79,
+            365
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "kimi_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            314,
+            409
+          ],
+          "cropOffset": [
+            98,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.56,
+      "hairLimit": 0.09,
+      "walkStride": 30,
+      "stepReach": 8.6,
+      "mouth": [
+        288,
+        362
+      ],
+      "happyHead": "kimi_idle_part_head_happy"
+    },
+    "glm_idle": {
+      "baseAssetId": "glm_idle",
+      "baseWidth": 598,
+      "baseHeight": 960,
+      "recommendedHeightPx": 134,
+      "anchorX": 0.54161,
+      "anchorY": 0.98659,
+      "nativeFacing": 1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "glm_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            333,
+            307
+          ],
+          "cropOffset": [
+            6,
+            271
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "glm_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            265,
+            785
+          ],
+          "cropOffset": [
+            218,
+            745
+          ],
+          "sole": [
+            290,
+            949
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "glm_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            357,
+            787
+          ],
+          "cropOffset": [
+            312,
+            747
+          ],
+          "sole": [
+            391,
+            940
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "glm_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            246,
+            423
+          ],
+          "cropOffset": [
+            136,
+            366
+          ],
+          "elbow": [
+            118,
+            123
+          ],
+          "palm": [
+            45,
+            232
+          ],
+          "bentAssetId": "glm_idle_part_arm_l_bent",
+          "elbowRadius": 38
+        },
+        {
+          "id": "arm_r",
+          "assetId": "glm_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            405,
+            430
+          ],
+          "cropOffset": [
+            373,
+            386
+          ],
+          "elbow": [
+            48,
+            112
+          ],
+          "palm": [
+            100,
+            212
+          ],
+          "bentAssetId": "glm_idle_part_arm_r_bent",
+          "elbowRadius": 22
+        },
+        {
+          "id": "torso",
+          "assetId": "glm_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            314,
+            633
+          ],
+          "cropOffset": [
+            80,
+            328
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "glm_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            330,
+            370
+          ],
+          "cropOffset": [
+            104,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.65,
+      "hairLimit": 0.09,
+      "dashLegScale": 0.65,
+      "walkStride": 26,
+      "stepReach": 7.8,
+      "mouth": [
+        336,
+        327
+      ],
+      "happyHead": "glm_idle_part_head_happy"
+    },
+    "qwen_idle": {
+      "baseAssetId": "qwen_idle",
+      "baseWidth": 618,
+      "baseHeight": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.47437,
+      "anchorY": 0.98958,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "qwen_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            331,
+            308
+          ],
+          "cropOffset": [
+            6,
+            257
+          ]
+        },
+        {
+          "id": "skirt_back",
+          "assetId": "qwen_idle_part_skirt_back",
+          "parent": "torso",
+          "pivot": [
+            301,
+            667
+          ],
+          "cropOffset": [
+            101,
+            821
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "qwen_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            225,
+            792
+          ],
+          "cropOffset": [
+            179,
+            752
+          ],
+          "sole": [
+            222,
+            944
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "qwen_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            347,
+            792
+          ],
+          "cropOffset": [
+            303,
+            752
+          ],
+          "sole": [
+            349,
+            949
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "qwen_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            201,
+            483
+          ],
+          "cropOffset": [
+            47,
+            442
+          ],
+          "elbow": [
+            118,
+            89
+          ],
+          "palm": [
+            58,
+            170
+          ],
+          "bentAssetId": "qwen_idle_part_arm_l_bent",
+          "elbowRadius": 35
+        },
+        {
+          "id": "arm_r",
+          "assetId": "qwen_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            384,
+            481
+          ],
+          "cropOffset": [
+            345,
+            441
+          ],
+          "elbow": [
+            82,
+            84
+          ],
+          "palm": [
+            151,
+            160
+          ],
+          "bentAssetId": "qwen_idle_part_arm_r_bent",
+          "elbowRadius": 35
+        },
+        {
+          "id": "torso",
+          "assetId": "qwen_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            285,
+            640
+          ],
+          "cropOffset": [
+            95,
+            343
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "qwen_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            292,
+            387
+          ],
+          "cropOffset": [
+            75,
+            6
+          ]
+        }
+      ],
+      "armSwingL": 0.38,
+      "armSwingR": 0.25,
+      "dashArmL": 0.067,
+      "dashArmR": -0.05,
+      "hairLimit": 0.075,
+      "dashLegScale": 0.65,
+      "walkStride": 26,
+      "stepReach": 7.5,
+      "mouth": [
+        275,
+        349
+      ],
+      "happyHead": "qwen_idle_part_head_happy"
+    },
+    "grok_idle": {
+      "baseAssetId": "grok_idle",
+      "baseWidth": 718,
+      "baseHeight": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.50394,
+      "anchorY": 0.9886,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_l",
+          "assetId": "grok_idle_part_hair_l",
+          "parent": "head",
+          "pivot": [
+            198,
+            159
+          ],
+          "cropOffset": [
+            6,
+            92
+          ]
+        },
+        {
+          "id": "hair_r",
+          "assetId": "grok_idle_part_hair_r",
+          "parent": "head",
+          "pivot": [
+            498,
+            159
+          ],
+          "cropOffset": [
+            442,
+            65
+          ]
+        },
+        {
+          "id": "skirt_back",
+          "assetId": "grok_idle_part_skirt_back",
+          "parent": "torso",
+          "pivot": [
+            342,
+            686
+          ],
+          "cropOffset": [
+            117,
+            679
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "grok_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            291,
+            673
+          ],
+          "cropOffset": [
+            240,
+            633
+          ],
+          "sole": [
+            307,
+            949
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "grok_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            394,
+            667
+          ],
+          "cropOffset": [
+            344,
+            627
+          ],
+          "sole": [
+            426,
+            945
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "grok_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            248,
+            499
+          ],
+          "cropOffset": [
+            124,
+            468
+          ],
+          "elbow": [
+            106,
+            77
+          ],
+          "palm": [
+            35,
+            155
+          ],
+          "bentAssetId": "grok_idle_part_arm_l_bent",
+          "elbowRadius": 27
+        },
+        {
+          "id": "arm_r",
+          "assetId": "grok_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            426,
+            497
+          ],
+          "cropOffset": [
+            392,
+            458
+          ],
+          "elbow": [
+            62,
+            83
+          ],
+          "palm": [
+            139,
+            168
+          ],
+          "bentAssetId": "grok_idle_part_arm_r_bent",
+          "elbowRadius": 27
+        },
+        {
+          "id": "torso",
+          "assetId": "grok_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            345,
+            619
+          ],
+          "cropOffset": [
+            108,
+            64
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "grok_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            337,
+            416
+          ],
+          "cropOffset": [
+            185,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.65,
+      "hairLimit": 0.115,
+      "walkStride": 31,
+      "stepReach": 9.5,
+      "mouth": [
+        323,
+        358
+      ],
+      "happyHead": "grok_idle_part_head_happy"
+    },
+    "hunyuan_idle": {
+      "baseAssetId": "hunyuan_idle",
+      "baseWidth": 641,
+      "baseHeight": 960,
+      "recommendedHeightPx": 140,
+      "anchorX": 0.39743,
+      "anchorY": 0.98758,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "tail",
+          "assetId": "hunyuan_idle_part_tail",
+          "parent": "torso",
+          "pivot": [
+            315,
+            704
+          ],
+          "cropOffset": [
+            279,
+            558
+          ],
+          "tip": [
+            583,
+            563
+          ]
+        },
+        {
+          "id": "hair_back",
+          "assetId": "hunyuan_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            247,
+            386
+          ],
+          "cropOffset": [
+            6,
+            337
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "hunyuan_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            185,
+            710
+          ],
+          "cropOffset": [
+            137,
+            670
+          ],
+          "sole": [
+            216,
+            949
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "hunyuan_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            286,
+            711
+          ],
+          "cropOffset": [
+            239,
+            671
+          ],
+          "sole": [
+            295,
+            948
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "hunyuan_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            139,
+            511
+          ],
+          "cropOffset": [
+            43,
+            467
+          ],
+          "elbow": [
+            74,
+            105
+          ],
+          "palm": [
+            32,
+            185
+          ],
+          "bentAssetId": "hunyuan_idle_part_arm_l_bent",
+          "elbowRadius": 29
+        },
+        {
+          "id": "arm_r",
+          "assetId": "hunyuan_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            322,
+            508
+          ],
+          "cropOffset": [
+            287,
+            463
+          ],
+          "elbow": [
+            63,
+            113
+          ],
+          "palm": [
+            114,
+            199
+          ],
+          "bentAssetId": "hunyuan_idle_part_arm_r_bent",
+          "elbowRadius": 34
+        },
+        {
+          "id": "torso",
+          "assetId": "hunyuan_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            231,
+            634
+          ],
+          "cropOffset": [
+            85,
+            385
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "hunyuan_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            236,
+            432
+          ],
+          "cropOffset": [
+            11,
+            6
+          ]
+        }
+      ],
+      "armSwing": 0.6,
+      "tailLimit": 0.18,
+      "hairLimit": 0.085,
+      "walkStride": 31,
+      "stepReach": 9.5,
+      "tailDrag": -1,
+      "mouth": [
+        205,
+        380
+      ],
+      "happyHead": "hunyuan_idle_part_head_happy"
+    },
+    "minimax_idle": {
+      "baseAssetId": "minimax_idle",
+      "baseWidth": 612,
+      "baseHeight": 960,
+      "recommendedHeightPx": 138,
+      "anchorX": 0.54256,
+      "anchorY": 0.98366,
+      "nativeFacing": 1,
+      "parts": [
+        {
+          "id": "skirt_back",
+          "assetId": "minimax_idle_part_skirt_back",
+          "parent": "torso",
+          "pivot": [
+            302,
+            710
+          ],
+          "cropOffset": [
+            108,
+            669
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "minimax_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            244,
+            759
+          ],
+          "cropOffset": [
+            160,
+            719
+          ],
+          "sole": [
+            238,
+            949
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "minimax_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            360,
+            759
+          ],
+          "cropOffset": [
+            307,
+            719
+          ],
+          "sole": [
+            396,
+            943
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "minimax_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            190,
+            435
+          ],
+          "cropOffset": [
+            6,
+            390
+          ],
+          "elbow": [
+            140,
+            96
+          ],
+          "palm": [
+            39,
+            218
+          ],
+          "bentAssetId": "minimax_idle_part_arm_l_bent",
+          "elbowRadius": 41
+        },
+        {
+          "id": "arm_r",
+          "assetId": "minimax_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            386,
+            456
+          ],
+          "cropOffset": [
+            349,
+            410
+          ],
+          "elbow": [
+            94,
+            65
+          ],
+          "palm": [
+            212,
+            147
+          ],
+          "bentAssetId": "minimax_idle_part_arm_r_bent",
+          "elbowRadius": 41
+        },
+        {
+          "id": "torso",
+          "assetId": "minimax_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            298,
+            632
+          ],
+          "cropOffset": [
+            57,
+            364
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "minimax_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            294,
+            379
+          ],
+          "cropOffset": [
+            48,
+            6
+          ]
+        }
+      ],
+      "armSwingL": 0.56,
+      "armSwingR": 0.22,
+      "dashArmL": 0.09,
+      "dashArmR": -0.035,
+      "walkStride": 30,
+      "stepReach": 10,
+      "mouth": [
+        310,
+        340
+      ],
+      "happyHead": "minimax_idle_part_head_happy"
+    },
+    "protagonist_female_idle": {
+      "baseAssetId": "protagonist_female_idle",
+      "baseWidth": 421,
+      "baseHeight": 960,
+      "recommendedHeightPx": 136,
+      "anchorX": 0.47813,
+      "anchorY": 0.98745,
+      "nativeFacing": -1,
+      "parts": [
+        {
+          "id": "hair_back",
+          "assetId": "protagonist_female_idle_part_hair_back",
+          "parent": "torso",
+          "pivot": [
+            209,
+            267
+          ],
+          "cropOffset": [
+            6,
+            239
+          ]
+        },
+        {
+          "id": "leg_l",
+          "assetId": "protagonist_female_idle_part_leg_l",
+          "parent": "torso",
+          "pivot": [
+            145,
+            683
+          ],
+          "cropOffset": [
+            88,
+            638
+          ],
+          "sole": [
+            120,
+            941
+          ]
+        },
+        {
+          "id": "leg_r",
+          "assetId": "protagonist_female_idle_part_leg_r",
+          "parent": "torso",
+          "pivot": [
+            245,
+            686
+          ],
+          "cropOffset": [
+            198,
+            637
+          ],
+          "sole": [
+            252,
+            949
+          ]
+        },
+        {
+          "id": "arm_l",
+          "assetId": "protagonist_female_idle_part_arm_l",
+          "parent": "torso",
+          "pivot": [
+            106,
+            436
+          ],
+          "cropOffset": [
+            27,
+            415
+          ],
+          "elbow": [
+            51,
+            112
+          ],
+          "palm": [
+            25,
+            190
+          ],
+          "elbowRadius": 28,
+          "bentAssetId": "protagonist_female_idle_part_arm_l_bent"
+        },
+        {
+          "id": "arm_r",
+          "assetId": "protagonist_female_idle_part_arm_r",
+          "parent": "torso",
+          "pivot": [
+            299,
+            441
+          ],
+          "cropOffset": [
+            271,
+            418
+          ],
+          "elbow": [
+            55,
+            108
+          ],
+          "palm": [
+            93,
+            190
+          ],
+          "elbowRadius": 31,
+          "bentAssetId": "protagonist_female_idle_part_arm_r_bent"
+        },
+        {
+          "id": "torso",
+          "assetId": "protagonist_female_idle_part_torso",
+          "parent": null,
+          "pivot": [
+            199,
+            520
+          ],
+          "cropOffset": [
+            52,
+            315
+          ]
+        },
+        {
+          "id": "head",
+          "assetId": "protagonist_female_idle_part_head",
+          "parent": "torso",
+          "pivot": [
+            202,
+            317
+          ],
+          "cropOffset": [
+            33,
+            6
+          ]
+        }
+      ],
+      "mouth": [
+        189,
+        287
+      ],
+      "hairLimit": 0.068,
+      "armSwing": 0.58,
+      "legTravel": {
+        "x": [
+          -11,
+          11
+        ],
+        "y": [
+          -42,
+          8
+        ]
+      },
+      "walkStride": 29,
+      "stepReach": 8.5,
+      "happyHead": "protagonist_female_idle_part_head_happy"
+    }
+  }
+}
