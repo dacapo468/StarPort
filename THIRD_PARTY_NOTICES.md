@@ -28,7 +28,7 @@ StarPort's code and eligible original assets are licensed under the [MIT License
 ## 2. Declared External Dependencies (Not Vendored in Repository)
 
 - **sharp 0.35.6** decodes uploaded profile pictures. The JavaScript package uses Apache-2.0. npm installs a platform-specific native package with libvips and its codecs. The native package includes the applicable license notices. [sharp](https://github.com/lovell/sharp)
-- **DOMPurify 3.4.16**, Cure53 and contributors — **Apache-2.0 OR MPL-2.0**: https://github.com/cure53/DOMPurify
+- **DOMPurify 3.5.1**, Cure53 and contributors — **Apache-2.0 OR MPL-2.0**: https://github.com/cure53/DOMPurify
   - Installed via npm (`node_modules/dompurify`); license files are preserved by npm.
 - **ZXing Core (`com.google.zxing:core` 3.5.3)**, ZXing authors — **Apache-2.0**: https://github.com/zxing/zxing
   - Referenced by the optional Android companion app (`apps/mobile/android/app/build.gradle`); fetched by Gradle at build time. The APK includes the upstream license and third-party notices at `assets/licenses/ZXing-LICENSE.txt`. The source ZIP and desktop candidate do not contain a compiled APK.

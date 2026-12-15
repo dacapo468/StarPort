@@ -12,8 +12,8 @@ export XDG_DATA_HOME="$sandbox/share"
 export npm_config_registry=http://127.0.0.1:1
 mkdir -p "$HOME"
 original_home=$HOME
-v1=
-v2=
+v1=${2:-0.3.0-rc.1}
+v2=${3:-0.3.0-rc.2}
 fixture="$sandbox/expected.json"
 if [ "$platform" = linux-x64 ]; then
     app="$HOME/.local/opt/starport/app"

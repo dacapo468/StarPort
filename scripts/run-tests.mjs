@@ -16,8 +16,11 @@ Object.assign(process.env, { TEMP: root, TMP: root, TMPDIR: root, STARPORT_MUTE_
 
 const files = process.argv.slice(2), controller = new AbortController(), running = new Map();
 // Browser and WebView test workers launch multiple processes of their own.
-const concurrency = Math.min(availableParallelism(), 6);
-const stream = run({ ...(files.length ? { files } : { globPatterns: ['tests/*.test.mjs'] }), concurrency, timeout: TEST_LIMIT, signal: controller.signal });
+const shardValue = process.env.STARPORT_TEST_SHARD;
+const [index, total] = (shardValue || '').split('/').map(Number);
+const shard = shardValue ? { index, total } : undefined;
+const concurrency = Math.min(availableParallelism(), shard ? 2 : 6);
+const stream = run({ shard, ...(files.length ? { files } : { globPatterns: ['tests/*.test.mjs'] }), concurrency, timeout: TEST_LIMIT, signal: controller.signal });
 const isFile = data => data.nesting === 0 && data.file && data.name === basename(data.file);
 stream.on('test:dequeue', data => { if (isFile(data)) running.set(data.file, Date.now()); });
 stream.on('test:complete', data => { if (isFile(data)) running.delete(data.file); });

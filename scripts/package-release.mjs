@@ -108,9 +108,10 @@ function dependencies(app) {
       throw Error(`Unexpected installed dependency version for ${name}; run npm ci.`);
     }
     mkdirSync(dirname(join(app, name)), { recursive: true });
+    const zodSource = join(source, 'src');
     cpSync(source, join(app, name), {
       recursive: true, dereference: true, filter: file =>
-        file === source || !/(^|[\\/])node_modules([\\/]|$)/.test(file.slice(source.length + 1)),
+        file === source || !(name === 'node_modules/zod' && file === zodSource) && !/(^|[\\/])node_modules([\\/]|$)/.test(file.slice(source.length + 1)),
     });
   }
 }
@@ -140,6 +141,8 @@ async function nodeRuntime(stage, app) {
   const runtime = join(app, 'runtime');
   copy(join(extracted, windows ? 'node.exe' : 'bin/node'), join(runtime, windows ? 'node.exe' : 'node'));
   copy(join(extracted, windows ? 'node_modules/npm' : 'lib/node_modules/npm'), join(runtime, 'npm'));
+  // npm's HTML help and examples are not needed for the on-demand SDK installation.
+  rmSync(join(runtime, 'npm', 'docs'), { recursive: true, force: true });
   copy(join(extracted, 'LICENSE'), join(runtime, 'LICENSE'));
   return createRequire(join(runtime, 'npm', 'package.json'))('tar');
 }
