@@ -1,0 +1,15 @@
+/* Workbench wallpaper and atmospheric layers. */
+html[data-theme=port] {
+  --workbench-wallpaper: url(/assets/spaceport.webp);
+  --workbench-wallpaper-base: var(--port-wallpaper-base);
+  --workbench-wallpaper-overlay: var(--port-wallpaper-overlay);
+  --workbench-wallpaper-opacity: .96;
+  --workbench-wallpaper-chat-opacity: .13;
+}
+
+@media (width <= 650px) {
+  html[data-theme=port] {
+    --workbench-wallpaper-position: 64% center;
+    --workbench-wallpaper-overlay: var(--port-wallpaper-narrow-overlay);
+  }
+}

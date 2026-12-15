@@ -1,0 +1,1105 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="google" content="notranslate">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="hub-token" content="__HUB_TOKEN__">
+  <meta name="theme-color" content="#0a1321">
+  <meta name="color-scheme" content="dark">
+  <!-- Starport ships its own themes. Without this, the Dark Reader extension restyles the
+       page and, on long conversations, stalls it for seconds at a time. -->
+  <meta name="darkreader-lock">
+  <title>Starport</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <!--MOBILE_BOOT-->
+  <style>
+    html[data-mobile-boot] { background: #0a1321; }
+    #mobile-boot {
+      position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center;
+      color: #e1ecf8; background: #0a1321; font: 500 14px system-ui, sans-serif;
+      transition: opacity .22s ease;
+    }
+    #mobile-boot[data-finished] { opacity: 0; pointer-events: none; }
+    #mobile-boot > div { width: min(248px, 68vw); text-align: center; display: grid; justify-items: center; gap: 18px; }
+    #mobile-boot svg { width: 76px; height: 76px; margin-bottom: 6px; }
+    #mobile-boot progress { width: 100%; height: 4px; border: 0; border-radius: 8px; background: #25374b; }
+    #mobile-boot progress::-webkit-progress-bar { background: #25374b; border-radius: 8px; }
+    #mobile-boot progress::-webkit-progress-value { background: #8fcbed; border-radius: 8px; transition: width .22s ease; }
+    @media (prefers-reduced-motion: reduce) { #mobile-boot { transition: none; } }
+  </style>
+  <script id="starport-mobile-boot-script">
+    (() => {
+      const meta = name => document.querySelector('meta[name="' + name + '"]')?.content;
+      if (meta('starport-mobile-channel') !== '1') return;
+      let language = meta('starport-desktop-language') || 'en';
+      try {
+        language = localStorage.getItem('starport-mobile-language-override') || language;
+        localStorage.setItem('starport-language', language);
+      } catch {}
+      const labels = language === 'zh'
+        ? ['加载页面', '启动脚本', '连接电脑', '同步对话']
+        : ['Loading page', 'Starting scripts', 'Connecting to computer', 'Syncing conversations'];
+      const root = document.documentElement;
+      root.dataset.mobileBoot = '';
+      const layer = document.createElement('div');
+      layer.id = 'mobile-boot';
+      layer.innerHTML = `<div><svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="boot-bg" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#1e3250"/><stop offset="0.52" stop-color="#101d31"/><stop offset="1" stop-color="#080f1c"/></linearGradient>
+    <radialGradient id="boot-cg" cx="0.45" cy="0.36" r="0.52"><stop offset="0" stop-color="#8ad0ff" stop-opacity="0.28"/><stop offset="1" stop-color="#8ad0ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="boot-wg" cx="0.54" cy="0.75" r="0.5"><stop offset="0" stop-color="#f6ca8c" stop-opacity="0.2"/><stop offset="1" stop-color="#f6ca8c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="boot-rim" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#e3f3ff" stop-opacity="0.36"/><stop offset="0.48" stop-color="#96c3e8" stop-opacity="0.11"/><stop offset="1" stop-color="#f5cc96" stop-opacity="0.22"/></linearGradient>
+    <linearGradient id="boot-cradle" x1="0.06" y1="0.3" x2="0.95" y2="0.55"><stop offset="0" stop-color="#7ac8fa"/><stop offset="0.52" stop-color="#a8dcff"/><stop offset="1" stop-color="#f5c784"/></linearGradient>
+    <linearGradient id="boot-ice" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.62" stop-color="#e3f4ff"/><stop offset="1" stop-color="#b2ddff"/></linearGradient>
+    <linearGradient id="boot-warm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff6e3"/><stop offset="1" stop-color="#f3c178"/></linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="url(#boot-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="url(#boot-cg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="16.5" fill="url(#boot-wg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="none" stroke="url(#boot-rim)" stroke-width="1.1"/>
+  <path d="M 9.8 36.8 C 18.2 45.2, 37.2 46.6, 54.2 33.8 C 44.5 51.6, 19.2 51.8, 9.8 36.8 Z" fill="url(#boot-cradle)"/>
+  <path d="M 17.5 50.5 C 26.8 53.8, 39.6 53.2, 48.5 46.8 C 41.2 57.4, 26.0 57.8, 17.5 50.5 Z" fill="#7ac8fa" fill-opacity="0.78"/>
+  <path d="M 29 8.4 C 30.91 17.87, 33.75 21.05, 42.2 23.2 C 33.75 25.35, 30.91 28.53, 29 38 C 27.09 28.53, 24.25 25.35, 15.8 23.2 C 24.25 21.05, 27.09 17.87, 29 8.4 Z" fill="url(#boot-ice)"/>
+  <path d="M 45.5 10.8 C 46.28 14.2, 47.31 15.34, 50.4 16.2 C 47.31 17.06, 46.28 18.2, 45.5 21.6 C 44.72 18.2, 43.69 17.06, 40.6 16.2 C 43.69 15.34, 44.72 14.2, 45.5 10.8 Z" fill="url(#boot-warm)"/>
+  <circle cx="16.5" cy="16.5" r="1.35" fill="#a8dcff" fill-opacity="0.8"/>
+</svg><span role="status"></span><progress max="4" aria-label="Starport"></progress></div>`;
+      root.append(layer);
+      const bar = layer.querySelector('progress'), label = layer.querySelector('span');
+      let timer, stage = 0;
+      function finish(complete) {
+        if (layer.hasAttribute('data-finished')) return;
+        clearTimeout(timer);
+        if (complete === true) bar.value = 4;
+        delete root.dataset.mobileBoot;
+        layer.dataset.finished = '';
+        setTimeout(() => layer.remove(), 230);
+      }
+      window.StarportMobileBoot = {
+        stage(number) {
+          if (number < stage || !layer.isConnected) return;
+          stage = number;
+          bar.value = number - 1;
+          label.textContent = labels[number - 1];
+        },
+        finish
+      };
+      window.StarportMobileBoot.stage(1);
+      timer = setTimeout(finish, 18000);
+      window.addEventListener('error', event => { if (event.target?.tagName === 'SCRIPT') finish(); }, true);
+      window.addEventListener('offline', finish);
+    })();
+  </script>
+  <!--/MOBILE_BOOT-->
+  <script src="/boot-guard.js"></script>
+  <!--HUB_STORAGE-->
+  <!--FIRST_LANGUAGE-->
+  <!--FIRST_THEME-->
+  <script src="/window-profile.js"></script>
+  <script src="/theme.js"></script>
+  <script defer src="/queue.js"></script>
+  <script defer src="/memory-protocol.js"></script>
+  <link rel="stylesheet" href="/vendor/katex.min.css">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/star-sea.css">
+  <link rel="stylesheet" href="/spaceport.css">
+  <link rel="stylesheet" href="/deep-space.css">
+  <link rel="stylesheet" href="/workbench-surfaces.css">
+  <link rel="stylesheet" href="/primitives.css">
+  <link rel="stylesheet" href="/files.css">
+  <link rel="stylesheet" href="/activity.css">
+  <link rel="stylesheet" href="/cover.css">
+  <link rel="stylesheet" href="/user-profile.css">
+  <link rel="stylesheet" href="/memory.css">
+  <link rel="stylesheet" href="/chat-status.css">
+  <link rel="stylesheet" href="/chat-transfer.css">
+  <link rel="stylesheet" href="/collaboration.css">
+  <link rel="stylesheet" href="/code-copy.css">
+  <link rel="stylesheet" href="/settings.css">
+  <link rel="stylesheet" href="/world-player-skins.css">
+  <link rel="stylesheet" href="/external-tools.css">
+  <link rel="stylesheet" href="/latex-dock.css">
+  <link rel="stylesheet" href="/world-dock.css">
+  <script defer src="/vendor/marked.min.js"></script>
+  <script defer src="/vendor/katex.min.js"></script>
+  <script defer src="/vendor/purify.min.js"></script>
+  <script defer src="/i18n.js"></script>
+  <script defer src="/gear-translations.js"></script>
+  <script defer src="/workbench-translations.js"></script>
+  <script defer src="/prompt-cache.js"></script>
+  <script defer src="/files.js"></script>
+  <script defer src="/markdown.js"></script>
+  <script defer src="/message-clipboard.js"></script>
+  <script defer src="/code-copy.js"></script>
+  <script defer src="/activity-model.js"></script>
+  <script defer src="/activity.js"></script>
+  <script defer src="/approvals.js"></script>
+  <script defer src="/questions.js"></script>
+  <script defer src="/provider-catalog.js"></script>
+  <script defer src="/plugin-slots.js"></script>
+  <script defer src="/live.js"></script>
+  <script defer src="/history-navigation.js"></script>
+  <script defer src="/notifications.js"></script>
+  <script defer src="/mobile-offline.js"></script>
+  <script defer src="/ui-kit.js"></script>
+  <script defer src="/app.js"></script>
+  <script defer src="/app-layout.js"></script>
+  <script defer src="/latex-dock.js"></script>
+  <script defer src="/desktop-fullscreen.js"></script>
+  <script defer src="/world-dock.js"></script>
+  <script defer src="/app-options.js"></script>
+  <script defer src="/codex-session.js"></script>
+  <script defer src="/app-messages.js"></script>
+  <script defer src="/work-request.js"></script>
+  <script defer src="/app-send.js"></script>
+  <script defer src="/app-folders.js"></script>
+  <script defer src="/runtime-restart.js"></script>
+  <script defer src="/workbench-drafts.js"></script>
+  <script defer src="/app-start.js"></script>
+  <script defer src="/world-keybinds.js"></script>
+  <script defer src="/world-player-skins.js"></script>
+  <script defer src="/latex-keybinds.js"></script>
+  <script defer src="/settings.js"></script>
+  <script defer src="/external-tools.js"></script>
+  <script defer src="/subagents.js"></script>
+  <script defer src="/composer.js"></script>
+  <script defer src="/permissions.js"></script>
+  <script defer src="/chat-transfer.js"></script>
+  <script defer src="/imports.js"></script>
+  <script defer src="/chat-actions.js"></script>
+  <script defer src="/sidebar-order.js"></script>
+  <script defer src="/user-profile.js"></script>
+  <script defer src="/legacy-memory-review.js"></script>
+  <script defer src="/memory.js"></script>
+  <script defer src="/workbench-search.js"></script>
+  <script defer src="/shared-context.js"></script>
+  <script defer src="/memory-sync.js"></script>
+  <script defer src="/context.js"></script>
+  <script defer src="/usage.js"></script>
+  <script defer src="/group-account.js"></script>
+  <script defer src="/hosting.js"></script>
+  <script defer src="/collaboration.js"></script>
+  <link rel="stylesheet" href="/world/shell/bond-guide.css">
+  <link rel="stylesheet" href="/agents-room.css">
+  <link rel="stylesheet" href="/work-folders.css">
+  <link rel="stylesheet" href="/workflows.css">
+  <link rel="stylesheet" href="/collab-editor.css">
+  <script defer src="/knowledge.js"></script>
+  <script defer src="/mention-syntax.js"></script>
+  <script defer src="/workflows.js"></script>
+  <script defer src="/mention-turns.js"></script>
+  <script defer src="/mention-picker.js"></script>
+  <link rel="stylesheet" href="/mention-picker.css">
+  <script defer src="/workflow-cards.js"></script>
+  <script defer src="/workflow-process.js"></script>
+  <script defer src="/workflow-editor.js"></script>
+  <script defer src="/workflow-mount.js"></script>
+  <script defer src="/collab-ui.js"></script>
+  <script defer src="/workflow-ledger.js"></script>
+  <script defer src="/workflow-exam.js"></script>
+  <script defer src="/context-settings.js"></script>
+  <script defer src="/legacy-browser-import.js"></script>
+  <script defer src="/agents-room.js"></script>
+  <script defer src="/world-chat-settings.js"></script>
+  <script defer src="/room-companions.js"></script>
+  <script defer src="/project-delete.js"></script>
+  <link rel="stylesheet" href="/prompt-snippets.css">
+  <script defer src="/prompt-snippets.js"></script>
+  <link rel="stylesheet" href="/music-player.css">
+  <script defer src="/music-player.js"></script>
+  <link rel="stylesheet" href="/mobile-connect.css">
+  <link rel="stylesheet" href="/mobile-responsive.css">
+  <script defer src="/mobile-connect.js"></script>
+  <script defer src="/mobile-topbar.js"></script>
+  <script defer src="/chat-toolbar-plugins.js"></script>
+  <script defer src="/desktop-topbar.js"></script>
+  <link rel="stylesheet" href="/workbench-topbar.css">
+  <link rel="stylesheet" href="/sidebar-list.css">
+  <link rel="stylesheet" href="/sidebar-nav.css">
+</head>
+<body>
+<a class="skip-link" href="#main"><b class="i18n-text" data-i18n="跳到对话">跳到对话</b></a>
+<div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="sidebar-toggle" type="button" class="icon-button sidebar-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="收起侧边栏" data-i18n-aria-label="收起侧边栏" title="收起侧边栏 · Ctrl B" data-i18n-title="收起侧边栏 · Ctrl B">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <path d="M9 4v16"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-button chat-history-key" id="chat-back" aria-label="后退" data-i18n-aria-label="后退" title="后退" data-i18n-title="后退" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+        <button type="button" class="icon-button chat-history-key" id="chat-forward" aria-label="前进" data-i18n-aria-label="前进" title="前进" data-i18n-title="前进" disabled><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 5 7 7-7 7"/></svg></button>
+        <button id="theme-cover-button" type="button" class="icon-button theme-cover-button world-toggle" aria-pressed="false" title="进入小星球" data-i18n-title="进入小星球" aria-label="小星球" data-i18n-aria-label="小星球">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="6.6"/><ellipse cx="12" cy="12" rx="10.4" ry="3.3" transform="rotate(-28 12 12)"/>
+          </svg>
+        </button>
+      </div>
+      <div class="topbar-center">
+        <div class="breadcrumb">
+          <span id="group-label"><b class="i18n-text" data-i18n="个人工作台">个人工作台</b></span>
+          <span class="slash">/</span>
+          <span id="chat-title" class="title-button">新的一页</span>
+        </div>
+        <div class="top-actions">
+          <button id="mobile-computers" type="button" class="secondary-button" data-i18n-title="切换电脑" hidden>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+            <span id="mobile-computer-name"></span>
+          </button>
+          <button id="runtime-update-pill" type="button" hidden>
+            <span class="runtime-update-dot" aria-hidden="true"></span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 6.5a5.2 5.2 0 1 0-.7 5M13 3v3.5H9.5"/></svg>
+            <span id="runtime-update-label"></span>
+          </button>
+          <div class="plugin-slot" data-plugin-slot="chat-toolbar">
+          <button id="latex-toggle" data-plugin-id="latex" type="button" class="icon-button latex-toggle" aria-pressed="false" aria-label="LaTeX 编辑器" data-i18n-aria-label="LaTeX 编辑器" title="LaTeX 编辑器：源码、PDF 预览，选中的源码可以直接引用" data-i18n-title="LaTeX 编辑器：源码、PDF 预览，选中的源码可以直接引用" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5"/><path d="M15 12H9.5l3 2.75-3 2.75H15"/>
+            </svg>
+          </button>
+          <button id="music-player-top-btn" data-plugin-id="music" type="button" class="icon-button music-toggle-btn" data-open-music-player aria-label="音乐播放器" data-i18n-aria-label="音乐播放器" title="打开星港音乐播放器" data-i18n-title="打开星港音乐播放器" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 18V5l12-2v13"/>
+              <circle cx="6" cy="18" r="3"/>
+              <circle cx="18" cy="16" r="3"/>
+            </svg>
+          </button>
+          </div>
+          <span class="top-actions-separator" aria-hidden="true"></span>
+          <button id="notify-toggle" type="button" class="icon-button notify-toggle" aria-pressed="false" aria-label="勿扰模式" data-i18n-aria-label="勿扰模式">
+            <svg class="bell-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <svg class="bell-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>
+            </svg>
+          </button>
+          <button id="export-chat" class="icon-button" aria-label="导出当前对话" data-i18n-aria-label="导出当前对话" title="导出对话" data-i18n-title="导出对话" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+          </button>
+          <button id="world-return-room" type="button" class="secondary-button" hidden aria-label="返回客厅" data-i18n-aria-label="返回客厅" title="返回客厅" data-i18n-title="返回客厅">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v3"/></svg>
+            <span data-i18n="返回客厅">返回客厅</span>
+          </button>
+          <button id="mobile-topbar-more" type="button" class="icon-button" aria-haspopup="menu" aria-controls="mobile-topbar-menu" aria-expanded="false" aria-label="更多对话操作" data-i18n-aria-label="更多对话操作" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="features-toggle" class="icon-button" aria-label="展开伙伴面板" data-i18n-aria-label="展开伙伴面板" title="伙伴与选项" data-i18n-title="伙伴与选项">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <path d="M15 4v16"/>
+          </svg>
+        </button>
+      </div>
+      <div id="mobile-topbar-menu" role="menu" aria-labelledby="mobile-topbar-more" hidden></div>
+    </header>
+  <aside id="sidebar" class="sidebar" aria-label="对话项目" data-i18n-aria-label="对话项目">
+    <div id="mobile-planet-row"></div>
+    <nav class="sidebar-nav" aria-label="主导航" data-i18n-aria-label="主导航">
+      <button id="new-chat" class="sidebar-nav-link" type="button" title="新对话 · Ctrl N" data-i18n-title="新对话 · Ctrl N"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span data-i18n="新对话">新对话</span></button>
+      <button id="sidebar-search-btn" class="sidebar-nav-link" type="button" title="搜索 · Ctrl K" data-i18n-title="搜索 · Ctrl K" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg><span data-i18n="搜索">搜索</span></button>
+      <div class="sidebar-nav-row sidebar-nav-projects">
+        <button id="sidebar-projects-btn" class="sidebar-nav-link" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8M6 7h12M4 11h16l-1.4 8.6a1.5 1.5 0 0 1-1.5 1.4H6.9a1.5 1.5 0 0 1-1.5-1.4Z"/></svg><span data-i18n="项目">项目</span></button>
+        <button id="add-group" class="sidebar-nav-action" type="button" aria-label="新建项目" data-i18n-aria-label="新建项目" title="新建项目" data-i18n-title="新建项目" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
+      </div>
+      <button id="sidebar-plugins-btn" class="sidebar-nav-link" type="button" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 7 6 6m-6-6-4 4a4.25 4.25 0 0 0 6 6l4-4m-4-4 4-4m-1 7 4-4M8 16l-4 4"/></svg><span data-i18n="插件">插件</span></button>
+    </nav>
+    <nav id="groups" class="groups"></nav>
+
+    <div class="sidebar-bottom">
+      <button id="sidebar-more-trigger" class="sidebar-base-row" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="sidebar-more-menu">
+        <img id="user-profile-avatar" class="user-avatar" alt="" src="/world/player-avatars/navigator-male.png">
+        <strong id="user-profile-name" data-i18n="用户">用户</strong>
+        <span id="sidebar-memory-dot" role="img" hidden></span>
+        <span id="sidebar-mobile-dot" class="mobile-connect-dot" hidden></span>
+        <svg class="sidebar-chevron" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
+      </button>
+      <div id="sidebar-more-menu" role="menu" aria-labelledby="sidebar-more-trigger" hidden>
+        <button id="edit-user-profile" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" class="plain-button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+          <b class="i18n-text" data-i18n="编辑个人资料">编辑个人资料</b>
+        </button>
+        <button id="global-memory" type="button" role="menuitem" tabindex="-1" aria-haspopup="dialog" class="plain-button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5v17m3-12h4m-4 4h4"/>
+          </svg>
+          <b class="i18n-text" data-i18n="全局记忆">全局记忆</b>
+          <span id="global-memory-dot" role="img" hidden></span>
+        </button>
+        <button id="connections" type="button" role="menuitem" tabindex="-1" class="plain-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+          <b class="i18n-text" data-i18n="设置">设置</b>
+        <kbd>Ctrl+,</kbd></button>
+        <button id="companion-templates-btn" type="button" role="menuitem" tabindex="-1" class="plain-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="7.5" r="3.2"/>
+            <path d="M3.5 19.5a5.5 5.5 0 0 1 11 0"/>
+            <path d="M17.5 6.5v5M15 9h5"/>
+          </svg>
+          <b class="i18n-text" data-i18n="伙伴">伙伴</b>
+        </button>
+        <button id="import-conversations" type="button" role="menuitem" tabindex="-1" class="plain-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+          </svg>
+          <b class="i18n-text" data-i18n="导入对话">导入对话</b>
+        </button>
+        <button id="mobile-connect" type="button" role="menuitem" tabindex="-1" class="plain-button" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/>
+            <path d="M11 18.4h2"/>
+          </svg>
+          <b class="i18n-text" data-i18n="手机连接">手机连接</b>
+          <span id="mobile-connect-dot" class="mobile-connect-dot" aria-hidden="true" hidden></span>
+        <small id="sidebar-mobile-status"></small></button>
+         <hr role="separator">
+        <button id="collab-templates-btn" type="button" role="menuitem" tabindex="-1" class="plain-button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="6" r="2.4"/><circle cx="5" cy="17" r="2.4"/><circle cx="19" cy="17" r="2.4"/><path d="m10.7 8-4.4 7m7-7 4.4 7M7.5 17h9"/>
+          </svg>
+          <b class="i18n-text" data-i18n="协作模板">协作模板</b>
+        </button>
+        <button id="workflow-templates-btn" type="button" role="menuitem" tabindex="-1" class="plain-button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="12" r="2.2"/><circle cx="6" cy="18" r="2.2"/><path d="M8.2 6.9 15.8 11M8.2 17.1l7.6-4.1"/>
+          </svg>
+          <b class="i18n-text" data-i18n="工作流">工作流</b>
+        </button>
+      </div>
+    </div>
+    <div id="sidebar-resizer" class="panel-resizer sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="调节侧边栏宽度" data-i18n-aria-label="调节侧边栏宽度" title="左右拖动调节宽度 · 双击重置" data-i18n-title="左右拖动调节宽度 · 双击重置" tabindex="0"></div>
+  </aside>
+
+  <div id="workarea" class="workarea">
+  <main id="main" class="main">
+    <section id="projects-view" class="projects-view" aria-labelledby="projects-view-heading" hidden>
+      <h1 id="projects-view-heading" tabindex="-1">项目</h1>
+      <div id="project-content"></div>
+      <div class="projects-intro">
+        <div class="projects-badge"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8M6 7h12M4 11h16l-1.4 8.6a1.5 1.5 0 0 1-1.5 1.4H6.9a1.5 1.5 0 0 1-1.5-1.4Z"/></svg></div>
+        <h2 data-i18n="用项目组织你的对话与协作">用项目组织你的对话与协作</h2>
+        <p data-i18n="把相关对话放进同一个项目，共享工作目录、项目记忆、规范与知识库。">把相关对话放进同一个项目，共享工作目录、项目记忆、规范与知识库。</p>
+        <ul>
+          <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H4l2.3-2.7A8 8 0 1 1 20 11.5Z"/></svg><span data-i18n="将同一课题、论文或代码库的对话归入一处，有序管理">将同一课题、论文或代码库的对话归入一处，有序管理</span></li>
+          <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg><span data-i18n="所有新对话自动继承默认工作文件夹，并共用项目知识库">所有新对话自动继承默认工作文件夹，并共用项目知识库</span></li>
+          <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></svg><span data-i18n="拥有独立的项目记忆与规范，与全局长期记忆分层协作">拥有独立的项目记忆与规范，与全局长期记忆分层协作</span></li>
+          <li><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2m1-15a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/></svg><span data-i18n="使用全局伙伴启动协作与工作流">使用全局伙伴启动协作与工作流</span></li>
+        </ul>
+        <button id="projects-create" class="projects-create" type="button" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span data-i18n="新建项目">新建项目</span></button>
+      </div>
+    </section>
+
+
+    <div id="draft-recovery" role="status" hidden><span></span><button type="button"></button><button id="draft-recovery-dismiss" type="button" data-i18n-aria-label="关闭" aria-label="关闭">×</button></div>
+    <div id="mobile-sync-banner" role="status" hidden><span></span><button type="button"></button></div>
+    <div id="mobile-auth-banner" role="status" hidden>
+      <span id="mobile-auth-message"></span><a href="/mobile/hub/" data-i18n="切换电脑">切换电脑</a>
+    </div>
+    <section id="welcome" class="welcome">
+      <img class="welcome-icon" src="/icon.svg" width="48" height="48" alt="">
+      <h1 data-i18n="选一位伙伴，开始新对话">选一位伙伴，开始新对话</h1>
+      <div id="welcome-providers" role="group" aria-label="对话伙伴" data-i18n-aria-label="对话伙伴"></div>
+      <div id="welcome-profile-hint" hidden>
+        <button id="welcome-profile-hint-btn" type="button" aria-haspopup="dialog" data-i18n="设置你的称呼">设置你的称呼</button>
+      </div>
+    </section>
+
+    <section id="conversation" class="conversation" aria-label="对话内容" data-i18n-aria-label="对话内容" hidden>
+      <div id="messages-history-bar" class="history-navigation message-history-bar" data-state="idle" hidden>
+        <button type="button" class="history-control">
+          <svg data-history-icon="idle" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 7 4-4 4 4m-8 5 4-4 4 4"/></svg>
+          <svg data-history-icon="loading" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5"/></svg>
+          <svg data-history-icon="error" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.5v3m0 2v.1"/></svg>
+          <span data-history-label>更早消息</span>
+          <span data-history-count hidden></span>
+          <span data-history-retry hidden>重试</span>
+        </button>
+      </div>
+      <div id="messages"></div>
+      <div id="approvals"></div>
+      <div id="questions"></div>
+      <div id="run-status" class="run-status" role="status"></div>
+    </section>
+
+    <div id="cover-actions" class="cover-actions" hidden>
+      <div>
+        <p class="cover-note"><b class="i18n-text" data-i18n="返回后，继续刚才的工作。">返回后，继续刚才的工作。</b></p>
+        <p id="cover-run-status" class="cover-run-status" role="status"></p>
+      </div>
+      <button id="return-from-cover" type="button" class="secondary-button">
+        <b class="i18n-text" data-i18n="返回对话">返回对话</b>
+        <span aria-hidden="true">↗</span>
+      </button>
+    </div>
+
+    <div class="composer-region">
+      <button id="scroll-to-bottom" type="button" hidden aria-label="回到底部" title="回到底部" data-i18n-aria-label="回到底部" data-i18n-title="回到底部">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+      </button>
+      <div id="mobile-outbox" aria-live="polite" hidden></div>
+      <section id="message-queue" class="message-queue" aria-label="等待队列" data-i18n-aria-label="等待队列" hidden></section>
+      <section id="goal-status" class="goal-status" hidden aria-label="目标进度" data-i18n-aria-label="目标进度"></section>
+      <div id="composer-seat-wait" class="composer-seat-wait" role="status" hidden></div>
+      <form id="composer" class="composer">
+        <div id="composer-quote" class="attachment-list" aria-live="polite" hidden></div>
+        <div id="composer-attachments" aria-live="polite" hidden></div>
+        <div id="composer-mode" class="composer-mode"></div>
+        <label class="sr-only" for="prompt"><b class="i18n-text" data-i18n="发送消息">发送消息</b></label>
+        <div class="composer-input-row">
+          <textarea id="prompt" placeholder="写下你想继续的事…" data-i18n-placeholder="写下你想继续的事…" rows="1" maxlength="100000"></textarea>
+          <button id="send" class="send composer-action" type="submit" aria-label="发送消息" title="发送 · Enter">
+            <svg class="send-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <svg class="stop-icon" width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true" hidden>
+              <rect x="6" y="6" width="12" height="12" rx="2"/>
+            </svg>
+          </button>
+        </div>
+      </form>
+      <div class="composer-foot" id="composer-toolbar">
+        <div class="composer-toolbar-start">
+          <button id="composer-provider" type="button" class="provider-pill">Codex</button>
+          <div id="composer-participants" hidden></div>
+        </div>
+        <div class="composer-toolbar-end">
+          <button id="composer-permission" type="button" class="composer-permission" aria-haspopup="menu" aria-expanded="false" hidden></button>
+          <div id="room-composer-tools" class="room-composer-tools" hidden></div>
+          <button id="composer-snippets" type="button" class="composer-snippets" title="提示词：点一条插入输入框" aria-label="提示词" data-i18n-aria-label="提示词" aria-haspopup="menu" aria-expanded="false" data-i18n-title="提示词：点一条插入输入框">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>
+            </svg>
+          </button>
+          <div class="composer-context-slot">
+            <button id="context-indicator" type="button" aria-haspopup="dialog"></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <aside id="latex-dock" class="latex-dock" aria-label="LaTeX 编辑器" data-i18n-aria-label="LaTeX 编辑器" hidden>
+    <div id="latex-resizer" class="panel-resizer latex-resizer" role="separator" aria-orientation="vertical" aria-label="调节 LaTeX 编辑器宽度" data-i18n-aria-label="调节 LaTeX 编辑器宽度" title="左右拖动调节宽度 · 双击重置" data-i18n-title="左右拖动调节宽度 · 双击重置" tabindex="0"></div>
+    <iframe id="latex-frame" title="LaTeX 编辑器" data-i18n-title="LaTeX 编辑器" src="about:blank"></iframe>
+  </aside>
+  <aside id="world-dock" class="world-dock" aria-label="小星球" data-i18n-aria-label="小星球" hidden>
+    <div id="world-resizer" class="panel-resizer world-resizer" role="separator" aria-orientation="vertical" aria-label="调节小星球视图宽度" data-i18n-aria-label="调节小星球视图宽度" title="左右拖动调节宽度 · 双击重置" data-i18n-title="左右拖动调节宽度 · 双击重置" tabindex="0"></div>
+    <iframe id="world-frame" title="小星球" data-i18n-title="小星球" allow="pointer-lock; autoplay" src="about:blank"></iframe>
+  </aside>
+  </div>
+
+  <aside id="features" class="features" aria-label="当前伙伴与选项" data-i18n-aria-label="当前伙伴与选项">
+    <header id="features-header">
+      <button id="features-seat-done" type="button" class="icon-button i18n-text" data-i18n="完成">完成</button>
+      <button id="features-close" type="button" class="icon-button" aria-label="收起伙伴面板" data-i18n-aria-label="收起伙伴面板">×</button>
+    </header>
+    <div id="features-resizer" class="panel-resizer features-resizer" role="separator" aria-orientation="vertical" aria-label="调节伙伴栏宽度" data-i18n-aria-label="调节伙伴栏宽度" title="左右拖动调节宽度 · 双击重置" data-i18n-title="左右拖动调节宽度 · 双击重置" tabindex="0"></div>
+    <div id="features-body">
+      <div id="companion-upper-zone" class="companion-upper-zone">
+        <section id="sidebar-companion-section" class="sidebar-companion-section">
+          <div class="features-heading companion-section-heading">
+            <span><b class="i18n-text" data-i18n="伙伴">伙伴</b></span>
+            <div id="sidebar-companion-actions" class="sidebar-companion-actions"></div>
+          </div>
+          <ul id="sidebar-companion-list" class="room-roster sidebar-companion-list"></ul>
+        </section>
+        <div id="companion-list-resizer" role="separator" tabindex="0" aria-orientation="horizontal"
+          aria-controls="sidebar-companion-list" aria-label="调节伙伴列表高度" data-i18n-aria-label="调节伙伴列表高度"
+          title="上下拖动调节高度 · 双击恢复自动" data-i18n-title="上下拖动调节高度 · 双击恢复自动">
+          <span class="feature-divider" aria-hidden="true"></span>
+        </div>
+        <section id="companion-gears" class="companion-gears" hidden></section>
+        <form id="provider-options" class="provider-options companion-primary-options"></form>
+        <p id="provider-note" class="provider-note" hidden></p>
+      </div>
+      <div id="companion-bottom-group" class="companion-bottom-group">
+      <section id="companion-portrait-stage" class="companion-portrait-stage" aria-label="角色立绘" data-i18n-aria-label="角色立绘"></section>
+        <section id="companion-sidebar-bond" class="companion-sidebar-bond" hidden></section>
+      <div id="companion-pack-bar" class="companion-pack-bar">
+        <button id="companion-pack-btn" type="button" class="secondary-button companion-pack-btn" title="角色设置" data-i18n-title="角色设置">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>
+          </svg>
+          <b class="i18n-text" data-i18n="角色设置">角色设置</b>
+        </button>
+      </div>
+      </div>
+    </div>
+  </aside>
+</div>
+<dialog id="mobile-connect-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="mobile-connect-title">
+  <header class="mobile-connect-header dialog-heading">
+    <h2 id="mobile-connect-title" data-i18n="手机连接">手机连接</h2>
+    <button id="mobile-connect-close" type="button" class="icon-button sp-close" data-i18n-aria-label="关闭" aria-label="关闭"></button>
+  </header>
+  <div class="mobile-connect-body dialog-body">
+      <p class="mobile-connect-notice" data-i18n="受项目经费所限，星港目前不提供公共中继服务。如果你的网络/地区可以稳定使用 Tailscale，可以按教程连接手机和电脑。如果连接不稳定，可尝试自建中继或使用第三方隧道，并在「高级网络设置」中填写公网 HTTPS 地址。">受项目经费所限，星港目前不提供公共中继服务。如果你的网络/地区可以稳定使用 Tailscale，可以按教程连接手机和电脑。如果连接不稳定，可尝试自建中继或使用第三方隧道，并在「高级网络设置」中填写公网 HTTPS 地址。</p>
+  <nav class="mobile-progress" aria-label="手机连接步骤" data-i18n-aria-label="手机连接步骤">
+    <button id="mobile-progress-1" type="button" aria-controls="mobile-tail-step" data-step-state="current"><span class="mobile-step-number" aria-hidden="true">1</span><span data-i18n="开启电脑远程">开启电脑远程</span></button>
+    <button id="mobile-progress-2" type="button" aria-controls="mobile-install-step" data-step-state="pending"><span class="mobile-step-number" aria-hidden="true">2</span><span data-i18n="手机装 App">手机装 App</span></button>
+    <button id="mobile-progress-3" type="button" aria-controls="mobile-scan-step" data-step-state="pending"><span class="mobile-step-number" aria-hidden="true">3</span><span data-i18n="扫码绑定">扫码绑定</span></button>
+  </nav>
+  <div class="mobile-wizard-steps">
+    <section class="mobile-connect-section" id="mobile-tail-step" aria-labelledby="mobile-tail-title" data-step-state="current">
+      <div class="mobile-step-heading">
+        <h3 class="mobile-step" id="mobile-tail-title" tabindex="-1"><span class="mobile-step-number" aria-hidden="true">1</span><b data-i18n="开启电脑远程通道">开启电脑远程通道</b></h3>
+        <span id="mobile-funnel-status" class="mobile-tag" role="status" hidden></span>
+      </div>
+      <div id="mobile-remote-setup" class="mobile-stack">
+        <p data-i18n="Tailscale Funnel 会为这台电脑生成 HTTPS 地址，只需在电脑上设置。">Tailscale Funnel 会为这台电脑生成 HTTPS 地址，只需在电脑上设置。</p>
+        <ol class="mobile-guide-list">
+          <li><strong data-i18n="安装并登录 Tailscale。">安装并登录 Tailscale。</strong>
+            <span id="mobile-tail-installed" class="mobile-tag" data-online="true" hidden></span>
+            <span id="mobile-tail-logged-in" class="mobile-tag" data-online="true" hidden></span>
+            <p id="mobile-install-hint" class="muted" data-i18n="按钮会自动安装。看到登录网页时，可以免费注册或用常用账号登录。">按钮会自动安装。看到登录网页时，可以免费注册或用常用账号登录。</p>
+            <p id="mobile-login-hint" class="muted" hidden data-i18n="看到登录网页时，可以免费注册或用常用账号登录。">看到登录网页时，可以免费注册或用常用账号登录。</p>
+          </li>
+          <li><span data-i18n="Windows 弹出管理员权限提示时，点">Windows 弹出管理员权限提示时，点</span> <strong data-i18n="「是」">「是」</strong><span data-i18n="。">。</span></li>
+          <li><span data-i18n="首次使用时，浏览器会打开英文授权页。点击">首次使用时，浏览器会打开英文授权页。点击</span> <strong>Enable Funnel</strong><span data-i18n="，再回到星港等这一栏变绿。">，再回到星港等这一栏变绿。</span></li>
+        </ol>
+      </div>
+      <p id="mobile-funnel-message" class="mobile-callout" role="status" hidden></p>
+      <div id="mobile-funnel-auth" class="mobile-actions" hidden>
+        <button id="mobile-funnel-finish" type="button" class="primary-button" data-i18n="我已点完授权，立即检查">我已点完授权，立即检查</button>
+        <button id="mobile-funnel-reopen" type="button" class="secondary-button" data-i18n="重新打开授权页">重新打开授权页</button>
+        <button id="mobile-funnel-cancel" type="button" class="secondary-button" data-i18n="取消配置">取消配置</button>
+      </div>
+      <div id="mobile-funnel-actions" class="mobile-actions">
+        <button id="mobile-funnel-toggle" type="button" class="primary-button" disabled></button>
+        <button id="mobile-tail-download" type="button" class="secondary-button" hidden data-i18n="重新打开下载页">重新打开下载页</button>
+        <button id="mobile-funnel-login-refresh" type="button" class="secondary-button" hidden data-i18n="刷新状态">刷新状态</button>
+      </div>
+      <div id="mobile-funnel-fallback" class="mobile-callout mobile-stack" hidden>
+        <p data-i18n="打开管理员终端，粘贴并运行下面的命令，然后回来点「重试」。">打开管理员终端，粘贴并运行下面的命令，然后回来点「重试」。</p>
+        <div class="mobile-actions"><code id="mobile-funnel-command"></code><button id="mobile-funnel-copy-command" type="button" class="secondary-button" data-i18n="复制命令">复制命令</button></div>
+      </div>
+      <div id="mobile-funnel-address" class="mobile-stack" hidden>
+        <p data-i18n="电脑端已全部搞定，请直接看下方第 2 步和第 3 步 ↓">电脑端已全部搞定，请直接看下方第 2 步和第 3 步 ↓</p>
+        <div class="mobile-actions"><code id="mobile-funnel-url"></code><button id="mobile-funnel-copy" type="button" class="secondary-button" data-i18n="复制网址">复制网址</button></div>
+        <div id="mobile-funnel-controls" class="mobile-actions" hidden>
+          <button id="mobile-funnel-refresh" type="button" class="secondary-button" data-i18n="刷新状态">刷新状态</button>
+          <button id="mobile-funnel-off" type="button" class="secondary-button" data-i18n="关闭远程通道">关闭远程通道</button>
+        </div>
+      </div>
+    </section>
+    <section class="mobile-connect-section" id="mobile-install-step" aria-labelledby="mobile-install-title" data-step-state="pending">
+      <div class="mobile-step-heading">
+        <h3 class="mobile-step" id="mobile-install-title" tabindex="-1"><span class="mobile-step-number" aria-hidden="true">2</span><b data-i18n="在手机上安装星港 App（首次需要）">在手机上安装星港 App（首次需要）</b></h3>
+        <span id="mobile-install-skip" class="mobile-tag" hidden data-i18n="已配对过可跳过">已配对过可跳过</span>
+      </div>
+      <div class="mobile-tabs sp-segmented" role="tablist" aria-label="手机系统" data-i18n-aria-label="手机系统">
+        <button id="mobile-tab-android" type="button" role="tab" aria-controls="mobile-panel-android" aria-selected="true" tabindex="0" data-i18n="安卓 / 鸿蒙 4">安卓 / 鸿蒙 4</button>
+        <button id="mobile-tab-iphone" type="button" role="tab" aria-controls="mobile-panel-iphone" aria-selected="false" tabindex="-1" data-i18n="iPhone / iPad">iPhone / iPad</button>
+        <button id="mobile-tab-harmony" type="button" role="tab" aria-controls="mobile-panel-harmony" aria-selected="false" tabindex="-1" data-i18n="鸿蒙 NEXT（鸿蒙 5+）">鸿蒙 NEXT（鸿蒙 5+）</button>
+      </div>
+      <div id="mobile-apk" class="mobile-stack">
+        <div class="mobile-actions">
+          <a id="mobile-apk-download" class="secondary-button" href="https://github.com/dacapo468/StarPort/releases/latest" target="_blank" rel="noreferrer" data-i18n="下载安装包 (APK)">下载安装包 (APK)</a>
+        </div>
+        <p id="mobile-apk-status" class="muted" role="status"></p>
+      </div>
+      <div id="mobile-panel-android" role="tabpanel" tabindex="0" aria-labelledby="mobile-tab-android">
+        <ol class="mobile-guide-list">
+          <li data-i18n="下载 APK 后，把文件传到手机。">下载 APK 后，把文件传到手机。</li>
+          <li data-i18n="在手机上打开收到的文件并安装。如果提示「未知来源应用」，按提示点「允许」。">在手机上打开收到的文件并安装。如果提示「未知来源应用」，按提示点「允许」。</li>
+        </ol>
+      </div>
+      <div id="mobile-panel-harmony" role="tabpanel" tabindex="0" aria-labelledby="mobile-tab-harmony" hidden>
+        <ol class="mobile-guide-list">
+          <li data-i18n="先在手机的华为应用市场搜索并安装「卓易通」。已经装过就跳过。">先在手机的华为应用市场搜索并安装「卓易通」。已经装过就跳过。</li>
+          <li data-i18n="下载 APK 后，把文件传到手机。">下载 APK 后，把文件传到手机。</li>
+          <li data-i18n="在手机上用「卓易通」打开安装包并安装。">在手机上用「卓易通」打开安装包并安装。</li>
+        </ol>
+      </div>
+      <div id="mobile-panel-iphone" role="tabpanel" tabindex="0" aria-labelledby="mobile-tab-iphone" hidden>
+        <ol class="mobile-guide-list">
+          <li data-i18n="准备好系统自带的相机和 Safari。iPhone 和 iPad 无需安装 APK。">准备好系统自带的相机和 Safari。iPhone 和 iPad 无需安装 APK。</li>
+          <li data-i18n="第 1 步完成后，用系统相机扫第 3 步的二维码，点屏幕上出现的链接，在 Safari 打开即可绑定。">第 1 步完成后，用系统相机扫第 3 步的二维码，点屏幕上出现的链接，在 Safari 打开即可绑定。</li>
+          <li data-i18n="进入星港后，在 Safari 点「分享」→「添加到主屏幕」，以后直接点桌面上的星港图标。">进入星港后，在 Safari 点「分享」→「添加到主屏幕」，以后直接点桌面上的星港图标。</li>
+        </ol>
+      </div>
+      <div class="mobile-actions"><button id="mobile-install-next" type="button" class="secondary-button" hidden></button></div>
+    </section>
+    <section class="mobile-connect-section" id="mobile-scan-step" aria-labelledby="mobile-scan-title" data-step-state="pending">
+      <div class="mobile-step-heading">
+        <h3 class="mobile-step" id="mobile-scan-title" tabindex="-1"><span class="mobile-step-number" aria-hidden="true">3</span><b data-i18n="手机扫码完成绑定">手机扫码完成绑定</b></h3>
+        <span id="mobile-paired-status" class="mobile-tag" data-online="true" hidden></span>
+      </div>
+      <div id="mobile-pair-disabled" class="mobile-callout mobile-stack">
+        <p><strong data-i18n="先完成第 1 步，开启电脑远程通道。">先完成第 1 步，开启电脑远程通道。</strong> <span data-i18n="开启后，即可在这里点击查看配对二维码。">开启后，即可在这里点击查看配对二维码。</span></p>
+        <div class="mobile-actions"><button id="mobile-pair-back" type="button" class="secondary-button" data-i18n="前往第 1 步开启 ↑">前往第 1 步开启 ↑</button></div>
+      </div>
+      <div id="mobile-pairing" class="mobile-stack" hidden>
+        <div class="mobile-security-banner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.8a2 2 0 0 1 3.4 0l7.8 13.5a2 2 0 0 1-1.7 3H4.2a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01"/></svg><p data-i18n="请勿向任何人分享配对二维码或配对码。拿到的人可以连接你的星港，向 Agent 下达指令。">请勿向任何人分享配对二维码或配对码。拿到的人可以连接你的星港，向 Agent 下达指令。</p></div>
+        <div class="mobile-pair-grid">
+          <div id="mobile-pair-locked" class="mobile-qr-frame mobile-qr-locked">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="mobile-qr-corners"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5"/></svg>
+            <span class="mobile-lock-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5c0 4.8 3.2 8 7.5 10 4.3-2 7.5-5.2 7.5-10V6zM10 11V9a2 2 0 1 1 4 0v2"/><rect x="8.5" y="11" width="7" height="5" rx="1"/></svg></span>
+            <strong data-i18n="配对二维码已收起">配对二维码已收起</strong>
+            <button id="mobile-pair-reveal" type="button" class="primary-button" aria-haspopup="dialog" data-i18n="查看配对二维码">查看配对二维码</button>
+          </div>
+          <div id="mobile-pair-unlocked" class="mobile-qr-frame" hidden>
+            <img id="mobile-pair-qr" alt="配对二维码" width="240" height="240" hidden>
+            <p id="mobile-pair-loading" class="muted" role="status" hidden><span data-i18n="正在获取配对二维码…">正在获取配对二维码…</span></p>
+          </div>
+          <div class="mobile-stack">
+            <ol class="mobile-guide-list">
+              <li data-i18n="打开手机里的星港 App。iPhone 或 iPad 直接打开系统相机。">打开手机里的星港 App。iPhone 或 iPad 直接打开系统相机。</li>
+              <li data-i18n="在 App 底部点「扫码连接电脑」（添加新电脑时点「扫码添加电脑」），然后扫这个二维码。">在 App 底部点「扫码连接电脑」（添加新电脑时点「扫码添加电脑」），然后扫这个二维码。</li>
+              <li data-i18n="看到电脑名称和对话列表，就连上了。">看到电脑名称和对话列表，就连上了。</li>
+            </ol>
+            <p id="mobile-pair-status" class="mobile-pair-status" role="status"></p>
+            <div id="mobile-pair-controls" class="mobile-stack" hidden>
+              <div id="mobile-origins" class="mobile-actions"></div>
+              <span id="mobile-count" class="muted"></span>
+              <div class="mobile-actions">
+                <button id="mobile-code-refresh" type="button" class="secondary-button" data-i18n="刷新二维码">刷新二维码</button>
+                <button id="mobile-code-hide" type="button" class="secondary-button" data-i18n="收起二维码">收起二维码</button>
+              </div>
+            </div>
+            <p id="mobile-pair-error" class="mobile-callout" role="status" hidden></p>
+          </div>
+        </div>
+        <section class="mobile-security-guide" aria-labelledby="mobile-security-title">
+          <h4 id="mobile-security-title" data-i18n="安全机制与应对">安全机制与应对</h4>
+          <div class="mobile-security-cards">
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 1.5"/></svg><strong data-i18n="60 秒自动更新">60 秒自动更新</strong><p data-i18n="显示期间每 60 秒换码，过期自动失效。">显示期间每 60 秒换码，过期自动失效。</p></div>
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg><strong data-i18n="用过一次即失效">用过一次即失效</strong><p data-i18n="成功配对后原码作废，已连上的手机保持连接。">成功配对后原码作废，已连上的手机保持连接。</p></div>
+            <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 8l4 4m0-4-4 4m1.5 5h1"/></svg><strong data-i18n="怀疑被盗扫？立即断开">怀疑被盗扫？立即断开</strong><p data-i18n="如怀疑他人扫码连接，请在下方断开可疑设备。">如怀疑他人扫码连接，请在下方断开可疑设备。</p>
+              <button id="mobile-jump-devices" type="button" class="secondary-button"><span data-i18n="已连接的手机">已连接的手机</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-5-5 5 5 5-5"/></svg></button>
+            </div>
+          </div>
+        </section>
+        <details id="mobile-manual">
+          <summary data-i18n="扫不了码？用手动配对">扫不了码？用手动配对</summary>
+          <div id="mobile-manual-locked" class="mobile-stack">
+            <p data-i18n="8 位配对码与二维码具有同等连接权限，请先确认安全提醒后查看。">8 位配对码与二维码具有同等连接权限，请先确认安全提醒后查看。</p>
+            <div class="mobile-actions"><button id="mobile-manual-reveal" type="button" class="secondary-button" aria-haspopup="dialog" data-i18n="确认风险并查看配对码">确认风险并查看配对码</button></div>
+          </div>
+          <div id="mobile-manual-unlocked" class="mobile-stack" hidden>
+            <p data-i18n="在手机星港 App 点「手动配对」。第一行留空，第二行填电脑地址，第三行填 8 位配对码，再点「配对」。">在手机星港 App 点「手动配对」。第一行留空，第二行填电脑地址，第三行填 8 位配对码，再点「配对」。</p>
+            <div class="mobile-copy-row"><div><span data-i18n="电脑地址">电脑地址</span><code id="mobile-pair-address"></code></div><button id="mobile-pair-copy" type="button" class="secondary-button" disabled data-i18n="复制网址">复制网址</button></div>
+            <div class="mobile-copy-row"><div><span data-i18n="8 位配对码">8 位配对码</span><code id="mobile-code"></code></div><button id="mobile-code-copy" type="button" class="secondary-button" disabled data-i18n="复制配对码">复制配对码</button></div>
+          </div>
+        </details>
+        <p class="muted" data-i18n="配对后，可用移动数据或另一处 Wi-Fi 测试连接。请让电脑保持开机、联网，并运行星港。">配对后，可用移动数据或另一处 Wi-Fi 测试连接。请让电脑保持开机、联网，并运行星港。</p>
+      </div>
+    </section>
+    <section id="mobile-devices-section" class="mobile-connect-section" aria-labelledby="mobile-devices-title">
+      <h3 id="mobile-devices-title" tabindex="-1" data-i18n="已连接的手机">已连接的手机</h3>
+      <p id="mobile-no-devices" class="muted" data-i18n="还没有配对设备">还没有配对设备</p>
+      <ul id="mobile-devices"></ul>
+    </section>
+    <details class="mobile-connect-section" id="mobile-advanced">
+      <summary data-i18n="高级网络设置">高级网络设置</summary>
+      <div class="mobile-control-row">
+        <label><input type="checkbox" id="mobile-enable"><span data-i18n="允许手机连接">允许手机连接</span></label>
+        <label><span data-i18n="这台电脑的名称">这台电脑的名称</span><input type="text" id="mobile-name" maxlength="96" size="20"></label>
+        <span><span data-i18n="端口">端口</span> <code id="mobile-port"></code></span>
+      </div>
+      <form id="mobile-public-form">
+        <label><span data-i18n="自定义外网 HTTPS 地址">自定义外网 HTTPS 地址</span><input id="mobile-public-url" type="url" maxlength="253" placeholder="https://starport.example.com"></label>
+        <button class="secondary-button" type="submit" data-i18n="保存">保存</button>
+      </form>
+    </details>
+  </div>
+  </div>
+</dialog>
+<dialog id="mobile-pair-warning-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="mobile-pair-warning-title" aria-describedby="mobile-pair-warning-desc">
+  <header class="mobile-warning-heading dialog-heading">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.8a2 2 0 0 1 3.4 0l7.8 13.5a2 2 0 0 1-1.7 3H4.2a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01"/></svg>
+    <h2 id="mobile-pair-warning-title" data-i18n="安全提醒：请勿分享配对二维码">安全提醒：请勿分享配对二维码</h2>
+  </header>
+  <div class="dialog-body mobile-warning-body">
+    <p id="mobile-pair-warning-desc" data-i18n="请勿向任何人分享配对二维码或配对码。拿到的人可以连接你的星港，向 Agent 下达指令。">请勿向任何人分享配对二维码或配对码。拿到的人可以连接你的星港，向 Agent 下达指令。</p>
+    <p class="muted" data-i18n="请确认当前屏幕安全、无人窥屏或录屏；确认后将显示配对二维码，用后可随时收起。">请确认当前屏幕安全、无人窥屏或录屏；确认后将显示配对二维码，用后可随时收起。</p>
+  </div>
+  <footer class="mobile-actions mobile-warning-actions dialog-footer">
+    <button id="mobile-pair-warning-cancel" type="button" class="secondary-button" autofocus data-i18n="取消">取消</button>
+    <button id="mobile-pair-warning-confirm" type="button" class="primary-button" data-i18n="我已知晓，显示二维码">我已知晓，显示二维码</button>
+  </footer>
+</dialog>
+<dialog id="workbench-search-dialog" class="workbench-search-dialog" aria-label="搜索" data-i18n-aria-label="搜索">
+  <div class="workbench-search-surface">
+    <div class="workbench-search-head">
+      <div class="workbench-search-input">
+        <input id="workbench-search-input" type="search" autofocus autocomplete="off" maxlength="200" placeholder="搜索" data-i18n-placeholder="搜索" aria-label="搜索" data-i18n-aria-label="搜索" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="workbench-search-results">
+        <button id="workbench-search-close" type="button" aria-label="关闭" data-i18n-aria-label="关闭">×</button>
+      </div>
+      <div class="workbench-search-tabs" role="group" aria-label="搜索分类" data-i18n-aria-label="搜索分类">
+        <button type="button" data-category="all" aria-pressed="true" data-i18n="全部">全部</button>
+        <button type="button" data-category="chat" aria-pressed="false" data-i18n="对话" data-i18n-context="搜索分类">对话</button>
+        <button type="button" data-category="message" aria-pressed="false" data-i18n="消息">消息</button>
+        <button type="button" data-category="project" aria-pressed="false" data-i18n="项目">项目</button>
+      </div>
+    </div>
+    <div id="workbench-search-results" class="workbench-search-results" role="listbox" aria-label="搜索结果" data-i18n-aria-label="搜索结果"></div>
+    <footer class="workbench-search-keys">
+      <span><span data-i18n="关闭">关闭</span> <kbd>Esc</kbd></span>
+      <span><span data-i18n="切换分类">切换分类</span> <kbd>←</kbd><kbd>→</kbd></span>
+      <span><span data-i18n="选择">选择</span> <kbd>↑</kbd><kbd>↓</kbd></span>
+      <span><span data-i18n="更多">更多</span> <kbd>Alt</kbd><kbd>↵</kbd></span>
+      <span><span data-i18n="打开">打开</span> <kbd>↵</kbd></span>
+    </footer>
+    <div id="workbench-search-menu" class="chat-actions-menu workbench-search-menu sp-menu" role="menu" hidden></div>
+  </div>
+</dialog>
+
+<svg class="workbench-search-icons" aria-hidden="true" width="0" height="0">
+  <defs>
+    <symbol id="search-icon-chat" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 0 1-8 8H4l2.3-2.7A8 8 0 1 1 20 11.5Z"/></symbol>
+    <symbol id="search-icon-message" viewBox="0 0 24 24"><path d="M4 5h16v12H9l-5 4Zm4 5h8m-8 3h5"/></symbol>
+    <symbol id="search-icon-project" viewBox="0 0 24 24"><path d="M8 3h8M6 7h12M4 11h16l-1.4 8.6a1.5 1.5 0 0 1-1.5 1.4H6.9a1.5 1.5 0 0 1-1.5-1.4Z"/></symbol>
+    <symbol id="search-icon-plug" viewBox="0 0 24 24"><path d="m11 7 6 6m-6-6-4 4a4.25 4.25 0 0 0 6 6l4-4m-4-4 4-4m-1 7 4-4M8 16l-4 4"/></symbol>
+    <symbol id="search-icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  </defs>
+</svg>
+
+<dialog id="first-language-dialog" class="sp-dialog" aria-labelledby="first-language-title">
+  <h2 id="first-language-title" tabindex="-1" autofocus>
+    <span lang="zh-CN">选择界面语言</span>
+    <span lang="en">Choose your language</span>
+  </h2>
+  <form method="dialog" class="first-language-options">
+    <button type="submit" class="sp-btn" value="zh" lang="zh-CN">中文</button>
+    <button type="submit" class="sp-btn" value="en" lang="en">English</button>
+  </form>
+</dialog>
+<dialog id="settings-dialog" class="sp-dialog sp-dialog-standard settings-dialog app-settings" aria-labelledby="settings-heading">
+  <div class="dialog-heading">
+    <div>
+      <h2 id="settings-heading"><b class="i18n-text" data-i18n="设置">设置</b></h2>
+    </div>
+    <button class="icon-button sp-close" data-close aria-label="关闭设置" data-i18n-aria-label="关闭设置"></button>
+  </div>
+  <div class="settings-layout">
+    <div class="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="设置分类" data-i18n-aria-label="设置分类">
+      <button type="button" role="tab" id="settings-tab-general" data-settings-tab="general" aria-controls="settings-general" aria-selected="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+        <b class="i18n-text" data-i18n="通用">通用</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-notifications" data-settings-tab="notifications" aria-controls="settings-notifications" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <b class="i18n-text" data-i18n="通知">通知</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-workflows" data-settings-tab="workflows" aria-controls="settings-workflows" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="7" height="6" rx="1.5"/><rect x="14" y="14.5" width="7" height="6" rx="1.5"/><path d="M6.5 9.5v3.5a2 2 0 0 0 2 2H14"/></svg>
+        <b class="i18n-text" data-i18n="多伙伴调度">多伙伴调度</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-context" data-settings-tab="context" aria-controls="settings-context" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h9M4 18h6"/><path d="M17 15.5l2.5 2.5L17 20.5"/></svg>
+        <b class="i18n-text" data-i18n="上下文">上下文</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-memory" data-settings-tab="memory" aria-controls="settings-memory" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></svg>
+        <b class="i18n-text" data-i18n="长期记忆">长期记忆</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-world" data-settings-tab="world" aria-controls="settings-world" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 3.5 7v10L12 21.5l8.5-4.5V7L12 2.5Z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>
+        <b class="i18n-text" data-i18n="小星球">小星球</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-plugins" data-settings-tab="plugins" aria-controls="settings-plugins" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></svg>
+        <b class="i18n-text" data-i18n="插件">插件</b>
+      </button>
+      <button type="button" role="tab" id="settings-tab-connections" data-settings-tab="connections" aria-controls="settings-connections" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>
+        <b class="i18n-text" data-i18n="连接与数据">连接与数据</b>
+      </button>
+    </div>
+    <div class="dialog-body settings-panels">
+      <section id="settings-general" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-general">
+        <div class="settings-row">
+          <span class="profile-settings-name"><img class="user-avatar" id="settings-profile-avatar" src="/world/player-avatars/navigator-male.png" alt=""><strong id="settings-profile-name" data-i18n="用户">用户</strong></span>
+          <button id="settings-edit-user-profile" type="button" class="secondary-button" aria-haspopup="dialog" data-i18n="编辑个人资料">编辑个人资料</button>
+        </div>
+        <div class="settings-row settings-row-stack">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="界面主题">界面主题</b></h3>
+            <p><b class="i18n-text" data-i18n="只改变这台设备上的样子。">只改变这台设备上的样子。</b></p>
+          </div>
+          <div class="theme-cards" role="group" aria-label="界面主题" data-i18n-aria-label="界面主题">
+            <button type="button" class="theme-card" data-theme-choice="light" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="晴空">晴空</b><small class="i18n-text" data-i18n="自然纸白">自然纸白</small></button>
+            <button type="button" class="theme-card" data-theme-choice="sea" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="蔚蓝">蔚蓝</b><small class="i18n-text" data-i18n="海面与星空">海面与星空</small></button>
+            <button type="button" class="theme-card" data-theme-choice="port" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="星港">星港</b><small class="i18n-text" data-i18n="未来星际飞船港">未来星际飞船港</small></button>
+            <button type="button" class="theme-card" data-theme-choice="deep-space" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="深空">深空</b><small class="i18n-text" data-i18n="星际飞船航站">星际飞船航站</small></button>
+          </div>
+        </div>
+        <div class="settings-row" id="chat-wallpaper-setting">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="对话背景">对话背景</b></h3>
+            <p><b class="i18n-text" data-i18n="关闭后对话区为纯色，首页背景不变。">关闭后对话区为纯色，首页背景不变。</b></p>
+          </div>
+          <button id="chat-wallpaper-toggle" type="button" class="settings-switch sp-switch" role="switch" aria-checked="false" data-chat-wallpaper-toggle aria-label="对话背景" data-i18n-aria-label="对话背景"><span></span></button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-text">
+            <h3 id="formula-copy-label"><b class="i18n-text" data-i18n="公式复制格式">公式复制格式</b></h3>
+            <p><b class="i18n-text" data-i18n="选中对话公式后按 Ctrl+C 使用此格式。">选中对话公式后按 Ctrl+C 使用此格式。</b></p>
+          </div>
+          <div id="formula-copy-format" class="settings-segmented sp-segmented" role="group" aria-labelledby="formula-copy-label">
+            <button type="button" data-formula-format="latex" aria-pressed="true">LaTeX</button>
+            <button type="button" data-formula-format="markdown" aria-pressed="false">Markdown</button>
+          </div>
+        </div>
+        <div class="settings-row">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="界面语言">界面语言</b></h3>
+            <p><b class="i18n-text" data-i18n="对话内容和工具输出保持原文。">对话内容和工具输出保持原文。</b></p>
+          </div>
+          <div class="settings-segmented sp-segmented" role="group" aria-label="界面语言" data-i18n-aria-label="界面语言">
+            <button type="button" data-language="zh" lang="zh-CN" aria-pressed="false">中文</button>
+            <button type="button" data-language="en" lang="en" aria-pressed="true">English</button>
+          </div>
+        </div>
+        <section id="activity-preference" class="activity-preference settings-row" aria-label="执行过程显示" data-i18n-aria-label="执行过程显示"></section>
+        <div id="settings-runtime-row" class="settings-row" hidden>
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="星港服务">星港服务</b></h3>
+            <p id="runtime-service-status" role="status"></p>
+          </div>
+          <div class="runtime-actions">
+            <button id="runtime-restart-btn" type="button" class="secondary-button">重启星港</button>
+            <button id="runtime-force-restart-btn" type="button" class="danger-button">强制重启</button>
+          </div>
+        </div>
+      </section>
+      <section id="settings-notifications" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-notifications" hidden>
+        <div class="settings-row">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="任务完成通知">任务完成通知</b></h3>
+            <p><b class="i18n-text" data-i18n="任务结束或需要你回答时弹出提醒。你正在看的对话会保持安静。">任务结束或需要你回答时弹出提醒。你正在看的对话会保持安静。</b></p>
+          </div>
+          <button id="notify-enabled" type="button" class="settings-switch sp-switch" role="switch" aria-checked="true" aria-label="任务完成通知" data-i18n-aria-label="任务完成通知"><span></span></button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="提示音">提示音</b></h3>
+            <p><b class="i18n-text" data-i18n="弹出提醒时轻响一声。">弹出提醒时轻响一声。</b></p>
+          </div>
+          <button id="notify-sound" type="button" class="settings-switch sp-switch" role="switch" aria-checked="true" aria-label="提示音" data-i18n-aria-label="提示音"><span></span></button>
+        </div>
+        <div class="settings-row settings-notify-tone" data-notify-kind="complete">
+          <div class="settings-text">
+            <h3><label for="notify-complete-select" data-i18n="完成提示音">完成提示音</label></h3>
+          </div>
+          <div class="settings-notify-controls">
+            <select id="notify-complete-select" disabled></select>
+            <button type="button" class="secondary-button" data-notify-preview disabled data-i18n="试听">试听</button>
+            <button type="button" class="secondary-button" data-notify-upload disabled data-i18n="上传音频">上传音频</button>
+            <input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" data-notify-file hidden>
+          </div>
+          <div class="settings-notify-custom" data-notify-custom hidden>
+            <span data-notify-filename></span>
+            <button type="button" class="text-button" data-notify-remove data-i18n="移除">移除</button>
+          </div>
+        </div>
+        <div class="settings-row settings-notify-tone" data-notify-kind="question">
+          <div class="settings-text">
+            <h3><label for="notify-question-select" data-i18n="提问提示音">提问提示音</label></h3>
+          </div>
+          <div class="settings-notify-controls">
+            <select id="notify-question-select" disabled></select>
+            <button type="button" class="secondary-button" data-notify-preview disabled data-i18n="试听">试听</button>
+            <button type="button" class="secondary-button" data-notify-upload disabled data-i18n="上传音频">上传音频</button>
+            <input type="file" accept=".wav,.mp3,audio/wav,audio/mpeg" data-notify-file hidden>
+          </div>
+          <div class="settings-notify-custom" data-notify-custom hidden>
+            <span data-notify-filename></span>
+            <button type="button" class="text-button" data-notify-remove data-i18n="移除">移除</button>
+          </div>
+        </div>
+        <p class="settings-notify-hint" data-i18n="WAV（PCM）或 MP3，单个文件最多 2 MB">WAV（PCM）或 MP3，单个文件最多 2 MB</p>
+        <div class="settings-row">
+          <div class="settings-text">
+            <h3><b class="i18n-text" data-i18n="试一下">试一下</b></h3>
+            <p><b class="i18n-text" data-i18n="马上弹出一条示例提醒，看看样子、听听声音。">马上弹出一条示例提醒，看看样子、听听声音。</b></p>
+          </div>
+          <button id="notify-test" type="button" class="secondary-button"><b class="i18n-text" data-i18n="发送测试通知">发送测试通知</b></button>
+        </div>
+        <p id="notify-browser" class="settings-note" hidden></p>
+      </section>
+      <section id="settings-workflows" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-workflows" hidden>
+        <div id="workflow-settings-content"></div>
+      </section>
+      <section id="settings-context" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-context" hidden>
+        <div id="context-settings-content"></div>
+        <div id="context-update-status" class="settings-note" role="status" hidden></div>
+      </section>
+      <section id="settings-memory" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-memory" hidden></section>
+      <section id="settings-world" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-world" hidden>
+        <div class="settings-block world-player-skin-settings">
+          <h3 data-i18n="小星球主角外观">小星球主角外观</h3>
+          <p class="settings-note" data-i18n="仅影响小星球里的主角形象，与个人资料头像相互独立。">仅影响小星球里的主角形象，与个人资料头像相互独立。</p>
+          <div id="settings-world-player-skins" class="player-skin-cards" role="group" aria-label="小星球主角外观" data-i18n-aria-label="小星球主角外观"></div>
+        </div>
+        <div class="settings-row settings-row-stack">
+          <div class="settings-world-head">
+            <div class="settings-text">
+              <h3><b class="i18n-text" data-i18n="漫游与交互按键">漫游与交互按键</b></h3>
+              <p><b class="i18n-text" data-i18n="自定义小星球上的前后左右移动、跳跃、交谈/交互与亲密互动按键。点击任一按键后直接按下新键即可修改（冲突按键自动互换，按 ESC 取消）。">自定义小星球上的前后左右移动、跳跃、交谈/交互与亲密互动按键。点击任一按键后直接按下新键即可修改（冲突按键自动互换，按 ESC 取消）。</b></p>
+            </div>
+            <button id="settings-world-reset-keys" type="button" class="secondary-button"><b class="i18n-text" data-i18n="恢复默认按键">恢复默认按键</b></button>
+          </div>
+          <div id="settings-world-keybinds" class="world-settings-keybinds" role="group" aria-label="小星球按键设置" data-i18n-aria-label="小星球按键设置"></div>
+          <p id="settings-world-keybind-status" class="settings-note" role="status" aria-live="polite" hidden></p>
+        </div>
+      </section>
+      <section id="settings-plugins" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
+        <div id="settings-user-plugin-actions" class="settings-plugin-actions" hidden>
+          <button id="settings-user-plugin-import" type="button" class="primary-button sp-btn" data-i18n="导入插件">导入插件</button>
+          <button id="settings-user-plugin-open" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="打开插件文件夹">打开插件文件夹</button>
+          <button id="settings-user-plugin-reload" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="重新加载插件">重新加载插件</button>
+          <input id="settings-user-plugin-file" type="file" accept=".mjs" hidden>
+        </div>
+        <p id="settings-plugins-status" class="settings-note" role="status" hidden></p>
+        <p id="settings-user-plugin-status" class="settings-note" role="status" hidden></p>
+        <div id="settings-plugins-list"></div>
+      </section>
+      <section id="settings-connections" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-connections" hidden>
+        <div class="settings-lead">
+          <p class="muted"><b class="i18n-text" data-i18n="调用各工具已有的登录。账号和密钥由原工具管理。">调用各工具已有的登录。账号和密钥由原工具管理。</b></p>
+          <button id="refresh-connections" type="button" class="secondary-button"><b class="i18n-text" data-i18n="重新检查工具">重新检查工具</b></button>
+        </div>
+        <div id="connection-list"></div>
+        <section id="custom-acp-settings" aria-labelledby="custom-acp-title">
+          <div class="custom-acp-heading">
+            <div>
+              <h3 id="custom-acp-title" data-i18n="自定义 ACP CLI">自定义 ACP CLI</h3>
+              <p class="muted i18n-text" data-i18n="从 ACP 注册表一键添加其他编程 Agent，也可以手动填写命令。可同时配置多个。">从 ACP 注册表一键添加其他编程 Agent，也可以手动填写命令。可同时配置多个。</p>
+            </div>
+            <div class="custom-acp-heading-actions">
+              <button id="open-acp-registry" class="primary-button i18n-text" type="button" data-i18n="从 ACP 注册表添加">从 ACP 注册表添加</button>
+              <button id="add-custom-acp" class="secondary-button i18n-text" type="button" data-i18n="手动填写">手动填写</button>
+            </div>
+          </div>
+          <div id="acp-registry-panel" hidden></div>
+          <div id="custom-acp-draft"></div>
+          <div id="custom-acp-list"></div>
+        </section>
+        <div class="data-actions" hidden>
+          <h3><b class="i18n-text" data-i18n="群聊账号与本机 Agent">群聊账号与本机 Agent</b></h3>
+          <p class="muted"><b class="i18n-text" data-i18n="管理星港账号、群聊服务器，以及本机 Agent 的工作目录和执行权限。">管理星港账号、群聊服务器，以及本机 Agent 的工作目录和执行权限。</b></p>
+          <button id="server-hosting-settings" type="button" class="secondary-button"><b class="i18n-text" data-i18n="本机服务器">本机服务器</b></button>
+          <button id="group-account-settings" type="button" class="secondary-button"><b class="i18n-text" data-i18n="群聊连接设置">群聊连接设置</b></button>
+        </div>
+        <div class="data-actions">
+          <h3><b class="i18n-text" data-i18n="自己的记录，自己保存">自己的记录，自己保存</b></h3>
+          <p class="muted"><b class="i18n-text" data-i18n="备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。">备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。</b></p>
+          <button id="export-all" class="secondary-button"><b class="i18n-text" data-i18n="导出全部记录">导出全部记录</b></button>
+          <button id="import-all" class="secondary-button"><b class="i18n-text" data-i18n="导入备份">导入备份</b></button>
+          <input id="import-file" type="file" accept="application/json,.json" hidden>
+        </div>
+        <details class="about">
+          <summary><b class="i18n-text" data-i18n="关于这个工作台">关于这个工作台</b></summary>
+          <p><b class="i18n-text" data-i18n="Starport 0.2 · 前端和对话数据独立运行。">Starport 0.2 · 前端和对话数据独立运行。</b></p>
+          <p><b class="i18n-text" data-i18n="复用">复用</b> <a href="https://github.com/Misaka16384/magi" target="_blank" rel="noreferrer">MAGI 2.8.0</a> <b class="i18n-text" data-i18n="的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。">的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。</b></p>
+        </details>
+      </section>
+    </div>
+  </div>
+  <div class="dialog-footer">
+    <div id="context-settings-actions" hidden>
+      <span id="context-settings-status" role="status" tabindex="-1"></span>
+      <button id="context-settings-save" type="submit" form="context-settings-form" class="primary-button" disabled>
+        <b class="i18n-text" data-i18n="保存">保存</b>
+      </button>
+    </div>
+    <button class="primary-button" data-close><b class="i18n-text" data-i18n="完成">完成</b></button>
+  </div>
+</dialog>
+
+<dialog id="user-profile-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="user-profile-heading">
+  <form id="user-profile-form">
+    <div class="dialog-heading">
+      <h2 id="user-profile-heading" data-i18n="编辑个人资料">编辑个人资料</h2>
+      <button type="button" data-close class="icon-button sp-close" aria-label="关闭" data-i18n-aria-label="关闭"></button>
+    </div>
+    <div class="dialog-body profile-fields">
+      <div class="profile-avatar-row">
+        <img id="profile-preview" class="user-avatar" alt="" src="/world/player-avatars/navigator-male.png">
+        <button id="profile-choose-avatar" type="button" aria-haspopup="dialog" class="secondary-button" data-i18n="更换头像">更换头像</button>
+      </div>
+      <label for="profile-input" data-i18n="用户名称">用户名称</label>
+      <input id="profile-input" type="text" autocomplete="nickname" placeholder="用户" data-i18n-placeholder="用户" aria-describedby="profile-name-help" autofocus>
+      <small id="profile-name-help" data-i18n="伙伴会用这个名字称呼你。">伙伴会用这个名字称呼你。</small>
+      <p id="profile-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" data-close class="secondary-button" data-i18n="取消">取消</button>
+      <button id="profile-save" type="submit" class="primary-button" data-i18n="保存">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="user-avatar-picker-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="user-avatar-picker-heading">
+  <div class="dialog-heading">
+    <h2 id="user-avatar-picker-heading" data-i18n="更换头像">更换头像</h2>
+    <button type="button" data-close class="icon-button sp-close" aria-label="关闭" data-i18n-aria-label="关闭"></button>
+  </div>
+  <div class="dialog-body avatar-picker-body">
+    <section aria-labelledby="profile-avatars-builtin-label">
+      <h3 id="profile-avatars-builtin-label" data-i18n="内置头像">内置头像</h3>
+      <div id="profile-avatars-builtin" class="profile-avatar-grid"></div>
+    </section>
+    <section aria-labelledby="profile-avatars-companions-label">
+      <h3 id="profile-avatars-companions-label" data-i18n="AI 娘头像">AI 娘头像</h3>
+      <div id="profile-avatars-companions" class="profile-avatar-grid"></div>
+    </section>
+    <section aria-labelledby="profile-avatars-custom-label">
+      <h3 id="profile-avatars-custom-label" data-i18n="自定义头像">自定义头像</h3>
+      <div class="profile-custom-avatar-row">
+        <div id="profile-avatars-custom"></div>
+        <button id="profile-upload-avatar" type="button" class="secondary-button" data-i18n="上传图片…">上传图片…</button>
+        <input id="profile-avatar-file" type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif">
+      </div>
+      <p id="profile-avatar-picker-error" role="alert" hidden></p>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="edit-dialog" class="edit-dialog">
+  <form id="edit-form">
+    <div class="dialog-heading">
+      <h2 id="edit-heading"></h2>
+      <button type="button" data-close class="icon-button" aria-label="关闭" data-i18n-aria-label="关闭">×</button>
+    </div>
+    <div id="edit-fields" class="dialog-body"></div>
+    <div class="dialog-footer">
+      <button type="button" data-close class="secondary-button"><b class="i18n-text" data-i18n="取消">取消</b></button>
+      <button type="submit" class="primary-button"><b class="i18n-text" data-i18n="保存">保存</b></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="external-tools-dialog" class="sp-dialog sp-dialog-standard external-tools-dialog" aria-labelledby="external-tools-heading">
+  <div class="dialog-heading">
+    <h2 id="external-tools-heading" data-i18n="外部开发工具">外部开发工具</h2>
+    <button id="external-tools-close" type="button" class="icon-button sp-close" aria-label="关闭" data-i18n-aria-label="关闭"></button>
+  </div>
+  <section id="external-tools-panel" class="dialog-body external-tools-panel"></section>
+  <div class="dialog-footer">
+    <button id="external-tools-done" type="button" class="primary-button" data-i18n="完成">完成</button>
+  </div>
+</dialog>
+<dialog id="folder-dialog" class="sp-dialog sp-dialog-standard folder-dialog" aria-label="选择工作目录" data-i18n-aria-label="选择工作目录"></dialog>
+<dialog id="action-dialog" class="action-dialog sp-dialog"></dialog>
+<dialog id="sketch-dialog" class="sketch-dialog sp-dialog sp-dialog-standard"></dialog>
+<dialog id="attachment-dialog" class="attachment-dialog sp-dialog sp-dialog-standard"></dialog>
+<dialog id="usage-dialog" class="sp-dialog sp-dialog-standard usage-dialog" aria-labelledby="usage-heading"></dialog>
+<dialog id="context-dialog" class="sp-dialog sp-dialog-standard context-dialog" aria-labelledby="context-heading"></dialog>
+<dialog id="memory-dialog" class="sp-dialog sp-dialog-standard memory-dialog" aria-labelledby="memory-heading"></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

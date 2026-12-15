@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Pair · Starport</title>
+  <link rel="icon" href="/mobile/icon.svg">
+  <link rel="stylesheet" href="/mobile/mobile-pages.css">
+  <script type="module" src="/mobile/pair.js"></script>
+</head>
+<body>
+  <main class="mobile-page">
+    <header><span>Starport</span></header>
+    <h1 data-zh="配对这台电脑">Pair this computer</h1>
+    <p data-zh="输入电脑端「手机连接」第 3 步显示的配对码。">Enter the pairing code shown in step 3 of Mobile connection on your computer.</p>
+    <form id="pair-form">
+      <label><span data-zh="配对码">Pairing code</span><input id="pair-code" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" maxlength="12" required></label>
+      <button type="submit" data-zh="配对">Pair</button>
+    </form>
+    <p id="pair-status" role="status"></p>
+    <a id="pair-back" href="/mobile/hub/" data-zh="我的电脑">My computers</a>
+  </main>
+</body>
+</html>

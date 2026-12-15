@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Starport";
+"CFBundleName" = "Starport";
+"NSCameraUsageDescription" = "Scan the Starport pairing QR code on your computer.";
+"NSLocalNetworkUsageDescription" = "Find and connect to your Starport computer on the local network.";

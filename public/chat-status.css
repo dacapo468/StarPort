@@ -1,0 +1,81 @@
+.chat-status {
+  display: inline-flex;
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-status::before {
+  content: '';
+  display: block;
+  box-sizing: border-box;
+}
+
+.chat-status.running::before {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-radius: 50%;
+  animation: chat-status-spin 0.85s linear infinite;
+}
+
+.chat-status.unread::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: var(--indicator-glow);
+}
+
+
+/* Waiting for the user's answer: an amber question mark that breathes, apart from
+   the spinner (working) and the dot (done, unread). */
+.chat-status.asking::before {
+  content: '?';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--status-question);
+  color: var(--status-alert-ink);
+  font: 700 9px/12px var(--sans, 'Segoe UI', sans-serif);
+  text-align: center;
+  animation: chat-status-ask 1.8s ease-out infinite;
+}
+
+.chat-status.awaiting-approval::before {
+  content: '!';
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--status-approval);
+  color: var(--status-alert-ink);
+  font: 700 9px/12px var(--sans, 'Segoe UI', sans-serif);
+  text-align: center;
+}
+
+@keyframes chat-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes chat-status-ask {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-question) 50.00%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-status.running::before,
+  .chat-status.asking::before {
+    animation: none;
+  }
+}

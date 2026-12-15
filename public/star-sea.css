@@ -1,0 +1,6 @@
+/* Workbench wallpaper and atmospheric layers. */
+:root {
+  --workbench-wallpaper: url(/assets/star-sea.webp);
+  --workbench-wallpaper-base: var(--sea-wallpaper-base);
+  --workbench-wallpaper-overlay: var(--sea-wallpaper-overlay);
+}

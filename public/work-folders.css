@@ -1,0 +1,332 @@
+/* Working folders: the panel listing a conversation's (or room's) folders, and the folder
+   picker's file rows, floating mode and drop zone. Colours come from the theme variables, so
+   星辰大海, 星港航站 and 深空 each keep their own look; --room-radius gives each its corners. */
+
+.wf-pop {
+  position: fixed;
+  z-index: 95;
+  width: min(420px, calc(100vw - 24px));
+  padding: 4px 6px 6px;
+}
+.wf-pop[hidden] {
+  display: none;
+}
+.wf-pop.centered {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.wf-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 2px 6px 12px;
+}
+.wf-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.wf-title strong {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.wf-title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wf-close,
+.wf-remove,
+.wf-open {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--room-radius, 8px);
+  color: var(--muted);
+}
+.wf-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.wf-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.wf-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(52vh, 360px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border-radius: var(--room-radius, 8px);
+}
+.wf-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--room-radius, 8px);
+  transition: background-color 0.12s;
+}
+.wf-row:hover,
+.wf-row:focus-within {
+  background: var(--hover);
+}
+.wf-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 12px;
+  border-radius: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wf-main > .wf-icon {
+  color: var(--muted);
+}
+.wf-row.is-primary .wf-main > .wf-icon {
+  color: var(--accent);
+}
+.wf-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.wf-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.wf-tag {
+  flex: none;
+  color: var(--accent);
+  font-size: 11px;
+}
+.wf-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint, var(--muted));
+  font-size: 11px;
+  opacity: 0.8;
+}
+.wf-action {
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.wf-remove,
+.wf-open {
+  margin-right: 4px;
+  opacity: 0;
+}
+.wf-row:hover :is(.wf-action, .wf-remove, .wf-open),
+.wf-row:focus-within :is(.wf-action, .wf-remove, .wf-open) {
+  opacity: 1;
+}
+.wf-open:hover {
+  color: var(--accent);
+  background: var(--hover);
+}
+.wf-remove:hover {
+  color: var(--ink-control-danger, var(--room-danger));
+  background: color-mix(in srgb, var(--ink-control-danger, var(--room-danger)) 14%, transparent);
+}
+
+/* Choosing the primary folder: the list is outlined and every other folder offers itself. */
+.wf-list.is-picking {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+.wf-list.is-picking .wf-row:not(.is-primary) .wf-action {
+  opacity: 1;
+  color: var(--accent);
+}
+.wf-list.is-picking .wf-row.is-primary {
+  opacity: 0.5;
+}
+
+.wf-empty {
+  margin: 4px 12px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.wf-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  margin-top: 4px;
+  padding: 6px 2px 0;
+  border-top: 1px solid var(--line);
+}
+.wf-add,
+.wf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: var(--room-radius, 8px);
+  font-size: 12px;
+}
+.wf-add {
+  color: var(--accent);
+}
+.wf-add:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.wf-link {
+  margin-left: auto;
+  color: var(--muted);
+}
+.wf-link:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.wf-prompt {
+  flex: 1;
+  margin: 0;
+  padding-left: 10px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* ---- Folder picker ---------------------------------------------------------------------- */
+
+/* Over the main window the picker floats without a backdrop and moves by its title bar. */
+.folder-dialog.floating {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  height: fit-content;
+  margin: auto;
+  --sp-dialog-shadow: var(--shadow-folder-picker);
+}
+.folder-dialog.floating .dialog-heading {
+  cursor: grab;
+  user-select: none;
+}
+.folder-dialog.floating .dialog-heading:active {
+  cursor: grabbing;
+}
+
+.folder-dialog .folder-crumb-gap { color: var(--muted); }
+
+.folder-entry-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.folder-file {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.folder-file .folder-entry-icon {
+  color: var(--faint, var(--muted));
+  opacity: 0.75;
+}
+.folder-file .folder-entry-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-more {
+  margin: 0;
+  padding: 8px 9px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.folder-main {
+  position: relative;
+}
+.folder-drop-hint {
+  display: none;
+}
+.folder-dialog.is-dropping .folder-list {
+  outline: 1px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: -3px;
+  border-radius: var(--room-radius, 8px);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.folder-dialog.is-dropping .drop-target {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.folder-dialog.is-dropping .folder-drop-hint {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  max-width: 90%;
+  padding: 6px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: var(--room-radius, 8px);
+  background: var(--panel, var(--paper));
+  color: var(--accent);
+  font-size: 12px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.wf-tabs { margin: 6px 4px; }
+.wf-tab {
+  min-height: 30px;
+  padding: 3px 8px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  font-size: 12px;
+}
+.wf-tab[aria-pressed="true"] { color: var(--ink); border-color: var(--accent); }
+.wf-tab:hover { color: var(--ink); background: var(--hover); }
+.wf-project-tools {
+  max-height: min(52dvh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px 10px;
+}
+
+.wf-busy { margin: 4px 10px; }
+.wf-pop.is-readonly .wf-main { opacity: 1; cursor: default; }
+.wf-pop.is-readonly .wf-open { opacity: 1; }
+.wf-pop.is-readonly .wf-action { visibility: hidden; }
+
+@media (pointer: coarse), (max-width: 650px) {
+  .wf-open, .wf-remove { width: 36px; height: 36px; opacity: 1; }
+}

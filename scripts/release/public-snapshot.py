@@ -1,0 +1,183 @@
+"""Export an explicit list of Git blobs and scan public trees before distribution."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = 'scripts/release/public-files.txt'
+PUBLIC_AGENTS = 'scripts/release/public/AGENTS.md'
+BLOCKED = re.compile(
+    r'(?i)(?:^|/)(?:\.git|\.data|\.runtime|\.starport|\.reference|\.cache|\.gradle|'
+    r'\.idea|\.codex|\.agents|assets-src|output|backups?|browser-profile|\.env(?:\..*)?)'
+    r'(?:/|$)|\.(?:sqlite3?|db|log|jsonl|pem|key|pfx|p12|keystore|jks|zip)$'
+    r'|(?:^|/)node_modules/@anthropic-ai(?:/|$)'
+)
+RULES = {
+    'local path': r'(?i)(?:[a-z]:[/\\]+users[/\\]+(?![/\\]|public(?:[/\\]|[\x22\x27]))|'
+                  r'[a-z]:[/\\]+desktop[/\\]+|\bmy[_-]car\b)',
+    'private repository': r'(?i)starport[-_]private',
+    'credential': r'(?<![\w])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[\w]{50,}|'
+                  r'sk-(?:proj-|ant-api\d+-)?[A-Za-z0-9_-]{30,}|'
+                  r'AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|AIza[\w-]{35}|xox[baprs]-[\w-]{20,}|'
+                  r'eyJ[\w-]{12,}\.eyJ[\w-]{12,}\.[\w-]{20,}|'
+                  r'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'
+                  r'(?:\r?\n|(?:\\r)?\\n)[A-Za-z0-9+/]{40,})(?![\w])',
+}
+
+
+def git(*args):
+    return subprocess.check_output(['git', '-C', str(ROOT), *args])
+
+
+def path_safe(name):
+    path = PurePosixPath(name)
+    return (
+        not path.is_absolute() and not {'..', '.'}.intersection(path.parts)
+        and str(path) == name and not re.search(r'[:\\\x00-\x1f]', name)
+        and (name == 'deploy/.env.example' or not BLOCKED.search(name))
+    )
+
+
+def scan(directory, private_markers=(), installed=False, inno_installed=False):
+    rules = {key: re.compile(value.encode()) for key, value in RULES.items()}
+    if private_markers:
+        rules['private identity'] = re.compile('|'.join(map(re.escape, private_markers)).encode(), re.I)
+    findings = []
+    rows = []
+    for parent, dirs, files in os.walk(directory):
+        dirs.sort()
+        files.sort()
+        if Path(parent) == directory and '.git' in dirs:
+            dirs.remove('.git')
+            if installed:
+                findings.append('.git: excluded history')
+        if Path(parent) == directory and inno_installed:
+            # Inno writes machine-specific uninstall state during installation.
+            files = [name for name in files if not re.fullmatch(r'unins\d{3}\.(exe|dat|msg)', name, re.I)]
+        for name in [*dirs, *files]:
+            path = Path(parent, name)
+            rel = path.relative_to(directory).as_posix()
+            if path.is_symlink() or path.is_junction() or not path_safe(rel):
+                findings.append(f'{rel}: excluded path or link')
+        for name in files:
+            path = Path(parent, name)
+            if path.is_symlink():
+                continue
+            rel = path.relative_to(directory).as_posix()
+            data = path.read_bytes()
+            views = [rel.encode(), data]
+            if b'\0' in data:
+                views.append(data.replace(b'\0', b''))
+            for label, rule in rules.items():
+                if any(rule.search(view) for view in views):
+                    findings.append(f'{rel}: {label}')
+            rows.append({'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+    if installed:
+        present = {row['path'] for row in rows}
+        required = {
+            'LICENSE', 'THIRD_PARTY_NOTICES.md', 'DEPENDENCY-LICENSES.json', 'runtime/LICENSE',
+            'licenses/LGPL-3.0.txt', 'licenses/GPL-3.0.txt', 'licenses/LIBVIPS-SOURCE.md',
+            'licenses/sharp-libvips-v1.3.5-NOTICES.md', 'public/world/CHARACTER-ART-LICENSE.md',
+            'public/world/SOUND-EFFECTS.md', 'public/vendor/katex-fonts/OFL.txt',
+            'public/vendor/codemirror-LICENSE.txt', 'public/vendor/pdfjs/LICENSE',
+        }
+        for name in sorted(required - present):
+            findings.append(f'{name}: missing')
+        portraits = {f'public/world/companion-portraits/{name}.png' for name in
+                     'chatgpt claude deepseek gemini glm grok hunyuan kimi minimax qwen'.split()}
+        if {name for name in present if name.startswith('public/world/companion-portraits/') and
+                name.endswith('.png')} != portraits:
+            findings.append('public/world/companion-portraits: wrong portrait inventory')
+    if findings:
+        raise SystemExit('\n'.join(findings))
+    return sorted(rows, key=lambda row: row['path'])
+
+
+def snapshot(revision, destination, private_markers):
+    if destination.exists():
+        raise SystemExit('Snapshot destination must not exist.')
+    commit = git('rev-parse', '--verify', f'{revision}^{{commit}}').decode().strip()
+    names = git('show', f'{commit}:{MANIFEST}').decode().splitlines()
+    paths = [name for name in names if name and not name.startswith('#')]
+    if len(paths) != len(set(path.casefold() for path in paths)) or any(
+        not path_safe(path) or path in {'AGENTS.md', PUBLIC_AGENTS} or
+        'node_modules' in PurePosixPath(path).parts for path in paths
+    ):
+        raise SystemExit('Invalid or duplicate public manifest path.')
+    tree = {}
+    for entry in git('ls-tree', '-rz', commit).decode().split('\0'):
+        if entry:
+            metadata, name = entry.split('\t', 1)
+            mode, kind, obj = metadata.split()
+            if kind == 'blob' and mode in {'100644', '100755'}:
+                tree[name] = (mode, obj)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='public-snapshot-', dir=destination.parent) as temporary:
+        staged = Path(temporary) / 'tree'
+        staged.mkdir()
+        with subprocess.Popen(
+            ['git', '-C', str(ROOT), 'cat-file', '--batch'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as process:
+            for name in [*paths, PUBLIC_AGENTS]:
+                if name not in tree:
+                    raise SystemExit(f'Public entry missing or not a regular Git blob: {name}')
+                mode, obj = tree[name]
+                process.stdin.write((obj + '\n').encode())
+                process.stdin.flush()
+                header = process.stdout.readline().split()
+                if len(header) != 3 or header[1] != b'blob':
+                    raise SystemExit(f'Git returned an invalid blob header: {name}')
+                size = int(header[2])
+                data = process.stdout.read(size)
+                if len(data) != size or process.stdout.read(1) != b'\n':
+                    raise SystemExit(f'Git returned an incomplete blob: {name}')
+                path = staged / ('AGENTS.md' if name == PUBLIC_AGENTS else name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                if mode == '100755':
+                    path.chmod(0o755)
+            process.stdin.close()
+            if process.wait():
+                raise SystemExit('git cat-file failed.')
+        rows = scan(staged, private_markers)
+        shutil.move(staged, destination)
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--private-markers', type=Path, help='Local-only literal strings, one per line')
+    parser.add_argument('--inventory', type=Path, help='Write file sizes and SHA-256 outside the scanned tree')
+    sub = parser.add_subparsers(dest='command', required=True)
+    export = sub.add_parser('snapshot')
+    export.add_argument('commit')
+    export.add_argument('destination', type=Path)
+    inspect = sub.add_parser('scan')
+    inspect.add_argument('directory', type=Path)
+    inspect.add_argument('--installed', action='store_true')
+    inspect.add_argument('--inno-installed', action='store_true')
+    args = parser.parse_args()
+    markers = (args.private_markers.read_text(encoding='utf-8-sig').splitlines()
+               if args.private_markers else [])
+    if args.command == 'snapshot':
+        rows = snapshot(args.commit, args.destination.resolve(), [x for x in markers if x])
+    else:
+        if not args.directory.is_dir():
+            raise SystemExit('Scan root must be a directory.')
+        if args.inno_installed and not args.installed:
+            parser.error('--inno-installed requires --installed')
+        rows = scan(args.directory.resolve(), [x for x in markers if x], args.installed, args.inno_installed)
+    if args.inventory:
+        args.inventory.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    print(f'Scan passed: {len(rows)} files.')
+
+
+if __name__ == '__main__':
+    main()

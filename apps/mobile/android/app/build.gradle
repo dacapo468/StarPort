@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application' version '8.10.0'
+}
+
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
+    // android.jar contains stub methods on the host JVM. The APK uses Android's platform org.json.
+    testRuntimeOnly 'org.json:json:20240303'
+}
+
+android {
+    namespace 'app.starport.mobile'
+    compileSdk 36
+    buildToolsVersion "36.0.0"
+
+    defaultConfig {
+        applicationId 'app.starport.mobile'
+        minSdk 26
+        targetSdk 35
+        versionCode 3
+        versionName '0.3.0'
+    }
+    signingConfigs {
+        if (System.getenv("STARPORT_ANDROID_KEYSTORE")) {
+            release {
+                storeFile file(System.getenv("STARPORT_ANDROID_KEYSTORE"))
+                storePassword System.getenv("STARPORT_ANDROID_STORE_PASSWORD")
+                keyAlias System.getenv("STARPORT_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("STARPORT_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix ".debug" }
+        release {
+            if (signingConfigs.findByName("release") != null) signingConfig signingConfigs.release
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+app="${HOME}/.local/opt/starport/app"
+if [ ! -x "$app/runtime/node" ]; then
+    printf '%s\n' 'Starport is not installed. Run install.sh from the release archive.' >&2
+    exit 1
+fi
+case "${1:-}" in
+    stop|import-data|restore-data) exec "$app/runtime/node" "$app/scripts/package-control.mjs" "$@" ;;
+    *) exec "$app/runtime/node" "$app/scripts/launch.mjs" "$@" ;;
+esac

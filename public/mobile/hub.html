@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0a1321">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>My computers · Starport</title>
+  <link rel="icon" href="/mobile/icon.svg">
+  <link rel="apple-touch-icon" href="/mobile/icon-180.png">
+  <link rel="manifest" href="/mobile/direct.webmanifest">
+  <link rel="stylesheet" href="/mobile/mobile-pages.css">
+  <script type="module" src="/mobile/hub.js"></script>
+</head>
+<body>
+  <main class="mobile-page" id="computers">
+    <header><span>Starport</span></header>
+    <h1 data-zh="我的电脑">My computers</h1>
+    <ul id="computer-list"></ul>
+    <p id="computer-empty" data-zh="添加电脑后，就可以在这里切换。">Add a computer to open its workspace from here.</p>
+    <p id="hub-status" role="status"></p>
+    <section>
+      <h2 data-zh="添加电脑">Add computer</h2>
+      <p data-zh="在电脑上打开「手机连接」，开启远程通道后，再扫码或手动配对。">Open Mobile connection on your computer and enable remote access, then scan the QR code or pair manually.</p>
+      <button id="scan-qr" type="button" hidden data-zh="打开相机扫码">Scan with camera</button>
+      <video id="scan-video" playsinline hidden></video>
+      <form id="paste-form">
+        <label><span data-zh="配对链接">Pairing link</span><input id="paste-link" type="url" placeholder="https://…/mobile/pair#d=…" required autocomplete="off"></label>
+        <button data-zh="打开链接">Open link</button>
+      </form>
+      <form id="manual-form">
+        <label><span data-zh="电脑地址">Computer address</span><input id="manual-address" placeholder="https://starport.example.com" required autocapitalize="none" autocomplete="off"></label>
+        <label><span data-zh="配对码">Pairing code</span><input id="manual-code" placeholder="XXXX-XXXX" required maxlength="12" autocapitalize="characters" autocomplete="off"></label>
+        <button data-zh="配对">Pair</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

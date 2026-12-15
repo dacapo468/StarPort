@@ -1,0 +1,10 @@
+/* Workbench wallpaper and atmospheric layers. */
+html[data-theme=deep-space] {
+  --workbench-wallpaper: url(/assets/deep-space.webp);
+  --workbench-wallpaper-base: var(--surface-base);
+  --workbench-wallpaper-overlay: var(--deep-space-wallpaper-overlay);
+  --workbench-wallpaper-position: 64% 42%;
+  --workbench-wallpaper-opacity: 1;
+  --workbench-wallpaper-chat-opacity: .075;
+  --workbench-wallpaper-chat-overlay: transparent;
+}

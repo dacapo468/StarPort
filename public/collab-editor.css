@@ -1,0 +1,151 @@
+.collab-editor-dialog {
+  --collab-editor-inset: 24px;
+}
+
+.collab-editor-dialog .dialog-heading { padding: 10px var(--collab-editor-inset); }
+.collab-editor-dialog .dialog-footer {
+  gap: 8px;
+  padding: 10px var(--collab-editor-inset);
+  flex-wrap: wrap;
+}
+
+.collab-editor-dialog .room-dialog-body {
+  padding: 16px var(--collab-editor-inset) 20px;
+  gap: 14px;
+}
+
+.collab-editor-reset { margin-inline-end: auto; }
+
+.collab-editor-dialog .room-dialog-submit-error:not([hidden]) {
+  border-inline-start: 1px solid var(--ink-danger);
+  margin: 6px var(--collab-editor-inset);
+  padding: 4px 10px;
+}
+
+.collab-editor-dialog :is(.collab-editor-basics, .sp-disclosure-body, .collab-form-section, .collab-edit-roles, .collab-edit-links) {
+  display: grid;
+  gap: 10px;
+}
+
+.collab-editor-dialog .room-dialog-body > :is(.collab-form-section, .collab-edit-roles, .collab-edit-links) {
+  border-block-start: 1px solid var(--divider-subtle);
+  padding-block-start: 14px;
+}
+
+.collab-editor-dialog h3 { font-weight: 600; }
+.collab-editor-dialog .room-field { gap: 4px; }
+.collab-editor-dialog .room-field-label { letter-spacing: normal; }
+.collab-editor-dialog .room-field-hint { color: var(--muted); line-height: 1.55; }
+
+.collab-editor-dialog .room-field-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.collab-editor-dialog .collab-editor-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.collab-editor-engine-note {
+  border-inline-start: 1px solid var(--border-control);
+  padding-inline-start: 10px;
+}
+
+.collab-editor-meta > summary { font-size: 12px; }
+.collab-editor-meta > .sp-disclosure-body { margin-block-start: 4px; }
+
+.collab-role-editor {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  position: relative;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border-control);
+  transition: border-color .15s ease;
+}
+
+.collab-role-editor:focus-within { border-inline-start-color: var(--focus-edge); }
+
+.collab-role-editor + .collab-role-editor { margin-block-start: 10px; }
+.collab-role-editor + .collab-role-editor::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0 auto -1px;
+  border-block-start: 1px solid var(--divider-subtle);
+}
+
+.collab-role-editor .collab-row-head {
+  justify-content: flex-start;
+  gap: 6px 14px;
+}
+.collab-role-title {
+  display: flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.collab-role-title .sp-mono { color: var(--muted); font-size: 11px; }
+.collab-role-editor .collab-row-head > .room-check {
+  flex: none;
+  align-items: center;
+  min-block-size: 34px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.collab-role-editor .collab-row-head .room-check input[type=checkbox] { margin: 0; }
+.collab-role-actions { display: flex; flex: none; gap: 2px; margin-inline-start: auto; }
+.collab-editor-dialog .collab-link-edit {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+@media (min-width: 561px) {
+  .collab-editor-dialog .collab-link-edit + .collab-link-edit .room-field-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .collab-role-actions,
+  .collab-editor-dialog .collab-link-remove {
+    opacity: 0;
+    transition: opacity .15s ease;
+  }
+  .collab-role-editor:is(:hover, :focus-within) .collab-role-actions,
+  .collab-editor-dialog .collab-link-edit:is(:hover, :focus-within) .collab-link-remove { opacity: 1; }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .collab-role-editor .collab-row-head > .room-check { min-block-size: 36px; }
+}
+
+@media (max-width: 560px) {
+  .collab-editor-dialog { --collab-editor-inset: 16px; }
+  .collab-editor-dialog :is(.room-field-grid, .collab-link-edit) { grid-template-columns: minmax(0, 1fr); }
+  .collab-editor-dialog .collab-link-edit .collab-link-remove { justify-self: end; }
+  .collab-editor-dialog .collab-link-edit + .collab-link-edit {
+    border-block-start: 1px solid var(--divider-subtle);
+    padding-block-start: 10px;
+  }
+}
+
+@media (max-width: 430px) {
+  .collab-editor-dialog { --collab-editor-inset: 12px; }
+  .collab-role-editor .collab-row-head { flex-wrap: wrap; }
+  .collab-role-title { flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collab-role-editor,
+  .collab-role-actions,
+  .collab-editor-dialog .collab-link-remove { transition: none; }
+}

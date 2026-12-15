@@ -1,0 +1,76 @@
+/* 星港 3D 虚拟世界 — True 100vw×100vh full-screen takeover & optional side split */
+.world-dock {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.world-dock iframe {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--bg);
+}
+
+/* True full-screen takeover: covers the entire Starport viewport (hiding sidebar & right panels) */
+body.world-fullscreen {
+  overflow: hidden;
+}
+
+body.world-fullscreen :is(.sidebar, .main, .latex-dock, .features) {
+  visibility: hidden;
+  content-visibility: hidden;
+}
+
+body.world-fullscreen .world-dock {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 90;
+  background: #0a1321;
+}
+
+body.world-fullscreen .world-dock iframe {
+  background: #0a1321;
+}
+
+body.world-fullscreen .world-resizer {
+  display: none;
+}
+
+/* Optional split view beside conversation */
+.workarea.world-split > .world-dock {
+  flex: 0 0 var(--world-width, 52%);
+  min-width: min(380px, 50%);
+  max-width: calc(100% - 340px);
+  border-left: 1px solid var(--line);
+}
+
+.world-resizer {
+  left: -3px;
+}
+
+.world-resizer::after {
+  left: 3px;
+}
+
+body.world-resizing .world-dock iframe {
+  pointer-events: none;
+}
+
+.world-toggle[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.world-dock[hidden], #world-return-room[hidden],
+.world-approval-immersive #theme-cover-button { display: none; }
+
+#world-return-room {
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}

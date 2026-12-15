@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1321">
+  <meta name="hub-token" content="__HUB_TOKEN__">
+  <title>引用核查 · 星港</title>
+  <link rel="icon" href="/icon.svg">
+  <script src="/theme.js"></script>
+  <script src="/i18n.js"></script>
+  <link rel="stylesheet" href="/vendor/katex.min.css">
+  <link rel="stylesheet" href="/vendor/pdfjs/pdf_viewer.min.css">
+  <link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/primitives.css">
+  <link rel="stylesheet" href="./app.css">
+  <script defer src="/vendor/katex.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body class="sp-window-controls">
+  <header class="workspace-header">
+    <div class="title-row" data-starport-window-bar>
+      <h1 data-i18n="引用核查">引用核查</h1>
+      <div class="run-progress" aria-live="polite">
+        <span id="progress-text" data-i18n="准备中">准备中</span>
+        <progress id="progress" max="1" value="0" aria-label="核查进度" data-i18n-aria-label="核查进度"></progress>
+      </div>
+      <button type="button" id="settings-open" data-i18n="设置">设置</button>
+    </div>
+    <div class="controls">
+      <label class="document-control"><span data-i18n="文档">文档</span> <select id="document"></select></label>
+      <button type="button" id="browse-open" data-i18n="打开 PDF">打开 PDF</button>
+      <span class="control-divider" aria-hidden="true"></span>
+      <label><span data-i18n="伙伴">伙伴</span> <select id="companion"></select></label>
+      <label><span data-i18n="档位">档位</span> <select id="gear"></select></label>
+      <div class="run-controls">
+        <button type="button" id="start" class="primary sp-primary" data-i18n="开始核查">开始核查</button>
+        <button type="button" id="force" data-i18n="全量重审">全量重审</button>
+        <button type="button" id="stop" disabled data-i18n="停止">停止</button>
+      </div>
+    </div>
+  </header>
+  <p id="notice" class="notice" hidden role="status"></p>
+  <main id="split" class="split">
+    <section class="pdf-panel" aria-label="文献阅览" data-i18n-aria-label="文献阅览">
+      <div class="pane-toolbar">
+        <div class="segments">
+          <button type="button" id="manuscript" aria-pressed="true" data-i18n="原稿 PDF">原稿 PDF</button>
+          <button type="button" id="source" aria-pressed="false" disabled data-i18n="被引原文">被引原文</button>
+        </div>
+        <span id="source-label" class="source-label"></span>
+        <div class="pdf-tools">
+          <button type="button" id="reveal" hidden data-i18n="TeX 源码">TeX 源码</button>
+          <button type="button" id="zoom-out" aria-label="缩小" data-i18n-aria-label="缩小">−</button>
+          <button type="button" id="fit" title="适应宽度" data-i18n-title="适应宽度"><span id="scale">适应宽度</span></button>
+          <button type="button" id="zoom-in" aria-label="放大" data-i18n-aria-label="放大">+</button>
+          <button type="button" id="pdf-theme" aria-pressed="false" data-i18n="深色">深色</button>
+        </div>
+      </div>
+      <p id="pdf-fallback" class="pdf-fallback" hidden></p>
+      <div class="pdf-stage">
+        <p id="pdf-empty" class="empty" data-i18n="打开文档后在此查看原稿与被引原文。">打开文档后在此查看原稿与被引原文。</p>
+        <div id="pdf-container" tabindex="0" aria-label="PDF 页面" data-i18n-aria-label="PDF 页面"><div id="pdf-viewer" class="pdfViewer"></div></div>
+      </div>
+    </section>
+    <div id="divider" class="divider" role="separator" aria-label="调整阅览与核查栏宽度" data-i18n-aria-label="调整阅览与核查栏宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="54" tabindex="0"></div>
+    <section class="review-panel" aria-label="核查结果" data-i18n-aria-label="核查结果">
+      <nav class="review-tabs" aria-label="结果视图" data-i18n-aria-label="结果视图">
+        <button type="button" id="claims-tab" aria-pressed="true">Claims <span id="claim-count">0</span></button>
+        <button type="button" id="refs-tab" aria-pressed="false">References <span id="ref-count">0</span></button>
+      </nav>
+      <div class="filters">
+        <label><span data-i18n="状态">状态</span> <select id="filter">
+          <option value="all" data-i18n="全部">全部</option>
+          <option value="supported">Supported</option>
+          <option value="inconclusive">Inconclusive</option>
+          <option value="contradicted">Contradicted</option>
+          <option value="unverified">Unverified</option>
+          <option value="unreviewed" data-i18n="未审阅">未审阅</option>
+        </select></label>
+        <input type="search" id="search" placeholder="搜索论断或文献" data-i18n-placeholder="搜索论断或文献" aria-label="搜索论断或文献" data-i18n-aria-label="搜索论断或文献">
+      </div>
+      <div id="results" class="results" tabindex="0">
+        <p class="empty" data-i18n="选择文档和执行伙伴，开始核查。">选择文档和执行伙伴，开始核查。</p>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="sp-dialog" id="settings">
+    <form id="settings-form">
+      <header><h2 data-i18n="核查设置">核查设置</h2></header>
+      <label><span data-i18n="补充 PDF 目录">补充 PDF 目录</span> <input id="local-dir" placeholder="本机目录的绝对路径" data-i18n-placeholder="本机目录的绝对路径"></label>
+      <label><span data-i18n="并发数">并发数</span> <input id="concurrency" type="number" min="1" max="6" required></label>
+      <label class="check"><input type="checkbox" id="save-target"><span data-i18n="记住当前伙伴和档位">记住当前伙伴和档位</span></label>
+      <footer><button type="button" data-dismiss data-i18n="取消">取消</button><button type="submit" class="primary sp-primary" data-i18n="保存">保存</button></footer>
+    </form>
+  </dialog>
+  <dialog class="sp-dialog" id="browse">
+    <section>
+      <header><h2 data-i18n="打开 PDF">打开 PDF</h2></header>
+      <label><span data-i18n="文件路径">文件路径</span> <input id="manual-path" placeholder="本机 PDF 的绝对路径" data-i18n-placeholder="本机 PDF 的绝对路径"></label>
+      <div class="dialog-actions"><button type="button" id="path-pick" data-i18n="使用此文件">使用此文件</button><button type="button" id="file-pick" data-i18n="选择本机文件">选择本机文件</button></div>
+      <label><span data-i18n="浏览目录">浏览目录</span> <input id="browse-dir" placeholder="本机目录的绝对路径" data-i18n-placeholder="本机目录的绝对路径"></label>
+      <div class="dialog-actions"><button type="button" id="dir-scan" data-i18n="列出 PDF">列出 PDF</button></div>
+      <select id="browse-list" size="5" aria-label="目录中的 PDF" data-i18n-aria-label="目录中的 PDF"></select>
+      <footer><button type="button" data-dismiss data-i18n="关闭">关闭</button><button type="button" id="browse-pick" class="primary sp-primary" disabled data-i18n="选择">选择</button></footer>
+    </section>
+  </dialog>
+  <input type="file" id="manuscript-file" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="source-file" accept="application/pdf,.pdf" hidden>
+</body>
+</html>

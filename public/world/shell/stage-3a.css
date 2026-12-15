@@ -1,0 +1,43 @@
+#scene-overlay { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+#scene-overlay > div:not([hidden]):not(:empty) { position: absolute; inset: 0; pointer-events: auto; }
+
+#viewport-wrap[data-activity] :is(#roam-hud, #layout-save, #layout-toolbar) { display: none; }
+#scene-controls {
+  position: absolute; z-index: 5; inset: 10px 12px auto 12px;
+  display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+}
+#scene-controls[hidden] { display: none; }
+#scene-controls button { pointer-events: auto; }
+#scene-controls svg, .stage3-dialog svg { width: 17px; height: 17px; vertical-align: middle; }
+#scene-loading {
+  position: absolute; inset: 0; z-index: 4; display: grid; place-content: center;
+  background: var(--surface-main); color: var(--ink);
+}
+#scene-loading[hidden] { display: none; }
+:root dialog.stage3-dialog {
+  box-sizing: border-box; width: min(420px, calc(100vw - 28px)); max-height: calc(100dvh - 20px);
+  margin: auto; padding: clamp(12px, 3dvh, 22px);
+  font: inherit;
+}
+.stage3-dialog h2 { font-size: 19px; margin: 0; }
+.stage3-dialog p { margin: 6px 0; }
+.stage3-dialog header, .stage3-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#host-attention-overlay [data-location] { overflow-wrap: anywhere; margin: 10px 0 16px; }
+#host-attention-overlay[open], #host-attention-overlay[open]::backdrop {
+  opacity: 1;
+  animation: none;
+  transition: none;
+}
+@media (max-height: 340px) {
+  :root dialog.stage3-dialog { padding: 9px 12px; }
+}
+
+#viewport-wrap[data-build] :is(#minigames-btn, #bond-guide-btn) { display: none; }
+@media (max-width: 460px) {
+  #roam-hud {
+    --hud-icon-gap: 4px;
+    left: max(9px, env(safe-area-inset-left));
+    right: max(9px, env(safe-area-inset-right));
+    gap: 4px;
+  }
+}

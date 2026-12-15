@@ -1,0 +1,93 @@
+/* The group window shares the mobile markup and layout without changing the mobile stylesheet. */
+:root {
+  color-scheme: var(--theme-color-scheme);
+  --surface: var(--surface-elevated);
+  --text: var(--ink);
+  --error: var(--ink-danger-strong);
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+button:disabled { opacity: 1; color: var(--muted); background: var(--surface-control-disabled); }
+
+.sp-window-controls :is(input:not([type=checkbox], [type=radio], [type=file]), textarea, select) {
+  color: var(--ink);
+  background: var(--surface-control);
+  border-color: var(--border-control);
+  border-radius: var(--radius-sm);
+}
+
+.sp-window-controls :is(input, textarea, select):focus { border-color: var(--focus-edge); box-shadow: var(--focus-halo); }
+
+.sp-window-controls .primary:disabled,
+.sp-window-controls .send:disabled { color: var(--muted); background: var(--surface-control-disabled); }
+
+dialog.sp-dialog > form { min-height: 0; overflow: auto; }
+dialog.sp-dialog > form > header { border-color: var(--divider-subtle); }
+dialog.sp-dialog > form > footer { border-color: var(--divider-subtle); }
+
+.message-content :is(pre, code),
+.invite-url {
+  font-family: var(--mono);
+  font-variant-ligatures: none;
+}
+
+.primary,
+.send {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.room-link.active {
+  background: var(--surface-selected);
+  color: var(--ink-selected);
+}
+
+.avatar {
+  background: var(--surface-chip);
+  color: var(--ink-accent-soft);
+}
+
+.orbit-mark {
+  color: var(--ink-interactive);
+}
+
+.message {
+  border-bottom: 1px solid var(--divider-content);
+}
+
+.message-heading .status.complete {
+  color: var(--ink-success);
+}
+
+.message-content pre {
+  background: var(--surface-well);
+}
+
+.approval {
+  background: var(--surface-input);
+}
+
+.compose-switch button[aria-pressed=true] {
+  background: var(--surface-elevated);
+}
+
+.composer:focus-within {
+  border-color: var(--focus-edge);
+}
+
+
+.toast {
+  background: var(--surface-popover);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--shadow-popover);
+}
+
+.shade {
+  background: var(--surface-backdrop);
+}
+
+.danger-button {
+  border: 1px solid var(--ink-danger);
+  color: var(--ink-danger-strong);
+  background: var(--surface-danger);
+}

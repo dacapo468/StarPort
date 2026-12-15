@@ -1,0 +1,104 @@
+.chat-transfer-dialog { width: min(720px, calc(100vw - 32px)); }
+.chat-transfer-dialog .dialog-body { display: grid; gap: 12px; max-height: 68vh; overflow-y: auto; }
+.chat-transfer-dialog p { margin: 0; line-height: 1.7; }
+.chat-transfer-dialog h3 { margin: 0; overflow-wrap: anywhere; }
+.chat-transfer-dialog input, .chat-transfer-dialog select { min-width: 0; width: 100%; }
+.chat-transfer-dialog input[type=file] { padding: 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.chat-transfer-dialog input::file-selector-button { padding: 8px 12px; margin-right: 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--panel); cursor: pointer; }
+.transfer-folder { display: flex; align-items: center; gap: 10px; }
+.transfer-folder input { flex: 1; }
+.transfer-folder button { flex: 0 0 auto; }
+.transfer-preview { display: grid; gap: 10px; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
+.transfer-preview:empty { display: none; }
+.transfer-preview .history-preview-message div { white-space: pre-wrap; }
+
+.export-mode-tabs {
+  display: inline-flex;
+  justify-self: start;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--field, var(--panel));
+  gap: 2px;
+}
+.export-mode-tab {
+  padding: 6px 14px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  transition: color .15s, background-color .15s;
+}
+.export-mode-tab:hover:not(:disabled) {
+  color: var(--ink);
+}
+.export-mode-tab[aria-selected=true] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 14%, var(--paper));
+  font-weight: 500;
+}
+.export-pane {
+  display: grid;
+  gap: 12px;
+}
+.chat-transfer-dialog[open]:has(.export-mode-tabs) { display: flex; flex-direction: column; }
+.chat-transfer-dialog:has(.export-mode-tabs) > :is(.dialog-heading, .dialog-footer) { flex-shrink: 0; }
+.chat-transfer-dialog:has(.export-mode-tabs) > .dialog-body { min-height: 0; }
+.chat-transfer-dialog [hidden] { display: none !important; }
+.export-mode-tabs { flex-wrap: wrap; max-width: 100%; }
+.export-options, .export-selection-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.export-options > span, .export-selection-summary { color: var(--muted); font-size: 13px; }
+.export-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.export-field > :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line));
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.4;
+}
+html[data-theme=port] .export-field > :is(input, textarea, select) { border-radius: 3px; }
+html[data-theme=deep-space] .export-field > :is(input, textarea, select) { border-radius: 6px; }
+.export-field > :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.export-field textarea { resize: vertical; }
+.export-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px clamp(14px, 4vw, 50px);
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+#messages > .export-row-selected {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.export-row-select { display: block; margin: 5px 0 3px; }
+.export-row-select[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+@media (max-width: 540px) {
+  .export-mode-tab { padding-inline: 8px; }
+  .chat-transfer-dialog .dialog-footer { flex-wrap: wrap; }
+  .export-field > :is(input, textarea, select) { min-height: 44px; font-size: 16px; }
+}

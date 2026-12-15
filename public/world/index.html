@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="zh-CN" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="google" content="notranslate">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="hub-token" content="__HUB_TOKEN__">
+  <meta name="theme-color" content="#0a1321">
+  <meta name="color-scheme" content="dark">
+  <meta name="darkreader-lock">
+  <title data-i18n="小星球 · Starport">小星球 · Starport</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
+  <meta name="world-assets-version" content="__WORLD_MANIFEST_VERSION__">
+  <link rel="preload" href="/world/assets/manifest.json__WORLD_MANIFEST_QUERY__" as="fetch" crossorigin>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workbench-surfaces.css">
+  <link rel="stylesheet" href="/chat-status.css">
+  <link rel="stylesheet" href="/primitives.css">
+  <link rel="stylesheet" href="/world/world.css">
+  <link rel="stylesheet" href="/world-player-skins.css">
+  <link rel="stylesheet" href="/world/shell/stage-3a.css">
+  <link rel="stylesheet" href="/world/shell/world-modals.css">
+  <link rel="stylesheet" href="/world/shell/bond-guide.css">
+  <link rel="stylesheet" href="/world/rhythm/rhythm.css">
+  <link rel="stylesheet" href="/world/arena/arena.css">
+  <link rel="stylesheet" href="/music-player.css">
+  <script defer src="/i18n.js"></script>
+  <script defer src="/desktop-fullscreen.js"></script>
+  <script defer src="/music-player.js"></script>
+  <script defer src="/plugin-slots.js"></script>
+  <script type="module" src="/world/main.js"></script>
+</head>
+<body class="world-body">
+  <main id="viewport-wrap" class="viewport-wrap" tabindex="0" aria-label="星港 2D 小星球" data-i18n-aria-label="星港 2D 小星球">
+    <form id="world-light-chat" class="world-light-chat sp-window-controls" hidden>
+      <button type="button" class="world-light-chat-name" data-chat-partner aria-expanded="false" aria-controls="world-light-chat-partners"><img alt="" hidden><b data-chat-initial aria-hidden="true" hidden></b><span data-chat-name></span><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button>
+      <input name="text" type="text" inputmode="text" autocomplete="off" maxlength="160" enterkeyhint="send">
+      <button type="button" data-chat-toggle aria-expanded="false" aria-controls="world-light-chat-config">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 8h6m4 0h6M4 16h10m4 0h2"/><circle cx="12" cy="8" r="2"/><circle cx="16" cy="16" r="2"/>
+        </svg>
+      </button>
+      <div id="world-light-chat-partners" class="sp-menu world-light-chat-config world-light-chat-partners" data-chat-partners hidden></div>
+      <div id="world-light-chat-config" class="sp-menu world-light-chat-config" data-chat-config hidden></div>
+    </form>
+    <canvas id="world-canvas" aria-label="星港客厅，默认使用方向键移动、C 跳跃、左 Shift 冲刺，W 家具交互、E 使用道具、R 随身口袋，也可点击地面移动" data-i18n-aria-label="星港客厅，默认使用方向键移动、C 跳跃、左 Shift 冲刺，W 家具交互、E 使用道具、R 随身口袋，也可点击地面移动"></canvas>
+    <div id="entry-curtain" class="entry-curtain" role="status"><span data-i18n="正在进入客厅">正在进入客厅</span><button type="button" id="entry-retry" class="world-pill" data-i18n="重试" hidden>重试</button></div>
+    <div id="scene-overlay"></div>
+    <div id="scene-loading" role="status" data-i18n="正在准备玩法" hidden>正在准备玩法</div>
+    <nav id="scene-controls" class="sp-window-controls" aria-label="玩法快捷操作" hidden data-i18n-aria-label="玩法快捷操作">
+      <button type="button" id="leave-scene-btn" class="world-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m11 6-6 6 6 6M5 12h14"/></svg><span data-i18n="客厅">客厅</span></button>
+      <button type="button" id="scene-audio-mute" class="world-pill" aria-label="静音" aria-pressed="false" data-i18n-aria-label="静音"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 10h4l5-4v12l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
+    </nav>
+    <dialog id="minigames-panel" class="world-modal sp-dialog" aria-labelledby="minigames-title">
+      <header class="world-modal-header">
+        <button type="button" data-back class="sp-btn sp-btn-ghost" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m11 6-6 6 6 6M5 12h14"/></svg><span data-modal-text="返回游乐厅"></span></button>
+        <h2 id="minigames-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M6 8h12c2 0 3 3 4 7s-2 4-4 2l-2-2H8l-2 2c-2 2-5 2-4-2s2-7 4-7Zm1 2v4m-2-2h4m6-1h.1m3 2h.1"/></svg><span data-arcade-title></span></h2>
+        <button type="button" data-close data-modal-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="arcade-tabs" role="tablist" data-modal-label="游乐厅视图">
+        <button type="button" role="tab" id="arcade-official" aria-controls="arcade-games" data-modal-text="内置精选"></button>
+        <button type="button" role="tab" id="arcade-local" aria-controls="arcade-carts" data-modal-text="本地卡带"></button>
+        <button type="button" role="tab" id="arcade-social" aria-controls="arcade-community" data-modal-text="社区 · 敬请期待"></button>
+      </div>
+      <div data-games id="arcade-games" class="world-modal-scroll arcade-games" role="tabpanel" aria-labelledby="arcade-official">
+        <button type="button" data-game="minigame" class="arcade-card">
+          <span class="arcade-cover" aria-hidden="true"><svg viewBox="0 0 480 184" fill="none" stroke="currentColor" preserveAspectRatio="xMidYMid slice"><path class="arcade-lanes" d="M162 20 50 164m152-144-58 144m96-144v144m38-144 58 144m-18-144 112 144M151 34h178M107 90h266M50 164h380"/><path class="arcade-notes" d="M171 74h32m53-25h30m-151 78h52m64-14h49m41 30h56"/><path class="arcade-wave" d="M0 95h27l12-9 10 21 16-41 14 31h28m266 0h25l13-17 12 26 13-15h44"/></svg></span>
+          <span class="arcade-card-copy">
+            <strong data-modal-text="星港节拍 · 音游"></strong>
+            <span data-modal-text="与同行伙伴同台 4K / 6K 合奏，也可导入 JSON 谱面。"></span>
+            <small data-modal-text="Sunlit Starport Home · 100 BPM · 4K / 6K · 内置曲目计羁绊"></small>
+            <span class="arcade-enter"><span data-modal-text="准备合奏"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m13 6 6 6-6 6M5 12h14"/></svg></span>
+          </span>
+        </button>
+        <article class="arcade-preview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 7h16v13H4zM6 4h12M8 11h8m-8 4h5"/></svg>
+          <h3 data-modal-text="更多内置玩法"></h3>
+          <p data-modal-text="筹备中"></p>
+        </article>
+      </div>
+      <section id="arcade-carts" class="world-modal-scroll arcade-notice" role="tabpanel" aria-labelledby="arcade-local" tabindex="0" hidden>
+        <h3 data-modal-text="带上自己的谱面"></h3>
+        <p data-modal-text="选择为《Sunlit Starport Home》制作的 JSON 谱面，直接进入音游准备。时长至少 30 秒且含至少 12 个音符的导入谱面可计羁绊。"></p>
+        <button type="button" class="sp-btn" data-import data-modal-text="选择 JSON 谱面"></button>
+        <p data-local-error role="status"></p>
+      </section>
+      <section id="arcade-community" class="world-modal-scroll arcade-notice" role="tabpanel" aria-labelledby="arcade-social" tabindex="0" hidden>
+        <h3 data-modal-text="创作者卡带"></h3>
+        <p data-modal-text="后续将开放玩家自制玩法卡带与谱面分享。"></p>
+      </section>
+      <input type="file" accept=".json,application/json" hidden>
+      <div data-partner-step class="arcade-preparation" hidden>
+        <div class="world-modal-scroll arcade-setup">
+          <section data-rhythm>
+            <h3 data-modal-text="曲目与谱面"></h3>
+            <div class="arcade-track">
+              <span class="arcade-track-art" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M2 12h3l2-5 4 10 3-13 3 13 2-5h3"/></svg></span>
+              <div><strong data-chart>Sunlit Starport Home</strong><p data-chart-meta></p></div>
+            </div>
+            <p class="arcade-eligibility" role="status"></p>
+            <div class="world-modal-actions">
+              <button type="button" class="sp-btn" data-import data-modal-text="导入外部谱面"></button>
+              <button type="button" class="sp-btn" data-official data-modal-text="恢复默认曲目" hidden></button>
+            </div>
+          </section>
+          <section>
+            <h3 data-modal-text="同行伙伴"></h3>
+            <div class="world-partners" data-party role="group" data-modal-label="同行伙伴"></div>
+            <p class="world-modal-muted" data-party-empty data-modal-text="当前没有空闲伙伴。" hidden></p>
+          </section>
+        </div>
+        <footer class="arcade-footer"><button type="button" data-play class="sp-btn primary-button" data-modal-text="开始音游" disabled></button></footer>
+      </div>
+    </dialog>
+    <dialog id="bond-guide" class="world-modal sp-dialog" aria-labelledby="bond-guide-title">
+      <header class="world-modal-header">
+        <h2 id="bond-guide-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M12 20C7 17 3.5 13.5 3.5 9a4.5 4.5 0 0 1 8.5-2 4.5 4.5 0 0 1 8.5 2c0 4.5-3.5 8-8.5 11Z"/></svg><span data-modal-text="羁绊手账"></span></h2>
+        <button type="button" data-close data-modal-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <p data-journal-empty class="world-modal-muted world-modal-scroll" data-modal-text="小星球还没有可记录羁绊的伙伴。" hidden></p>
+      <div class="journal-layout" data-journal-layout>
+        <aside class="journal-sidebar">
+          <h3 data-modal-text="伙伴"></h3>
+          <div class="world-partners" data-journal-roster role="group" data-modal-label="伙伴"></div>
+        </aside>
+        <section class="journal-page" aria-labelledby="journal-overview-title">
+          <div data-journal-overview>
+            <h3 id="journal-overview-title" data-modal-text="羁绊总览"></h3>
+            <dl class="journal-metrics">
+              <div class="journal-metric"><dt data-modal-text="手账伙伴"></dt><dd data-journal-count></dd></div>
+              <div class="journal-metric"><dt data-modal-text="今日合计成长"></dt><dd data-journal-today></dd></div>
+            </dl>
+          </div>
+          <div data-journal-profile></div>
+          <details class="sp-disclosure" data-rules>
+            <summary data-modal-text="成长规则"></summary>
+          </details>
+          <div data-memories></div>
+        </section>
+      </div>
+    </dialog>
+    <dialog id="host-attention-overlay" class="stage3-dialog sp-dialog" aria-labelledby="host-attention-title">
+      <header><h2 id="host-attention-title">等待审批</h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 8v5m0 3v1M12 3l10 18H2z"/></svg></header>
+      <p data-location></p>
+      <div class="stage3-actions"><button type="button" class="sp-btn" data-return>返回客厅</button><button type="button" data-process class="sp-btn primary-button">立即处理</button></div>
+    </dialog>
+    <aside id="item-pocket" hidden>
+      <div id="pocket-tray" role="group" aria-label="随身口袋" hidden></div>
+      <div class="pocket-controls">
+        <button type="button" id="use-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg><span></span><kbd></kbd></button>
+        <button type="button" id="toggle-pocket" aria-label="随身口袋" aria-controls="pocket-tray" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg><kbd></kbd></button>
+      </div>
+    </aside>
+    <nav id="roam-hud" class="world-hud sp-window-controls" aria-label="客厅快捷操作">
+      <div class="world-hud-room">
+      <button type="button" id="player-status-btn" class="world-pill world-stage1-btn" aria-pressed="false" title="空闲" aria-label="空闲">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="M8 5.6v2.8m0 2h.01"/></svg><span>空闲</span>
+      </button>
+      </div>
+      <div class="world-quick">
+        <button type="button" id="music-btn" class="world-pill world-stage1-btn world-icon-btn" title="音乐" aria-label="音乐"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></button>
+        <button type="button" id="minigames-btn" class="world-pill world-stage1-btn world-icon-btn" title="小游戏" aria-label="小游戏" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 8h11c2.1 0 3.3 1.7 4 5.2l.4 2.3c.3 1.8-1.4 2.8-2.8 1.6L16.5 15h-9L4.9 17.1c-1.4 1.2-3.1.2-2.8-1.6l.4-2.3C3.2 9.7 4.4 8 6.5 8Z"/><path d="M7.5 10.5v3M6 12h3M15.5 11.2h.01M17.5 12.8h.01"/></svg></button>
+        <button type="button" id="bond-guide-btn" class="world-pill world-stage1-btn world-icon-btn" title="羁绊" aria-label="羁绊" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.2C7.4 16.9 3.5 13.7 3.5 9.2A4.6 4.6 0 0 1 8.1 4.6c1.7 0 3.1.8 3.9 2.2.8-1.4 2.2-2.2 3.9-2.2a4.6 4.6 0 0 1 4.6 4.6c0 4.5-3.9 7.7-8.5 11Z"/></svg></button>
+        <button type="button" id="build-btn" class="world-pill world-stage1-btn world-icon-btn" title="布置小星球" aria-label="布置小星球" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 13a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v1h8v-1a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3Z"/><path d="M6 18v2M18 18v2"/></svg></button>
+        <button type="button" id="system-btn" class="world-pill world-stage1-btn world-icon-btn" title="设置 (Esc)" aria-label="设置 (Esc)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button>
+        <button type="button" id="world-workbench-btn" class="world-pill world-stage1-btn world-icon-btn non-immersive-only" hidden title="返回对话 · 暂离 (Esc)" aria-label="返回对话 · 暂离 (Esc)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 11.5a7 7 0 0 1-7 7H9l-5.5 2v-5.1A7 7 0 0 1 9.8 5h3.7a7 7 0 0 1 7 6.5Z M8.5 10h7M8.5 13.5h5"/></svg></button>
+      </div>
+    </nav>
+    <aside id="world-first-entry-hint" class="world-first-entry-hint" hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20 11.5a7 7 0 0 1-7 7H9l-5 2v-5a7 7 0 0 1 6-11h3a7 7 0 0 1 7 7Z M8 10h8m-8 3.5h5"/>
+      </svg>
+      <p role="status" aria-live="polite"><span data-activation-message="每与一位星港默认 AI 娘成功对话一次，就会在小星球里激活一位 AI 娘。"></span></p>
+      <button type="button" class="bar-btn">知道了</button>
+    </aside>
+    <aside id="layout-save" class="layout-save" hidden>
+      <span id="save-indicator" role="status"></span>
+      <button type="button" id="retry-layout-btn" class="world-pill" data-i18n="重试" hidden>重试</button>
+    </aside>
+    <section id="layout-toolbar" class="world-build" aria-label="客厅布置" hidden>
+      <div class="build-actions">
+        <button type="button" id="build-tray-toggle" class="world-pill build-tray-toggle" aria-expanded="true" aria-controls="build-tray" data-i18n="家具">家具</button>
+        <button type="button" id="flip-furniture-btn" class="world-pill" title="水平翻转 (R)" disabled data-i18n-title="水平翻转 (R)" data-i18n="翻转">翻转</button>
+        <button type="button" id="remove-furniture-btn" class="world-pill" title="移除 (Delete)" disabled data-i18n-title="移除 (Delete)" data-i18n="移除">移除</button>
+        <button type="button" id="undo-btn" class="world-pill" title="撤销 (Ctrl+Z)" disabled data-i18n-title="撤销 (Ctrl+Z)" data-i18n="撤销">撤销</button>
+        <button type="button" id="redo-btn" class="world-pill" title="重做 (Ctrl+Y)" disabled data-i18n-title="重做 (Ctrl+Y)" data-i18n="重做">重做</button>
+        <button type="button" id="reset-layout-btn" class="world-pill" aria-label="重置客厅布局" data-i18n-aria-label="重置客厅布局" data-i18n="重置">重置</button>
+        <button type="button" id="finish-build-btn" class="world-pill" data-i18n="完成">完成</button>
+      </div>
+      <div id="build-tray" class="build-tray">
+        <div id="build-categories" class="build-categories" role="group" aria-label="家具分类" data-i18n-aria-label="家具分类"></div>
+        <div id="build-palette" class="build-palette" role="group" aria-label="添加家具" data-i18n-aria-label="添加家具"></div>
+      </div>
+    </section>
+    <section id="esc-menu" class="esc-menu" aria-label="系统菜单" hidden>
+      <div class="esc-card sp-panel sp-window-controls">
+        <header class="esc-head">
+          <div class="esc-brand">
+            <svg class="realm-mark" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2.5 3.5 7v10L12 21.5l8.5-4.5V7L12 2.5Z"/>
+              <path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/>
+            </svg>
+            <div>
+              <strong id="esc-title">星港小星球</strong>
+              <small id="esc-subtitle">按 ESC 返回漫游</small>
+            </div>
+          </div>
+          <button type="button" id="esc-resume-btn" class="primary-action">继续漫游</button>
+        </header>
+
+        <div class="esc-body">
+          <div class="world-settings-column world-settings-room">
+            <section id="planet-settings" class="esc-section" aria-labelledby="planet-settings-title">
+              <h3 id="planet-settings-title"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="11" ry="3.5" transform="rotate(-35 12 12)"/></svg><span data-planet-text="星球时间与天气">星球时间与天气</span></h3>
+              <div class="planet-current">
+                <p id="planet-summary"></p>
+                <p id="planet-summary-note" data-planet-text="星球时刻 · 当前光影 · 当前天气 · 星球名" hidden>星球时刻 · 当前光影 · 当前天气 · 星球名</p>
+              </div>
+              <div class="planet-options" role="group" data-planet-label="时间模式">
+                <button type="button" class="bar-btn" data-planet-mode="manual" data-planet-text="固定时段">固定时段</button>
+                <button type="button" class="bar-btn" data-planet-mode="real" data-planet-text="现实同步">现实同步</button>
+                <button type="button" class="bar-btn" data-planet-mode="custom" data-planet-text="自定义星球">自定义星球</button>
+              </div>
+              <div class="planet-options" data-planet-pane="manual" role="group" data-planet-label="固定时段">
+                <button type="button" class="bar-btn" data-planet-preset="dawn" data-planet-text="清晨淡金">清晨淡金</button>
+                <button type="button" class="bar-btn" data-lighting="day" data-planet-text="日间暖阳">日间暖阳</button>
+                <button type="button" class="bar-btn" data-lighting="evening" data-planet-text="落日余晖">落日余晖</button>
+                <button type="button" class="bar-btn" data-planet-preset="night" data-planet-text="星空暖夜">星空暖夜</button>
+              </div>
+              <div class="planet-pane" data-planet-pane="real" hidden>
+                <div class="planet-options">
+                  <button type="button" class="bar-btn" id="planet-locate" data-planet-text="获取当前位置" data-planet-title="仅保留约城市级精度，不记录精确地址" title="仅保留约城市级精度，不记录精确地址">获取当前位置</button>
+                  <button type="button" class="bar-btn" id="planet-clear" data-planet-text="清除位置">清除位置</button>
+                </div>
+                <div class="planet-location" id="planet-location"></div>
+                <p id="planet-location-status" role="status"></p>
+                <select id="planet-common" data-planet-label="选择常用城市" aria-describedby="planet-common-hint"></select>
+                <small id="planet-common-hint" data-planet-text="仅含常用城市，其余请搜索">仅含常用城市，其余请搜索</small>
+                <form id="planet-search">
+                  <input id="planet-city-query" type="search" maxlength="60" autocomplete="off" required data-planet-label="搜索城市" data-planet-placeholder="搜索更多城市（中/英文/拼音）" placeholder="搜索更多城市（中/英文/拼音）">
+                  <button type="submit" class="bar-btn" data-planet-text="搜索">搜索</button>
+                </form>
+                <p id="planet-search-status" role="status"></p>
+                <ul id="planet-city-results" data-planet-label="搜索结果"></ul>
+                <small id="planet-source" hidden>
+                  <span data-planet-text="天气来源：">天气来源：</span><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>
+                  · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>
+                </small>
+              </div>
+              <div class="planet-pane" data-planet-pane="custom" hidden>
+                <label class="planet-name-row">
+                  <span data-planet-text="星球名称">星球名称</span>
+                  <input id="planet-name" type="text" maxlength="48" placeholder="自定义星球" data-i18n-placeholder="自定义星球" autocomplete="off">
+                </label>
+                <div class="planet-custom-group">
+                  <h4 data-planet-text="拨到此时段">拨到此时段</h4>
+                  <div class="planet-options" role="group" data-planet-label="拨到此时段">
+                    <button type="button" class="bar-btn" data-planet-jump="dawn" data-planet-text="清晨">清晨</button>
+                    <button type="button" class="bar-btn" data-planet-jump="day" data-planet-text="日间">日间</button>
+                    <button type="button" class="bar-btn" data-planet-jump="evening" data-planet-text="落日">落日</button>
+                    <button type="button" class="bar-btn" data-planet-jump="night" data-planet-text="星空">星空</button>
+                  </div>
+                  <p data-planet-text="从选中的时刻继续走，光影随昼夜自动变化。">从选中的时刻继续走，光影随昼夜自动变化。</p>
+                  <div class="planet-options">
+                    <button type="button" class="bar-btn" id="planet-reroll" data-planet-text="立即换天气">立即换天气</button>
+                    <p id="planet-weather-feedback" role="status"></p>
+                  </div>
+                  <p id="planet-weather-disabled"></p>
+                </div>
+                <div class="planet-custom-group">
+                  <h4 id="planet-lengths-title" data-planet-text="一昼夜的现实时长（分钟）">一昼夜的现实时长（分钟）</h4>
+                  <div class="planet-lengths" role="group" aria-labelledby="planet-lengths-title" aria-describedby="planet-duration-hint">
+                    <label><span data-planet-text="一昼夜">一昼夜</span><input type="number" min="2" max="1440" step="any" data-planet-length="dayLengthMinutes"></label>
+                    <label><span data-planet-text="白天">白天</span><input type="number" min="0" step="any" data-planet-length="dayMinutes"></label>
+                    <label><span data-planet-text="夜晚">夜晚</span><input type="number" min="0" step="any" data-planet-length="nightMinutes"></label>
+                  </div>
+                  <p id="planet-duration-hint"></p>
+                </div>
+                <fieldset>
+                  <legend data-planet-text="天气出现概率">天气出现概率</legend>
+                  <p data-planet-text="填写相对比例，自动换算百分比。每天分三个时段抽取天气。">填写相对比例，自动换算百分比。每天分三个时段抽取天气。</p>
+                  <div id="planet-weights"></div>
+                </fieldset>
+              </div>
+            </section>
+            <fieldset class="esc-section world-audio-settings">
+              <legend>声音</legend>
+              <div class="world-audio-options">
+                <button type="button" class="bar-btn world-stage1-btn" id="audio-muted-setting" aria-pressed="false" aria-label="一键静音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h4l5-4v12l-5-4H3z M16 9a4 4 0 0 1 0 6 M19 6a8 8 0 0 1 0 12"/></svg><span>静音</span></button>
+              </div>
+              <div class="world-audio-mixer">
+                <label for="audio-volume">总音量</label><input id="audio-volume" type="range" min="0" max="1" step=".01" value=".7"><output id="audio-volume-value" for="audio-volume">70%</output>
+                <label for="audio-music-volume">音乐</label><input id="audio-music-volume" type="range" min="0" max="1" step=".01" value=".72"><output id="audio-music-volume-value" for="audio-music-volume">72%</output>
+                <label for="audio-sfx-volume">音效 <small>撞击、天气、交互</small></label><input id="audio-sfx-volume" type="range" min="0" max="1" step=".01" value=".85"><output id="audio-sfx-volume-value" for="audio-sfx-volume">85%</output>
+                <label for="audio-voice-volume">伙伴语音</label><input id="audio-voice-volume" type="range" min="0" max="1" step=".01" value=".85"><output id="audio-voice-volume-value" for="audio-voice-volume">85%</output>
+              </div>
+              <label class="world-audio-pin-toggle"><input type="checkbox" id="audio-pin-setting"><span>窗口失焦时仍保留陪伴声（适合副屏挂机）</span></label>
+              <small id="world-audio-status"></small>
+            </fieldset>
+
+          </div>
+
+          <div class="world-settings-column world-settings-player">
+            <div class="esc-section">
+              <div class="esc-row world-player-skin-row">
+                <strong data-i18n="主角外观">主角外观</strong>
+                <div id="player-skin-cards" class="player-skin-cards" role="group" aria-label="主角外观" data-i18n-aria-label="主角外观"></div>
+              </div>
+              <div class="esc-row">
+                <div class="esc-label-block">
+                  <strong>界面与光影主题</strong>
+                  <small>与星港主界面同步</small>
+                </div>
+                <div class="esc-btn-group" id="esc-theme-group">
+                  <button type="button" class="bar-btn subtle" data-esc-theme="sea">蔚蓝</button>
+                  <button type="button" class="bar-btn subtle" data-esc-theme="port">星港</button>
+                  <button type="button" class="bar-btn subtle" data-esc-theme="deep-space">深空</button>
+                  <button type="button" class="bar-btn subtle" data-esc-theme="light">晴空</button>
+                </div>
+              </div>
+              <div class="esc-row">
+                <div class="esc-label-block"><strong>移动手感</strong><small>灵敏档即起即停。轻惯性档保留原来的加减速。</small></div>
+                <select id="movement-style-select" class="room-select" aria-label="移动手感" data-i18n-aria-label="移动手感">
+                  <option value="arcade">灵敏</option>
+                  <option value="classic">轻惯性</option>
+                </select>
+              </div>
+              <div class="esc-keybinds-area">
+                <div class="esc-keybinds-head">
+                  <div class="esc-label-block">
+                    <strong>操作按键设置</strong>
+                    <small id="esc-keybinds-hint">点击任一按键后按下新键即可修改（冲突按键自动互换，按 ESC 取消改键）</small>
+                  </div>
+                  <button type="button" id="reset-keybinds-btn" class="bar-btn subtle small-btn">恢复默认按键</button>
+                </div>
+                <div id="esc-keybinds-grid" class="keybinds-grid" role="group" aria-label="漫游与交互按键设置" data-i18n-aria-label="漫游与交互按键设置"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. Immersion Mode & Exit -->
+          <div class="esc-section world-settings-exit">
+            <div class="esc-row">
+              <div class="esc-label-block">
+                <strong>沉浸模式</strong>
+                <small id="immersive-desc">开启后将只能通过与电脑交互退出</small>
+              </div>
+              <div class="esc-btn-group">
+                <button type="button" id="immerse-btn" class="primary-action">开启沉浸模式</button>
+                <button type="button" id="restore-fs-btn" class="bar-btn" hidden>恢复全屏显示</button>
+              </div>
+            </div>
+
+            <div class="esc-row non-immersive-only" id="esc-exit-row">
+              <div class="esc-label-block">
+                <strong>窗口与退出</strong>
+                <small id="esc-exit-desc">漫游按 Esc 暂离回文字版，客厅保留在后台。</small>
+                <label class="world-esc-action" for="world-esc-action"><span>漫游按 Esc</span>
+                  <select id="world-esc-action">
+                    <option value="suspend">暂离回文字版</option>
+                    <option value="menu">打开设置菜单</option>
+                    <option value="exit">彻底退出</option>
+                  </select>
+                </label>
+              </div>
+              <div class="esc-btn-group">
+                <button type="button" id="toggle-fullscreen-btn" class="bar-btn">进入全屏</button>
+                <button type="button" data-place="full" class="bar-btn subtle">全幅客厅</button>
+                <button type="button" data-place="split" class="bar-btn subtle">右侧并排</button>
+                <button type="button" data-place="window" class="bar-btn subtle">独立窗口</button>
+                <label class="world-blur-fps">
+                  <span data-modal-text="独立窗口失焦帧率">独立窗口失焦帧率</span>
+                  <select id="world-blur-fps">
+                    <option value="60" data-modal-text="流畅 (60 FPS)">流畅 (60 FPS)</option>
+                    <option value="30" data-modal-text="省电 (30 FPS)">省电 (30 FPS)</option>
+                  </select>
+                </label>
+                <button type="button" id="suspend-world" class="bar-btn">暂离回文字版</button>
+                <button type="button" id="exit-world" class="bar-btn danger-btn">退出小星球（释放资源）</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <dialog id="world-confirm-dialog" class="world-confirm-dialog sp-dialog" aria-labelledby="wc-dlg-title">
+      <div class="wf-dlg-head">
+        <strong id="wc-dlg-title">确认</strong>
+        <button type="button" id="wc-dlg-close" class="icon-button small" aria-label="关闭" data-i18n-aria-label="关闭">×</button>
+      </div>
+      <p id="wc-dlg-text" class="wc-dlg-text"></p>
+      <div class="wf-dlg-foot">
+        <span></span>
+        <div>
+          <button type="button" id="wc-dlg-cancel" class="sp-btn sp-btn-ghost">取消</button>
+          <button type="button" id="wc-dlg-ok" class="sp-btn primary-button">确定</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Build Mode Top-Left Hint + Right-Side Inspector & Workbench (shown ONLY in Build Mode) -->
+  </main>
+
+  <div id="world-toast" class="world-toast" role="status" hidden></div>
+</body>
+</html>

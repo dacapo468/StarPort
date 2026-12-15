@@ -1,0 +1,271 @@
+[
+  {
+    "id": "deepseek",
+    "source": "xiaofeiyu_idle.png",
+    "cx": 272,
+    "cy": 240,
+    "size": 438,
+    "exclude": [
+      [
+        [
+          156,
+          36
+        ],
+        [
+          193,
+          36
+        ],
+        [
+          193,
+          75
+        ],
+        [
+          156,
+          75
+        ]
+      ],
+      [
+        [
+          201,
+          29
+        ],
+        [
+          208,
+          29
+        ],
+        [
+          208,
+          34
+        ],
+        [
+          201,
+          34
+        ]
+      ]
+    ],
+    "center_offset": 0.0,
+    "flip_x": false,
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "claude",
+    "source": "claude_idle.png",
+    "cx": 323,
+    "cy": 191,
+    "size": 464,
+    "center_offset": 0.0,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "chatgpt",
+    "source": "gpt_idle.png",
+    "cx": 315,
+    "cy": 266,
+    "size": 460,
+    "exclude": [],
+    "center_offset": 0.5,
+    "flip_x": false,
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "gemini",
+    "source": "gemini_idle.png",
+    "cx": 310,
+    "cy": 290,
+    "size": 481,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "grok",
+    "source": "grok_idle.png",
+    "cx": 339,
+    "cy": 233,
+    "size": 422,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "kimi",
+    "source": "kimi_idle.png",
+    "cx": 309,
+    "cy": 211,
+    "size": 456,
+    "center_offset": 0.0,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "qwen",
+    "source": "qwen_idle.png",
+    "cx": 281,
+    "cy": 206,
+    "size": 422,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "glm",
+    "source": "glm_idle.png",
+    "cx": 280,
+    "cy": 186,
+    "size": 426,
+    "center_offset": 0.0,
+    "flip_x": true,
+    "exclude": [],
+    "logo": {
+      "method": "patch",
+      "center": [
+        136.6,
+        171.5
+      ],
+      "half_extent": [
+        14.8,
+        22.3
+      ],
+      "angle_deg": 15,
+      "feather": 2.5
+    },
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "hunyuan",
+    "source": "hunyuan_idle.png",
+    "cx": 226,
+    "cy": 257,
+    "size": 413,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "minimax",
+    "source": "minimax_idle.png",
+    "cx": 314,
+    "cy": 211,
+    "size": 396,
+    "exclude": [
+      [
+        [
+          144,
+          412
+        ],
+        [
+          -1,
+          412
+        ],
+        [
+          -1,
+          480
+        ],
+        [
+          161,
+          480
+        ],
+        [
+          150,
+          432
+        ]
+      ],
+      [
+        [
+          143,
+          478
+        ],
+        [
+          44,
+          478
+        ],
+        [
+          44,
+          535
+        ],
+        [
+          143,
+          535
+        ]
+      ]
+    ],
+    "center_offset": 0.5,
+    "flip_x": true,
+    "logo": {
+      "method": "pigment",
+      "center": [
+        317,
+        56
+      ],
+      "angle_deg": 11,
+      "box": [
+        281,
+        26,
+        354,
+        87
+      ],
+      "pigment_polygon": [
+        [
+          302,
+          30
+        ],
+        [
+          344,
+          30
+        ],
+        [
+          348,
+          73
+        ],
+        [
+          308,
+          84
+        ],
+        [
+          291,
+          84
+        ],
+        [
+          286,
+          48
+        ]
+      ],
+      "red_green_threshold": 19,
+      "fabric_rgb": [
+        249,
+        243,
+        239
+      ]
+    },
+    "directory": "companion-avatars"
+  },
+  {
+    "id": "navigator-male",
+    "source": "protagonist_idle.png",
+    "cx": 222,
+    "cy": 204,
+    "size": 467,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "player-avatars"
+  },
+  {
+    "id": "navigator-female",
+    "source": "protagonist_female_idle.png",
+    "cx": 201,
+    "cy": 162,
+    "size": 380,
+    "center_offset": 0.5,
+    "flip_x": false,
+    "exclude": [],
+    "directory": "player-avatars"
+  }
+]

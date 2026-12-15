@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "星港";
+"CFBundleName" = "星港";
+"NSCameraUsageDescription" = "使用相机扫描电脑上的星港配对二维码。";
+"NSLocalNetworkUsageDescription" = "发现并连接局域网内的星港电脑。";

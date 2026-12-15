@@ -1,0 +1,51 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/android/**'
+      - 'scripts/build-android.mjs'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  universal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' platform-tools
+      - name: Build and test universal APKs
+        env:
+          KEYSTORE_B64: ${{ secrets.STARPORT_ANDROID_KEYSTORE_B64 }}
+          STARPORT_ANDROID_STORE_PASSWORD: ${{ secrets.STARPORT_ANDROID_STORE_PASSWORD }}
+          STARPORT_ANDROID_KEY_ALIAS: ${{ secrets.STARPORT_ANDROID_KEY_ALIAS }}
+          STARPORT_ANDROID_KEY_PASSWORD: ${{ secrets.STARPORT_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            export STARPORT_ANDROID_KEYSTORE="$RUNNER_TEMP/starport-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$STARPORT_ANDROID_KEYSTORE"
+          fi
+          export GRADLE_HOME="$(dirname "$(dirname "$(command -v gradle)")")"
+          export GRADLE_USER_HOME="$HOME/.gradle"
+          node scripts/build-android.mjs both --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starport-Android-Universal
+          path: apps/mobile/android/app/build/outputs/apk/*/*.apk
+          if-no-files-found: error

@@ -1,0 +1,140 @@
+#sidebar {
+  --list-inset: clamp(5px, calc(var(--sidebar-width, 248px) / 4 - 40px), 12px);
+}
+#sidebar, #features {
+  --action-size: 24px;
+  --action-edge: 3px;
+  --row-hover: color-mix(in srgb, var(--ink) 5%, transparent);
+  --row-selected: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+#groups, .sidebar-nav {
+  margin-inline: min(-6px, calc(var(--sidebar-width, 248px) / 4 - 60px));
+}
+#groups {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+#groups .group { margin-bottom: 18px; }
+#groups .group:has(.group-toggle[aria-expanded=false]):not(:has(.chat-row)) { margin-bottom: 4px; }
+#groups .group-heading {
+  position: relative;
+  gap: 0;
+  padding: 3px calc(2 * var(--action-size) + 5px) 3px var(--list-inset);
+  min-height: 30px;
+  border-radius: 6px;
+}
+#groups .group-toggle { gap: 4px; padding: 0; font-size: 12px; font-weight: 500; color: var(--muted); }
+#groups .group-heading:hover .group-toggle { color: var(--ink); }
+#groups .group-chevron { width: 16px; height: 20px; display: grid; place-items: center; }
+#groups .group-chevron svg { width: 14px; height: 14px; }
+#groups .group-toggle[aria-expanded=true] .group-chevron svg { transform: rotate(90deg); }
+#groups .group-actions, #groups .chat-more, #groups .group-heading :is(.room-status,.room-presence-clock), #groups .chat-row > .chat-status {
+  position: absolute;
+  inset-inline-end: var(--action-edge);
+  top: 50%;
+  transform: translateY(-50%);
+}
+#groups .group-actions { display: flex; gap: 1px; }
+#groups .room-presence-clock, #groups .group-heading .room-status, #groups .chat-row > .chat-status {
+  width: var(--action-size);
+  display: inline-grid;
+  place-items: center;
+  pointer-events: none;
+}
+#groups .group-heading:has(.room-presence-clock) { padding-inline-end: calc(3 * var(--action-size) + 6px); }
+#groups .group-heading .room-presence-clock {
+  inset-inline-end: calc(var(--action-edge) + 2 * var(--action-size) + 1px);
+  height: var(--action-size);
+  padding: 0;
+  pointer-events: auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+#groups .group-heading .room-presence-clock:is(:hover,:focus-visible) {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+#groups .chat-link {
+  padding: 7px calc(var(--action-size) + 6px) 7px calc(var(--list-inset) - 1px);
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+#groups :is(.group-heading,.chat-row):hover,
+#groups .group-heading:has(.group-actions [aria-expanded=true]),
+#groups .chat-row:has([aria-expanded=true]) { background: var(--row-hover); }
+#groups .chat-row.active { background: var(--row-selected); }
+#groups :is(.group-actions .icon-button,.chat-more), .collab-row-more {
+  width: var(--action-size);
+  height: var(--action-size);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+#groups :is(.group-actions,.chat-more) svg, .collab-row-more svg { display: block; }
+#groups :is(.group-actions .icon-button,.chat-more):is(:hover,[aria-expanded=true]),
+.collab-row-more:is(:hover,[aria-expanded=true]) { background: var(--row-selected); }
+#groups .group-heading:is(:hover,:has(.group-actions :focus-visible),:has(.group-actions [aria-expanded=true])) .icon-button,
+#groups .chat-row:is(:hover,.active,:has(.chat-more:focus-visible),:has(.chat-more[aria-expanded=true])) .chat-more,
+.collab-architecture-row:is(:hover,:has(.collab-row-more:is(:focus-visible,[aria-expanded=true]))) .collab-row-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+  #groups .group-heading:is(:hover,:has(.group-actions :focus-visible),:has(.group-actions [aria-expanded=true])) .room-status,
+  #groups .chat-row:is(:hover,.active,:has(.chat-more:focus-visible),:has(.chat-more[aria-expanded=true])) > .chat-status,
+  .collab-architecture-row:is(:hover,:has(.collab-row-more:is(:focus-visible,[aria-expanded=true]))) .collab-row-actions > .room-list-dot { visibility: hidden; }
+}
+@media (hover: none), (pointer: coarse) {
+  #groups :is(.group-actions .icon-button,.chat-more), .collab-row-more { opacity: 1; pointer-events: auto; }
+  #groups .group-heading, #groups .group-heading:has(.room-presence-clock) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    padding-inline-end: var(--action-edge);
+  }
+  #groups .group-heading > * { grid-row: 1; }
+  #groups .group-heading :is(.room-status,.room-presence-clock,.group-actions) {
+    position: static;
+    transform: none;
+  }
+  #groups .group-heading .room-presence-clock { grid-column: 2; }
+  #groups .group-heading .room-status { grid-column: 3; width: 16px; }
+  #groups .group-actions { grid-column: 4; }
+  #groups .chat-row > .chat-status {
+    inset-inline-end: calc(var(--action-edge) + var(--action-size));
+    width: 16px;
+  }
+  #groups .chat-row:has(> .chat-status) .chat-link { padding-inline-end: calc(var(--action-size) + 22px); }
+}
+#groups .group-show-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px calc(var(--list-inset) - 1px);
+}
+#groups .sidebar-name-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 2px 4px;
+  color: var(--ink);
+  background: var(--surface-control);
+  border: 1px solid var(--focus-edge);
+  border-radius: var(--radius-xs);
+}
+#groups .sidebar-name-input:focus { outline: none; box-shadow: none; }
+#groups .chat-row > .sidebar-name-input { margin: 3px 56px 3px 8px; height: 26px; font-size: 13px; }
+
