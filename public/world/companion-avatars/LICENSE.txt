@@ -1,0 +1,9 @@
+MIXED LICENSE DIRECTORY — DO NOT ASSUME MIT FOR ALL FILES.
+
+Community-derived companion avatars in this directory (`deepseek.png`,
+`claude.png`, `chatgpt.png`, `gemini.png`, `glm.png`, `grok.png`, `qwen.png`,
+`kimi.png`, `minimax.png`, `hunyuan.png`) are NOT licensed under MIT. They are
+licensed for non-commercial use under CC BY-NC-SA 4.0 (or upstream creator
+BY-NC terms).
+
+See `../CHARACTER-ART-LICENSE.md` for the full license table and attributions.

@@ -1,0 +1,11 @@
+MIXED LICENSE DIRECTORY — DO NOT ASSUME MIT FOR ALL FILES.
+
+Community-derived companion character sprites in this directory (`xiaofeiyu_*`,
+`claude_*`, `gpt_*`, `gemini_*`, `glm_*`, `grok_*`, `qwen_*`, `kimi_*`,
+`minimax_*`, `hunyuan_*`) are NOT licensed under MIT. They are licensed for
+non-commercial use under CC BY-NC-SA 4.0 (or upstream creator BY-NC terms).
+
+Original StarPort assets (`protagonist_*`, furniture/floor files,
+and `manifest.json`) are licensed under the root MIT License.
+
+See `../CHARACTER-ART-LICENSE.md` for the full license table and attributions.
