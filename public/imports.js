@@ -1,12 +1,22 @@
 'use strict';
 globalThis.StarportImports = (() => {
   const SOURCES = {
-    codex: { name: 'Codex', heading: '从 Codex 导入', search: '搜索 Codex 对话标题' },
+    codex: { name: 'Codex', heading: '从 Codex 导入', search: '搜索 Codex 对话标题', archive: true },
     claude: { name: 'Claude Code', heading: '从 Claude Code 导入', search: '搜索对话标题或目录', note: '直接读取本机 Claude Code 历史，无需账号连接。' },
     antigravity: { name: 'Antigravity', heading: '从 Antigravity 导入', search: '搜索对话标题或目录', note: '直接读取本机 Antigravity 历史，无需账号连接。星港里还在的对话和子任务不显示。' },
-    deepseek: { name: 'DeepSeek', heading: '从 DeepSeek 导入', search: '搜索对话标题或目录', note: '直接读取本机 DeepSeek 历史，无需账号连接。星港每轮自动开的会话和子任务不显示。' }
+    deepseek: { name: 'DeepSeek', heading: '从 DeepSeek 导入', search: '搜索对话标题或目录', note: '直接读取本机 DeepSeek 历史，无需账号连接。星港每轮自动开的会话和子任务不显示。' },
+    ollama: { name: 'Ollama' },
+    grok: { name: 'Grok Build' },
+    kimi: { name: 'Kimi Code', archive: 'all' },
+    qwen: { name: 'Qwen Code', archive: 'all' },
+    codebuddy: { name: 'CodeBuddy Code' },
+    qoder: { name: 'Qoder CLI' },
+    qodercn: { name: 'Qoder CLI CN' },
+    mcode: { name: 'MiniMax Code', archive: 'all', manual: true, note: '优先读取本机记录。需要时，读取列表、预览或导入会启动 MiniMax Code CLI。' },
+    opencode: { name: 'OpenCode', archive: true },
+    copilot: { name: 'GitHub Copilot CLI' },
+    zcode: { name: 'ZCode' }
   };
-  const NAMES = { codex: 'Codex', claude: 'Claude Code', antigravity: 'Antigravity', deepseek: 'DeepSeek' };
   let button = $('#import-conversations');
   if (!button) {
     const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -60,16 +70,19 @@ globalThis.StarportImports = (() => {
     let selected = new Map();
     let loading = false;
     let activePreview = null;
-    let sourceId = Object.hasOwn(SOURCES, currentId()) ? currentId() : 'codex';
+    const sources = new Map(Object.entries(SOURCES));
+    for (const { id, name, custom } of state.providers || []) {
+      if (custom && /^acp-[a-z0-9][a-z0-9-]{0,47}$/.test(id)) {
+        sources.set(id, { name, manual: true, note: '读取列表、预览或导入会启动该 CLI。工具需支持 ACP 会话列表和回放。' });
+      }
+    }
+    let sourceId = sources.has(currentId()) ? currentId() : 'codex';
 
     const close = el('button', { type: 'button', class: 'icon-button sp-close', 'aria-label': t('关闭') });
     close.onclick = () => dialog.close();
 
     const source = el('select', { id: 'history-source', 'aria-label': t('导入来源') }, [
-      el('option', { value: 'codex', text: 'Codex' }),
-      el('option', { value: 'claude', text: 'Claude Code' }),
-      el('option', { value: 'antigravity', text: 'Antigravity' }),
-      el('option', { value: 'deepseek', text: 'DeepSeek' }),
+      ...Array.from(sources, ([id, { name }]) => el('option', { value: id, text: name })),
       el('option', { value: 'starport', text: t('星港会话文件') })
     ]);
     source.value = sourceId;
@@ -83,11 +96,12 @@ globalThis.StarportImports = (() => {
     ]);
 
     const search = el('input', { type: 'search', maxlength: '300' });
+    const unarchived = el('option', { value: 'false', text: t('未归档') });
     const archive = el('select', { 'aria-label': t('已归档') }, [
-      el('option', { value: 'false', text: t('未归档') }),
+      unarchived,
       el('option', { value: 'true', text: t('已归档') })
     ]);
-    const reload = el('button', { type: 'button', class: 'secondary-button', text: t('刷新列表') });
+    const reload = el('button', { type: 'submit', class: 'secondary-button', text: t('刷新列表') });
     const searchForm = el('form', { class: 'history-search' }, [search, archive, reload]);
     const list = el('div', { class: 'history-list', 'aria-label': t('本机对话历史') });
     const info = el('p', { class: 'muted history-info', role: 'status' });
@@ -137,7 +151,7 @@ globalThis.StarportImports = (() => {
       el('div', { class: 'history-body' }, [
         el('div', { class: 'history-intro' }, [
           el('p', { text: t('把已有的对话带到星港。') }),
-          el('p', { class: 'muted', text: t('复制文字消息、标题、时间、工作目录和工具调用记录；工具调用只作记录，不会重新执行。图片、文件仅保留引用，隐藏的思考过程不复制。原对话保持不变；后续在星港独立继续。') })
+          el('p', { class: 'muted', text: t('复制本机对话的文字到星港，可独立继续。各工具可提供的记录不同，超大或不兼容的记录可能无法导入。工具调用不会重新执行，隐藏思考不复制。') })
         ]),
         sourceRow,
         searchForm,
@@ -162,12 +176,15 @@ globalThis.StarportImports = (() => {
     dialog.showModal();
 
     function sourceLabels() {
-      const labels = SOURCES[sourceId];
-      heading.textContent = t(labels.heading);
-      search.placeholder = t(labels.search);
+      const labels = sources.get(sourceId);
+      heading.textContent = labels.heading ? t(labels.heading) : t('从 {name} 导入', { name: labels.name });
+      search.placeholder = t(labels.search || '搜索对话标题或目录');
       search.setAttribute('aria-label', search.placeholder);
-      archive.hidden = sourceId !== 'codex';
+      archive.hidden = !labels.archive;
+      unarchived.textContent = t(labels.archive === 'all' ? '全部对话' : '未归档');
+      reload.textContent = t(labels.manual ? '读取列表' : '刷新列表');
       sourceNote.textContent = labels.note ? t(labels.note) : '';
+      sourceNote.hidden = !labels.note;
     }
 
     function controls() {
@@ -203,7 +220,8 @@ globalThis.StarportImports = (() => {
           class: 'history-row-title',
           text: row.title,
           'aria-label': t('预览') + ': ' + row.title,
-          'aria-pressed': String(activePreview === row.id)
+          'aria-pressed': String(activePreview === row.id),
+          disabled: busy
         });
         title.onclick = () => showPreview(row);
         const meta = el('div', { class: 'history-row-meta' }, [
@@ -258,7 +276,7 @@ globalThis.StarportImports = (() => {
       try {
         const query = new URLSearchParams({ search: search.value, archived: archive.value });
         if (append && nextCursor) query.set('cursor', nextCursor);
-        const result = await api('/workbench/history/' + sourceId + '?' + query);
+        const result = await api('/workbench/history/' + encodeURIComponent(sourceId) + '?' + query);
         if (revision !== generation || !dialog.open) return;
         const ids = new Set(rows.map(r => r.id));
         rows.push(...result.data.filter(r => !ids.has(r.id)));
@@ -276,12 +294,13 @@ globalThis.StarportImports = (() => {
     }
 
     async function showPreview(row) {
+      if (busy) return;
       const revision = ++previewGeneration;
       activePreview = row.id;
       renderRows();
       preview.replaceChildren(el('p', { class: 'muted', text: t('读取中…') }));
       try {
-        const result = await api('/workbench/history/' + sourceId + '/preview?id=' + encodeURIComponent(row.id));
+        const result = await api('/workbench/history/' + encodeURIComponent(sourceId) + '/preview?id=' + encodeURIComponent(row.id));
         if (revision !== previewGeneration || !dialog.open) return;
         preview.replaceChildren(
           el('h3', { text: result.title }),
@@ -294,7 +313,7 @@ globalThis.StarportImports = (() => {
         for (const message of result.messages) {
           preview.append(
             el('article', { class: 'history-preview-message' }, [
-              el('b', { text: message.role === 'user' ? t('你') : NAMES[message.provider] || SOURCES[sourceId].name }),
+              el('b', { text: message.role === 'user' ? t('你') : (sources.get(message.provider) || sources.get(sourceId)).name }),
               el('div', { text: message.content })
             ])
           );
@@ -310,11 +329,31 @@ globalThis.StarportImports = (() => {
       e.preventDefault();
       if (!busy) load();
     };
-    reload.onclick = () => load();
-    archive.onchange = () => load();
+    function queryChanged() {
+      clearTimeout(searchTimer);
+      generation++;
+      loading = false;
+      nextCursor = null;
+      rows = [];
+      renderRows();
+      if (sources.get(sourceId).manual) {
+        info.textContent = t('点击「读取列表」查看对话。');
+      } else {
+        searchTimer = setTimeout(() => load(), 300);
+      }
+    }
+    function loadSource() {
+      if (sources.get(sourceId).manual) queryChanged();
+      else load();
+    }
+    archive.onchange = () => {
+      if (sources.get(sourceId).manual) queryChanged();
+      else load();
+    };
     source.onchange = () => {
       if (busy) return;
       if (source.value === 'starport') { dialog.close(); globalThis.StarportTransfer.openImport(); return; }
+      if (!sources.has(source.value)) return;
       sourceId = source.value;
       generation++;
       previewGeneration++;
@@ -326,12 +365,9 @@ globalThis.StarportImports = (() => {
       errors.replaceChildren();
       preview.replaceChildren(el('p', { class: 'muted', text: t('选择一段对话预览') }));
       sourceLabels();
-      load();
+      loadSource();
     };
-    search.oninput = () => {
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => load(), 300);
-    };
+    search.oninput = queryChanged;
     more.onclick = () => load(true);
     selectAll.onchange = () => {
       for (const row of rows.filter(r => !r.importedChatId)) {
@@ -371,7 +407,7 @@ globalThis.StarportImports = (() => {
           if (stop) break;
           status.textContent = t('正在导入 {current}/{total}', { current: index + 1, total: pending.length });
           try {
-            const result = await api('/workbench/history/' + sourceId + '/import', 'POST', { id: row.id, project_id: groupId });
+            const result = await api('/workbench/history/' + encodeURIComponent(sourceId) + '/import', 'POST', { id: row.id, project_id: groupId });
             result.status === 'skipped' ? skipped++ : imported++;
             selected.delete(row.id);
             row.importedChatId = result.chatId;
@@ -403,7 +439,7 @@ globalThis.StarportImports = (() => {
       }
     };
     sourceLabels();
-    load();
+    loadSource();
   }
 
   return { open };

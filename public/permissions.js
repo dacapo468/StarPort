@@ -36,6 +36,7 @@ globalThis.StarportPermissions = (() => {
     }
     saving = true;
     render();
+    const sandboxEdit = p.id === 'antigravity' && Object.hasOwn(changes, 'sandbox');
     const previous = Promise.allSettled([saveChain, preferenceChain]);
     const pending = previous.then(async () => {
       const saved = await api('/providers/' + encodeURIComponent(p.id) + '/permissions', 'PATCH',
@@ -44,7 +45,7 @@ globalThis.StarportPermissions = (() => {
       const defaults = globalThis.StarportWorkflows?.data?.permissionDefaults;
       if (defaults) defaults[p.id] = saved;
       const patch = Object.fromEntries(Object.keys(changes).filter(key => Object.hasOwn(saved, key)).map(key => [key, saved[key]]));
-      if (state.chat && !state.chat.options?.desk && (state.chat.provider === p.id || state.chat.options?.[p.id])) {
+      if (!sandboxEdit && state.chat && !state.chat.options?.desk && (state.chat.provider === p.id || state.chat.options?.[p.id])) {
         state.chat.options ??= {};
         state.chat.options[p.id] = { ...state.chat.options[p.id], ...patch };
       }
@@ -54,9 +55,13 @@ globalThis.StarportPermissions = (() => {
         storeQueueTarget(queue.chatId, { ...queue, options: { ...queue.options, [p.id]: { ...queue.options[p.id], ...patch } } });
       renderFeatures();
       toast('权限已更新，下一条消息生效');
+      return true;
     }).catch(error => toast(error.message));
     saveChain = preferenceChain = pending;
-    try { await pending; }
+    try {
+      if (await pending && sandboxEdit && state.chat) await refresh();
+    }
+    catch (error) { toast(error.message); }
     finally { saving = false; render(); }
   }
 
@@ -81,6 +86,7 @@ globalThis.StarportPermissions = (() => {
     }));
     if (p.id === 'antigravity') items.push('-', {
       label: t('启用终端沙箱'), value: 'sandbox', role: 'menuitemcheckbox', className: 'permission-menu-switch',
+      title: t('此开关会写入 Antigravity CLI 的用户级设置。'),
       checked: !!current.sandbox, action: () => save(p, { sandbox: !current.sandbox })
     });
     return items;

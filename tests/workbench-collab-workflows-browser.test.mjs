@@ -256,12 +256,16 @@ test('Edge exercises inherited seats, project workflow entrances and both output
       const ordinary = queue({ clientId: 'ordinary-chat', text: '普通对话', provider: 'codex', companion: { id: lead.id, name: lead.name } });
       const item = row => `.queue-item[data-queue-id="${row.id}"]`;
       const target = row => selector(item(row) + ' .queue-target') + '?.textContent';
-      const participants = selector(item(direct) + ' .queue-participants');
+      const participants = selector(item(direct) + ' .queue-seats');
       await evaluate(`openChat(${q(chat.id)})`);
       await wait(target(direct) + ' === ' + q(template.name));
-      assert.equal(await evaluate(participants + '?.previousElementSibling?.className'), 'queue-target');
-      assert.equal(await evaluate(participants + '?.getAttribute("aria-label")'), 'ChatGPT、Gemini');
-      assert.equal(await evaluate(participants + '?.querySelectorAll(".queue-avatar").length'), 2);
+      assert.equal(await evaluate(participants + '?.previousElementSibling?.classList.contains("queue-architecture")'), true);
+      const seats = `[...${participants}.querySelectorAll('.queue-seat')]`;
+      assert.deepEqual(await evaluate(`${seats}.map(node => node.querySelector('.queue-seat-name').textContent)`),
+        template.roles.map(role => role.name));
+      assert.deepEqual(await evaluate(`${seats}.map(node => node.querySelector('.queue-seat-avatar').title.split(' · ')[0])`),
+        template.roles.map(role => role.kind === 'lead' ? 'ChatGPT' : 'Gemini'));
+      assert.equal(await evaluate(participants + '?.querySelectorAll(".queue-avatar").length'), template.roles.length);
       assert.equal(await evaluate(selector(item(direct) + ' .queue-content') + '?.textContent'), '检查这个项目');
       assert.match(await evaluate(target(detached)), /已卸下$/);
       assert.match(await evaluate(target(deleted)), /协作模板不存在$/);
@@ -272,8 +276,8 @@ test('Edge exercises inherited seats, project workflow entrances and both output
       await request('/workbench/collab-preferences/' + template.id, 'PUT', {
         projectId: project.id, assignments: Object.fromEntries(template.roles.map(role => [role.id, lead.id]))
       });
-      await wait(participants + '?.querySelectorAll(".queue-avatar").length === 1');
-      assert.equal(await evaluate(participants + '?.getAttribute("aria-label")'), 'ChatGPT');
+      await wait(`${seats}.length === ${template.roles.length} && ${seats}.every(node => node.title.includes('ChatGPT'))`);
+      assert.equal(await evaluate(participants + '?.querySelectorAll(".queue-avatar").length'), template.roles.length);
 
       await viewport(430, 800);
       for (const theme of ['sea', 'port', 'deep-space', 'light']) {

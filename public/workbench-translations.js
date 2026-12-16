@@ -47,7 +47,6 @@ Object.assign(StarportI18n.english, {
   "用项目组织你的对话与协作": "Organize chats and collaborations in projects",
   "把相关对话放进同一个项目，共享工作目录、项目记忆、规范与知识库。": "Group related chats in a project to share working folders, project memory, instructions, and knowledge bases.",
   "选一位伙伴，开始新对话": "Choose a companion to start a chat",
-  "还有 {count} 位伙伴待配档": "{count} companions still need a preset",
   "连接厂商 / 配档位": "Connect a tool or add a preset",
   "待配档位": "Needs a preset",
   "连接更多厂商": "Connect more tools",

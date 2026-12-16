@@ -641,7 +641,7 @@ test('fused caption pointer actions and per-window chat history', {
 test('companion divider resizes the list in an isolated Chromium workbench', {
   skip: !existsSync(chromium), timeout: 60000
 }, async t => {
-  const { call, evaluate, load, viewport, rooms, companions, hub } = await openSidebar(t);
+  const { call, evaluate, load, viewport, rooms, companions, hub, errors, listeners } = await openSidebar(t);
   const list = '$("#sidebar-companion-list")';
   const handle = '$("#companion-list-resizer")';
   const panel = '$("#features-body")';
@@ -652,6 +652,14 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     min: +${handle}.getAttribute('aria-valuemin'), max: +${handle}.getAttribute('aria-valuemax'),
     now: +${handle}.getAttribute('aria-valuenow'),
     fullRows: [...${list}.children].filter(row => row.offsetTop + row.offsetHeight <= ${list}.clientHeight).length
+  })`);
+  const measurePortrait = () => evaluate(`({
+    portrait: $('#companion-portrait-img')?.getBoundingClientRect().height ??
+      $('#companion-portrait-stage').getBoundingClientRect().height,
+    settingsBottom: $('#companion-pack-btn').getBoundingClientRect().bottom,
+    panelBottom: ${panel}.getBoundingClientRect().bottom,
+    cap: ${panel}.style.getPropertyValue('--companion-portrait-max'),
+    gearHeight: $('#companion-gears').getBoundingClientRect().height
   })`);
   const room = async (index, active = companions[0]) => {
     await evaluate(`openChat(${JSON.stringify(rooms[index].chat.id)})`);
@@ -690,7 +698,7 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
 
   await room(0);
   const initial = await measure();
-  assert.ok(initial.fullRows >= 2 && initial.fullRows <= 4, JSON.stringify(initial));
+  assert.equal(initial.fullRows, 4, JSON.stringify(initial));
   assert.equal(initial.height, initial.now);
   assert.equal(await saved(), null);
   const before = await point();
@@ -700,9 +708,94 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
   assert.equal(await saved(), null);
   assert.equal((await measure()).height, initial.height);
 
+  await t.test('fits four rows, portrait and character settings at the default height', async subtest => {
+    await until(() => evaluate("$('#companion-portrait-img')?.naturalWidth > 0"), 'Portrait did not load');
+    for (const [width, height] of [[1280, 688], [1280, 740], [1440, 900]]) {
+      await viewport(width, height);
+      await frame();
+      const layout = await measurePortrait();
+      subtest.diagnostic(width + '×' + height + ' ' + JSON.stringify(layout));
+      assert.equal((await measure()).fullRows, 4);
+      assert.ok(layout.portrait >= 180 && layout.portrait <= 316);
+      assert.ok(layout.settingsBottom <= layout.panelBottom);
+      if (height === 900) {
+        assert.equal(layout.cap, '316px');
+        assert.equal(Math.round(layout.portrait), 316);
+      }
+    }
+    await viewport(1280, 740);
+    await frame();
+  });
+
+  await t.test('gear count, deferred portrait and bond loading keep the layout stable', async () => {
+    await viewport(1280, 688);
+    await frame();
+    const expected = await measurePortrait();
+    const id = companions[0];
+    const gears = hub.workflows.companion(id).gears;
+    for (const count of [1, 0, gears.length]) {
+      hub.workflows.updateCompanion(id, { gears: gears.slice(0, count) });
+      await evaluate('StarportWorkflows.load({fresh: true})');
+      await until(() => evaluate(`StarportWorkflows.companion(${JSON.stringify(id)}).gears.length === ${count}`),
+        'Updated companion gear count did not load');
+      await frame();
+      assert.deepEqual(await measurePortrait(), expected);
+    }
+
+    const paused = [];
+    const collect = ({ detail }) => paused.push(detail);
+    listeners.addEventListener('Fetch.requestPaused', collect);
+    const portraitPath = new URL(await evaluate("$('#companion-portrait-img').src")).pathname;
+    await call('Network.setCacheDisabled', { cacheDisabled: true });
+    await call('Fetch.enable', { patterns: [{ urlPattern: '*' + portraitPath + '*' }] });
+    try {
+      await room(0, companions[1]);
+      assert.ok(await evaluate("!!$('#companion-portrait-stage .companion-portrait-empty')"));
+      const empty = await measurePortrait();
+      assert.equal(empty.portrait, 180);
+      assert.equal(empty.cap, expected.cap);
+      const bondView = () => evaluate("$('#companion-sidebar-bond').textContent");
+      const beforeBond = await bondView();
+      await evaluate(`(async () => {
+        const companionId = ${JSON.stringify(companions[1])};
+        const { bond } = await api('/intimacy/companions/' + companionId);
+        StarportWorkflows.receiveBond({ companionId, bond: { ...bond, points: 19, revision: bond.revision + 1 } });
+      })()`);
+      assert.notEqual(await bondView(), beforeBond);
+      await frame();
+      assert.deepEqual(await measurePortrait(), empty);
+
+      await room(0);
+      await until(() => paused.length > 0, 'Portrait request did not pause');
+      assert.equal(await evaluate("$('#companion-portrait-img').naturalWidth"), 0);
+      assert.equal((await measurePortrait()).cap, expected.cap);
+      await call('Fetch.continueRequest', { requestId: paused[0].requestId });
+      await until(() => evaluate("$('#companion-portrait-img').naturalWidth > 0"), 'Deferred portrait did not load');
+      for (let i = 0; i < 4; i++) {
+        await frame();
+        assert.deepEqual(await measurePortrait(), expected);
+      }
+    } finally {
+      await call('Fetch.disable');
+      await call('Network.setCacheDisabled', { cacheDisabled: false });
+      listeners.removeEventListener('Fetch.requestPaused', collect);
+    }
+    await viewport(1280, 740);
+    await frame();
+  });
+
   await t.test('grows to ten rows, shrinks to one, and restores the saved height after reload', async () => {
     await evaluate('$("#prompt").focus({ preventScroll: true })');
-    await drag(510);
+    const portrait = (await measurePortrait()).portrait;
+    const start = await point();
+    await down(start);
+    for (const delta of [70, 200, 510]) {
+      await move(shifted(start, delta));
+      await frame();
+      assert.equal((await measurePortrait()).portrait, portrait);
+    }
+    await up(shifted(start, 510));
+    await frame();
     await mouse('mouseMoved', { x: 5, y: 5 }, { button: 'none' });
     await until(() => evaluate(`getComputedStyle(${handle}, '::after').opacity === '0'`),
       'Divider highlight did not fade after the mouse moved away');
@@ -716,6 +809,8 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     assert.equal(expanded.height, expanded.content);
     assert.equal(expanded.fullRows, 10);
     assert.ok(await evaluate(`${panel}.scrollHeight > ${panel}.clientHeight`));
+    assert.ok(await evaluate(`${panel}.scrollTop = ${panel}.scrollHeight; ${panel}.scrollTop > 0 &&
+      $('#companion-pack-btn').getBoundingClientRect().bottom <= ${panel}.getBoundingClientRect().bottom`));
     assert.equal(await saved(), String(expanded.height));
     await load();
     await room(0);
@@ -727,6 +822,7 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     await load();
     await room(0);
     assert.equal((await measure()).height, collapsed.height);
+    assert.deepEqual(errors.filter(error => error.includes('ResizeObserver')), []);
   });
 
   await t.test('short rosters and viewports preserve the anchor, and dragging starts at the visible height', async subtest => {

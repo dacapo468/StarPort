@@ -106,6 +106,23 @@
   const openCallFolds = new Set();
   const CALL_INDENT_LEVELS = 3;
 
+  function closeAtHeading(heading, close, anchor) {
+    if (typeof collapseAtHeading === 'function') collapseAtHeading(heading, close, anchor);
+    else close();
+  }
+
+  function collapseButton(heading, close, anchor, outer = false) {
+    return el('button', { type: 'button', class: 'room-text-action ' + (outer ? 'wf-card-collapse' : 'wf-disclosure-collapse'),
+      text: tr('收起'), onclick: () => closeAtHeading(heading, close, anchor) });
+  }
+
+  const firstTaskLine = task => typeof task === 'string' ? task.split(/\r?\n/).find(line => line.trim())?.trim() : '';
+
+  function assignmentPreview(task) {
+    const line = firstTaskLine(task);
+    return line ? el('p', { class: 'wf-assignment-preview', text: line }) : null;
+  }
+
   function callForest(items, idOf, parentOf) {
     const nodes = new Map();
     for (const item of items) {
@@ -150,7 +167,8 @@
       toggle.setAttribute('aria-expanded', String(next));
       if (next) Workflows.scheduleNativeReads?.();
     }
-    toggle.onclick = () => setOpen(body.hidden);
+    toggle.onclick = () => body.hidden ? setOpen(true) : closeAtHeading(toggle, () => setOpen(false));
+    body.append(collapseButton(toggle, () => setOpen(false)));
     const error = firstError < 0 ? null : el('button', {
       type: 'button', class: 'wf-call-fold-error', text: tr('查看第 {depth} 层错误', { depth: depth + firstError }),
       'aria-controls': bodyId, 'data-activity-focus': foldKey + ':error',
@@ -216,8 +234,18 @@
       rows.push(row);
       return rows;
     }
-    const tree = el('details', { class: 'wf-call-tree wf-direct-calls' }, [summary,
-      el('div', { class: 'wf-call-rows' }, forest.roots.flatMap(node => branch(node)))]);
+    const rows = el('div', { class: 'wf-call-rows' }, forest.roots.flatMap(node => branch(node)));
+    const tree = el('details', { class: 'wf-call-tree wf-direct-calls' }, [summary, rows]);
+    const close = () => {
+      tree.open = false;
+      callTrees.set(key, { live, open: false });
+    };
+    summary.onclick = event => {
+      if (!tree.open) return;
+      event.preventDefault();
+      closeAtHeading(summary, close);
+    };
+    rows.append(collapseButton(summary, close));
     tree.open = open;
     Workflows.updateNativeTotal?.(tree);
     tree.ontoggle = () => {
@@ -272,7 +300,8 @@
   }
 
   // Exams limit each seat; workflows limit each step.
-  function limitText(run, minutes) {
+  function limitText(run, minutes, isCall = false) {
+    if (typeof minutes !== 'number' || (!minutes && (isCall || ['adhoc', 'call', 'collab'].includes(run.kind)))) return '';
     if (run.kind === 'exam') return minutes ? tr('限时 {minutes} 分钟', { minutes }) : tr('不限时');
     return minutes ? tr('单步限时 {minutes} 分钟', { minutes }) : tr('不限总时长');
   }
@@ -413,7 +442,7 @@
             avatar(c, 'wf-mini-avatar'),
             el('span', { text: stepName(row) || c.name || tr('伙伴') })
           ]),
-          el('span', { class: 'wf-plan-task', text: (row.label ? roleLabel(run, row.roleId || row.positionId, row.label) + ' · ' : '') + oneLine(row.task, 200) }),
+          run.kind === 'adhoc' ? null : el('span', { class: 'wf-plan-task', text: (row.label ? roleLabel(run, row.roleId || row.positionId, row.label) + ' · ' : '') + oneLine(row.task, 200) }),
           row.verify ? el('span', { class: 'wf-badge', text: tr('验收') }) : null
         ]);
       })
@@ -454,16 +483,20 @@
     const mention = run.kind === 'adhoc';
     const attended = mention && StarportMentionTurns.attended(step);
     const reply = attended && msg.mentionReply?.id === step.mainMessageId ? msg.mentionReply : null;
-    const { duty, body } = mention
-      ? { duty: '', body: String(step.replyText ?? step.output ?? '') }
-      : splitDuty(step.output);
+    const replyText = String(mention ? step.replyText ?? step.output ?? '' : step.output ?? '');
+    const { duty, body: replyBody } = splitDuty(replyText);
+    const body = mention ? replyText : replyBody;
+    const assignment = isCall || mention || run.kind === 'call'
+      ? step.task || run.plan?.rows?.find(row => row.key ? row.key === step.key : row.companionId === step.companionId)?.task
+      : '';
+    const replyDuty = reply ? splitDuty(globalThis.StarportActivityModel?.answer(reply).text).duty : '';
     const key = stepKey(msg, step);
     const long = !mention && body.length > 900;
     const showAll = fullSteps.has(key);
     const notes = stepNotices(step);
     const native = !reply && (mention || run.kind === 'collab' || run.kind === 'call') && Workflows.stepNativeTree?.(step, key);
-    const process = reply ? mentionTurnContent(reply) : Workflows.processBlock?.(step, mention ? body : null,
-      { hideAgents: !!native });
+    const process = reply ? mentionTurnContent(reply, assignment) : Workflows.processBlock?.(step,
+      mention ? replyText : null, { hideAgents: !!native, assignment, scope: key });
     const clampPreview = (isCall || swarmPost) && long && !showAll;
     const output = body.trim() && (!mention || !process)
       ? (() => {
@@ -481,6 +514,7 @@
       'aria-live': 'polite',
       text: tr(stepLabel(step))
     });
+    const timeLimit = limitText(run, step.timeLimitMinutes, isCall);
     let header;
     if (mention) {
       const appearance = cardCompanion(step, msg);
@@ -489,6 +523,7 @@
         avatarImage: step.avatarImage || appearance.avatarImage
       }, step.gearName || step.spec?.gearName, step.model || step.spec?.model);
       header.append(el('span', { class: 'wf-mention-step-meta' }, [
+        timeLimit ? el('span', { class: 'wf-step-meta', text: timeLimit }) : null,
         status, mentionClock(step.started, step.ended, step.status === 'running' && !queued(step))
       ]));
     } else {
@@ -503,8 +538,7 @@
         isSwarm && step.callSeq > 1 ? tr('第 {count} 次', { count: step.callSeq }) : '',
         step.attempt ? tr(attemptLabel, { count: step.attempt + 1 }) : '',
         step.status === 'running' && step.started && !queued(step) ? liveSince(step.started, '已 {duration}') : '',
-        typeof step.timeLimitMinutes === 'number' && (run.kind !== 'call' || run.collabRunId || step.timeLimitMinutes)
-          ? limitText(run, step.timeLimitMinutes) : '',
+        timeLimit,
         step.checkpoint ? tr('进度已保留') : '',
         step.ended && step.started && step.status !== 'running' ? duration(step.started, step.ended) : ''
       ];
@@ -541,12 +575,9 @@
     const details = [
       mentions,
       run.kind === 'exam' ? Workflows.seatInfo(step) : null,
-      treeRow && step.task ? el('p', { class: 'wf-call-task', text: step.task }) : null,
-      duty
-        ? el('p', { class: 'wf-step-duty', text: tr('我负责：{duty}', { duty }) })
-        : !treeRow && run.plan?.source !== 'direct' && !output && step.status === 'waiting'
-          ? el('p', { class: 'wf-step-duty', text: oneLine(step.task, 200) })
-          : null,
+      !mention && duty ? el('p', { class: 'wf-step-duty', text: tr('我负责：{duty}', { duty }) }) : null,
+      !assignment && !treeRow && !duty && run.plan?.source !== 'direct' && !output && step.status === 'waiting'
+        ? el('p', { class: 'wf-step-duty', text: oneLine(step.task, 200) }) : null,
       process,
       output,
       attended ? el('div', { 'data-mention-input': msg.id }) : null,
@@ -576,16 +607,26 @@
       const toggle = el('button', { type: 'button', class: 'wf-call-toggle', 'aria-expanded': String(!body.hidden),
         'aria-controls': bodyId, 'aria-label': tr('查看 {name} 的任务详情', { name: stepName(step) }),
         'data-activity-focus': disclosureKey }, [icon('chevron', 'wf-chevron')]);
-      toggle.onclick = () => {
-        const open = body.hidden;
+      const setOpen = open => {
         expanded.set(disclosureKey, open);
         body.hidden = !open;
         toggle.setAttribute('aria-expanded', String(open));
+        preview?.classList.toggle('wf-preview-open', open && !!duty);
       };
+      toggle.onclick = () => body.hidden ? setOpen(true) : closeAtHeading(toggle, () => setOpen(false), header);
+      body.append(collapseButton(toggle, () => setOpen(false), header));
       header.insertBefore(toggle, header.firstChild);
-      node.append(header, body);
+      const preview = duty
+        ? el('p', { class: 'wf-step-duty' + (body.hidden ? '' : ' wf-preview-open'), text: tr('我负责：{duty}', { duty }) })
+        : assignmentPreview(assignment);
+      node.append(header, ...(preview ? [preview] : []), body);
     } else {
-      node.append(header, ...details.filter(Boolean));
+      const preview = !reply && duty ? null : assignmentPreview(assignment);
+      if (preview && reply) {
+        preview.classList.add('wf-attended-preview');
+        preview.hidden = !!replyDuty;
+      }
+      node.append(header, ...[preview, ...details].filter(Boolean));
     }
     if (native) node.append(native);
     if (mention && msg.companionCalls) node.append(directCallList(msg, cardCompanion(step, msg)));
@@ -632,14 +673,15 @@
     ]);
     const body = el('div', { class: 'wf-card-body', id: bodyId, hidden: !open }, content);
     const card = el('div', { class: `wf-card wf-mention-card wf-direct-call-card ${status}${open ? ' open' : ''}` }, [head, body]);
-    head.onclick = () => {
-      const next = body.hidden;
+    const setOpen = next => {
       expanded.set(key, next);
       body.hidden = !next;
       card.classList.toggle('open', next);
       head.setAttribute('aria-expanded', String(next));
       if (next) Workflows.scheduleNativeReads?.();
     };
+    head.onclick = () => body.hidden ? setOpen(true) : closeAtHeading(head, () => setOpen(false));
+    body.append(collapseButton(head, () => setOpen(false), head, true));
     return card;
   }
 
@@ -657,36 +699,46 @@
       const mainId = msg.details?.replyAuthor?.id || msg.details?.companionId;
       const nested = run.parentCallId || (run.parentCallId === undefined && (caller?.id && mainId ? caller.id !== mainId
         : caller?.name && caller.name !== author?.name && caller.name !== '当前对话的伙伴'));
-      const preview = oneLine(splitDuty(step.output).body, 180) || (step.error ? notice(step.error) : '') ||
-        oneLine(step.task || run.plan?.rows?.[0]?.task, 180) || tr(stepLabel(step));
+      const assignment = step.task || run.plan?.rows?.[0]?.task;
+      const { duty, body } = splitDuty(step.output);
+      const preview = duty ? tr('我负责：{duty}', { duty }) :
+        firstTaskLine(assignment) ||
+        oneLine(body, 180) || (step.error ? notice(step.error) : '') || tr(stepLabel(step));
       const key = `call:${call.chat_id}:${call.id}`;
       const summary = el('summary', { class: 'wf-direct-call-head', 'data-activity-focus': key }, [
         icon('chevron', 'wf-chevron'),
         cardIdentity(person, step.gearName || step.spec?.gearName, step.model || step.spec?.model),
         level,
-        el('span', { class: 'wf-direct-call-preview', text: preview, title: nested && caller?.name ? caller.name + ' → ' + person.name : preview }),
+        el('span', { class: 'wf-direct-call-preview' + (duty ? ' wf-direct-duty' : ''), text: preview, title: nested && caller?.name ? caller.name + ' → ' + person.name : preview }),
         mentionClock(step.started, step.ended, step.status === 'running' && !queued(step)),
         el('span', { class: 'wf-step-status ' + step.status, text: tr(stepLabel(step)) })
       ]);
       const details = el('details', { class: 'wf-direct-call', 'data-call-message-id': call.id, 'data-call-id': run.id }, [summary]);
       const native = Workflows.stepNativeTree?.(step, key);
+      const close = () => { details.open = false; expanded.set(key, false); };
+      summary.onclick = event => {
+        if (!details.open) return;
+        event.preventDefault();
+        closeAtHeading(summary, close);
+      };
       let rendered = false;
       const populate = () => {
         if (!details.open || rendered) return;
         rendered = true;
         const notes = stepNotices({ ...step, notes: [...new Set([...step.notes || [], ...run.notes || []])] });
-        const process = Workflows.processBlock?.(step, null, { defaultOpen: true, fullReply: true, hideAgents: !!native });
+        const process = Workflows.processBlock?.(step, null,
+          { fullReply: true, hideAgents: !!native, assignment, scope: key });
         const copy = step.output?.trim() ? globalThis.StarportCodeCopy?.messageButton(() => step.output, { reply: true }) : null;
         const stat = LIVE.includes(run.status) ? null : globalThis.StarportPromptCache?.stat(step.promptCache, el);
         details.append(el('div', { class: 'wf-direct-call-body' }, [
-          step.task ? el('p', { class: 'wf-call-task', text: step.task }) : null,
           process || (step.output?.trim() ? renderMarkdown(step.output) : null),
           step.error ? el('p', { class: 'wf-step-error', text: notice(step.error) }) : null,
           notes.length ? el('ul', { class: 'wf-step-notes' }, notes.map(note => el('li', { text: notice(note) }))) : null,
           copy || stat ? el('div', { class: 'message-actions' }, [copy, stat]) : null,
           LIVE.includes(run.status) ? el('button', { type: 'button', class: 'room-text-action wf-call-stop',
             onclick: () => stopRun(run.id).catch(error => toast(error.message))
-          }, [icon('stop'), tr('停止此调用')]) : null
+          }, [icon('stop'), tr('停止此调用')]) : null,
+          collapseButton(summary, close)
         ]));
       };
       details.open = expanded.get(key) ?? false;
@@ -728,14 +780,14 @@
     const seatsTitled = inCollab?.name && run.steps?.some(step => step.gearName);
     const trigger = TRIGGER_LABEL[run.trigger];
     const started = when(run.started);
-    const meta = mention ? [] : [
+    const timeLimit = limitText(run, run.timeLimitMinutes);
+    const meta = mention ? [timeLimit] : [
       inCollab?.name ? seatsTitled ? inCollab.name : run.title :
         !mention && trigger && trigger !== cardKind(run, inCollab)[1] ? tr(trigger) : '',
       run.kind === 'call' && !inCollab?.name && run.steps?.[0]?.gearName ? tr(run.steps[0].gearName) : '',
       run.isolated ? tr('单向可见') : '',
       started !== when(msg.created) ? started : '',
-      typeof run.timeLimitMinutes === 'number' && (run.kind !== 'call' || inCollab || run.timeLimitMinutes)
-        ? limitText(run, run.timeLimitMinutes) : '',
+      timeLimit,
       run.ended ? tr('用时 {duration}', { duration:duration(run.started, run.ended) })
         : live ? liveSince(run.started, waiting ? '已等 {duration}' : '已 {duration}') : ''
     ];
@@ -752,12 +804,12 @@
     const recipients = mention ? recentSteps.length ? recentSteps : run.plan?.rows || [] : [];
     const bodyId = mention ? 'mention-replies-' + msg.id : null;
     const head = el('button', { type: 'button', class: 'wf-card-head', 'aria-expanded': String(open),
-      'aria-controls': bodyId }, [
+      'aria-controls': bodyId, 'data-activity-focus': cardKey }, [
       el('span', { class: 'wf-card-title' }, [
         recipients.length
           ? previewAvatars(recipients.map(step => cardCompanion(step, msg)), { limit: globalThis.innerWidth <= 650 ? 4 : 8 })
           : el('strong', { text: title }),
-        !mention ? el('span', { class: 'wf-card-meta' }, metaParts(meta)) : null
+        !mention || timeLimit ? el('span', { class: 'wf-card-meta' }, metaParts(meta)) : null
       ]),
       mention ? mentionClock(run.started, run.ended, live) : null,
       cardCallCount(forest.count || msg.companionCalls?.length, nativeCount),
@@ -888,12 +940,7 @@
             visibleNotes.map(note => el('li', { text: notice(note) }))
           )
         : null,
-      !mention && steps.some(step => step.companionId !== Workflows.MAIN.id)
-        ? el('button', { type: 'button', class: 'room-text-action wf-card-collapse', text: tr('收起卡片'), onclick: () => {
-            setOpen(false);
-            head.focus();
-          } })
-        : null
+      collapseButton(head, () => setOpen(false), head, true)
       ];
       body.append(...content.filter(Boolean));
     }
@@ -910,7 +957,7 @@
       body.hidden = !next;
       if (next) Workflows.scheduleNativeReads?.();
     }
-    head.onclick = () => setOpen(body.hidden);
+    head.onclick = () => body.hidden ? setOpen(true) : closeAtHeading(head, () => setOpen(false));
 
     const target = run.mountId ? mount(run.mountId) : null;
     const actionItems = [
@@ -938,11 +985,7 @@
             icon('ledger'),
             el('span', { text: tr('台账') })
           ])
-        : null,
-      mention && steps.length ? el('button', {
-        type: 'button', class: 'room-text-action wf-card-collapse',
-        text: tr('收起卡片'), onclick: () => { setOpen(false); head.focus(); }
-      }) : null
+        : null
     ].filter(Boolean);
 
     card.append(head, ...(strip ? [strip] : []), body);

@@ -655,8 +655,9 @@ export class ProviderRegistry {
     }
     return value;
   }
-  async list(refresh = false) {
-    const items=await Promise.all(registeredProviderIds(this.store).map(async id=>{
+  async list(refresh = false, { cliOnly = false } = {}) {
+    const ids=registeredProviderIds(this.store).filter(id=>!cliOnly||id!=='ollama');
+    const items=await Promise.all(ids.map(async id=>{
       try{return await this.probe(id,refresh);}catch(error){if(error.status!==404)throw error;return null;}
     }));
     return items.filter(item=>item&&(!item.custom||customAcpEntry(this.store,item.id)));

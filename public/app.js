@@ -168,10 +168,11 @@ async function api(path, method = 'GET', data, retried = false) {
   const seatWrite = ['PATCH','POST','PUT'].includes(method) &&
     /^\/(?:collab-mounts\/[\w-]+|chats\/[\w-]+\/collabs?|workbench\/collab-preferences\/[\w-]+)$/.test(path);
   const workSubmission = method === 'POST' && /^\/(?:chats\/[\w-]+\/(?:queue|collab\/run)|mounts\/[\w-]+\/run)$/.test(path);
-  const timed = seatWrite || workSubmission || path.startsWith('/workflows/state?surface=workbench') || path === '/state?surface=workbench' ||
+  const modelRead = method === 'GET' && path.startsWith('/runtime/models/');
+  const timed = modelRead || seatWrite || workSubmission || path.startsWith('/workflows/state?surface=workbench') || path === '/state?surface=workbench' ||
     (mobile && (method === 'GET' || /\/queue$/.test(path) || path.startsWith('/workbench/drafts/')));
   const controller = timed ? new AbortController() : null;
-  const timer = controller && setTimeout(() => controller.abort(), 13000);
+  const timer = controller && setTimeout(() => controller.abort(), modelRead ? 22000 : 13000);
   let response, payload;
   try {
     response = await fetch('/api' + path, {
@@ -231,6 +232,8 @@ function providerOptionValues(p, queued) {
     ? state.chat.options?.[p.id] || (p.id === 'codex' ? {} : defaults)
     : { ...defaults, ...state.options[p.id] });
   const values = Object.fromEntries((p.fields || []).map(f => [f.key, saved[f.key] ?? f.default]));
+  if (p.id === 'antigravity' && saved.sandbox == null && typeof defaults.sandbox === 'boolean')
+    values.sandbox = defaults.sandbox;
   const fastMode = saved.fastMode ?? defaults.fastMode;
   if (p.fastMode && typeof fastMode === 'boolean') values.fastMode = fastMode;
   if (p.id === 'codex') {
@@ -340,24 +343,25 @@ function renderWorkbenchPanels() {
   runWorkbenchStep('features', () => renderFeatures());
 }
 
-async function refresh({ reportSuperseded = false } = {}) {
+async function refresh({ reportSuperseded = false, retryLiveChange = true } = {}) {
   const revision = viewRevision;
   const request = ++refreshSequence;
   await saveChain.catch(() => {});
   await preferenceChain.catch(() => {});
   const version = liveSync?.revision || 0;
+  const bindingEpoch = globalThis.StarportAgentsRoom?.chatCompanionEpoch();
   const id = state.chat?.id;
   const current = () => !state.openingChat && revision === viewRevision &&
     request === refreshSequence && id === state.chat?.id;
   const awaitingTail = () => id && state.pendingWindowResyncChatId === id;
-  const valid = () => {
-    if (!current()) return false;
-    if (version === (liveSync?.revision || 0)) return true;
-    // A same-timestamp row still needs the tail, even if another push invalidated this fetch.
-    if (awaitingTail()) setTimeout(() => {
-      if (current() && awaitingTail()) refresh().catch(() => {});
+  const valid = () => current() && version === (liveSync?.revision || 0);
+  const superseded = () => {
+    // A live update invalidates the snapshot. Keep retrying a pending message tail until it is fetched.
+    const shouldRetry = () => current() && (retryLiveChange || awaitingTail());
+    if (shouldRetry()) setTimeout(() => {
+      if (shouldRetry()) return refresh({ retryLiveChange: false }).catch(() => {});
     }, 120);
-    return false;
+    return reportSuperseded ? 'superseded' : undefined;
   };
   const pendingChat = globalThis.StarportMobileOffline && id
     ? api('/chats/' + id + '?paged=1').then(result => ({ result }), error => ({ error }))
@@ -373,7 +377,7 @@ async function refresh({ reportSuperseded = false } = {}) {
       refreshList().catch(() => {});
       return true;
     }
-    return reportSuperseded ? 'superseded' : undefined;
+    return superseded();
   }
   let result = null;
   if (state.chat) {
@@ -389,7 +393,7 @@ async function refresh({ reportSuperseded = false } = {}) {
       } catch (error) {
         if (!outsideList || error.status !== 404) throw error;
       }
-      if (!valid()) return reportSuperseded ? 'superseded' : undefined;
+      if (!valid()) return superseded();
     }
     if (!result) {
       applyStateList(data);
@@ -400,7 +404,7 @@ async function refresh({ reportSuperseded = false } = {}) {
   }
   applyStateList(data);
   if (result) {
-    applyChatSnapshot(result, true);
+    applyChatSnapshot(result, true, false, bindingEpoch);
     if (awaitingTail()) state.pendingWindowResyncChatId = null;
   }
   globalThis.StarportMobileOffline?.saveState(state);
@@ -410,7 +414,7 @@ async function refresh({ reportSuperseded = false } = {}) {
   return true;
 }
 
-function applyChatSnapshot({ messages, page, ...data }, merge, cached = false) {
+function applyChatSnapshot({ messages, page, ...data }, merge, cached = false, bindingEpoch) {
   if (!cached) for (const message of messages || []) globalThis.StarportWorkRequests?.retireRevisedQueueMessage?.(message);
   if (state.truncatedChatId === data.chat?.id && state.truncatedChatId) {
     merge = false;
@@ -425,6 +429,7 @@ function applyChatSnapshot({ messages, page, ...data }, merge, cached = false) {
   if (state.deferredMessages?.size) messages = messages.map(row => StarportLive.mergeDeferredMessage(row, state.deferredMessages));
   Object.assign(state, data, { messages });
   state.cachedChat = cached;
+  if (!cached) globalThis.StarportAgentsRoom?.syncChatSnapshotBinding(state.chat, bindingEpoch);
   state.queueTarget = typeof queueTargetFor === 'function' ? queueTargetFor(state.chat?.id) : null;
   if (typeof syncChatBusy === 'function') syncChatBusy();
   Object.assign(state.messagePage ||= {}, page || {
@@ -582,12 +587,13 @@ async function openChat(id, { includeMessageId, historyEntry, startup = false, r
     await saveChain.catch(() => {});
     if (!valid()) return;
     const version = liveSync?.revision || 0;
+    const bindingEpoch = globalThis.StarportAgentsRoom?.chatCompanionEpoch();
     const query = new URLSearchParams({ paged: '1' });
     if (includeMessageId) query.set('include', includeMessageId);
     try {
       const data = await api('/chats/' + id + '?' + query);
       if (!valid() || (cached && version !== (liveSync?.revision || 0) && !includeMessageId)) return;
-      needsFill = showChat(id, data, { historyEntry, keepScroll: sameChat || !!cached, stickToBottom: !includeMessageId });
+      needsFill = showChat(id, data, { historyEntry, keepScroll: sameChat || !!cached, stickToBottom: !includeMessageId, bindingEpoch });
       if (!includeMessageId && version === (liveSync?.revision || 0) && state.pendingWindowResyncChatId === id)
         state.pendingWindowResyncChatId = null;
       mobile?.saveChat(state);
@@ -609,7 +615,7 @@ async function openChat(id, { includeMessageId, historyEntry, startup = false, r
 
 let pendingConversationStick;
 
-function showChat(id, data, { historyEntry, cached = false, keepScroll = false, stickToBottom = true } = {}) {
+function showChat(id, data, { historyEntry, cached = false, keepScroll = false, stickToBottom = true, bindingEpoch } = {}) {
   const container = $('#conversation');
   const covered = document.body.classList.contains('world-fullscreen');
   cancelBottomStick?.sync();
@@ -618,7 +624,7 @@ function showChat(id, data, { historyEntry, cached = false, keepScroll = false, 
   const scroll = container.scrollTop;
   cancelStickToBottom();
   cancelHistoryAnchor?.();
-  applyChatSnapshot(data, state.chat?.id === id, cached);
+  applyChatSnapshot(data, state.chat?.id === id, cached, bindingEpoch);
   state.selectedId = id;
   globalThis.StarportWorkflows?.chatChanged?.();
   localStorage.setItem('hub-chat', id);

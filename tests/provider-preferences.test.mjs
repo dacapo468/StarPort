@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -279,7 +279,8 @@ test('bound and queued Codex turns use the companion’s read-only settings inst
     model: 'queued-model', effort: 'high', fastMode: true, permissionMode: 'full-access'
   } };
   const stamp = new Date().toISOString();
-  hub.store.db.prepare('INSERT INTO queued_messages VALUES(?,?,?,?,?,?,?,?,?,?)').run(
+  hub.store.db.prepare(`INSERT INTO queued_messages
+    (id,chat_id,provider,content,state,revision,client_id,details,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
     'legacy-queue', chat.id, 'codex', 'Queued turn', 'held', 0, 'queued-fixture', JSON.stringify(legacyTarget), stamp, stamp);
   assert.equal(hub.store.queue.get(chat.id, 'legacy-queue').details.options.fastMode, true);
   await hub.runner.dispatchQueue(chat.id, 'legacy-queue', 0);
@@ -758,6 +759,55 @@ test('startup preserves explicit AGY companion settings and an explicit permissi
   assert.equal(args.approved, true);
   assert.equal(args.sandbox, true);
   assert.equal(hub.runner.turnOptions(store.chat(chat.id), {}).options.mode, 'auto');
+});
+
+test('global Antigravity sandbox changes survive partner switches and reach agy settings and argv', async t => {
+  const { hub, request, dataDir } = await fixture(t, { antigravity: args => runCli({ ...args, provider: 'antigravity',
+    runtime: { command: process.execPath,
+      prefixArgs: [fileURLToPath(new URL('./fixtures/antigravity-cli.mjs', import.meta.url))] } }) });
+  const { store, workflows } = hub;
+  const settingsFile = workflows.antigravitySettingsFile = join(dataDir, 'settings.json');
+  const native = { enableTerminalSandbox: true, agentMode: 'auto', toolPermission: 'request-review', model: 'existing' };
+  const original = JSON.stringify(native);
+  writeFileSync(settingsFile, original);
+  const scope = store.workbench.create({ name: 'Sandbox regression', workspace: dataDir });
+  const chat = store.newChat({ project_id: scope.id, project_bound: 1, workspace: dataDir, provider: 'antigravity' });
+  const gemini = workflows.createCompanion({ name: 'Gemini', provider: 'antigravity', model: 'gemini-fixture', options: {} });
+  const chatgpt = workflows.createCompanion({ name: 'ChatGPT', provider: 'codex', model: 'codex-fixture' });
+  const bind = async buddy => (await request('/workbench/chats/'+chat.id+'/companion', 'POST', { companionId: buddy.id })).chat;
+  hub.runner.preferences.remember('antigravity', { permissionMode: 'configured', sandbox: true });
+  await bind(gemini);
+  const insert = store.db.prepare('INSERT INTO chat_companion_permission_ceilings VALUES(?,?,?)');
+  const ceiling = { permissionProvider: 'antigravity', access: 'workspace',
+    options: { permissionMode: 'configured', sandbox: true, mode: 'auto' } };
+  insert.run(chat.id, gemini.id, JSON.stringify(ceiling));
+  insert.run(chat.id, chatgpt.id, JSON.stringify({ ...ceiling, readOnlyLocked: true }));
+  const path = '/providers/antigravity/permissions';
+  for (const sandbox of [false, true, false]) {
+    const saved = await request(path, 'PATCH', { partial: true, sandbox });
+    assert.deepEqual(saved, { permissionMode: 'configured', sandbox });
+    assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), { ...native, enableTerminalSandbox: sandbox });
+    const selected = await bind(chatgpt);
+    assert.equal(selected.provider, 'codex');
+    assert.equal((await bind(gemini)).options.antigravity.sandbox, sandbox);
+    assert.equal((await request('/chats/'+chat.id)).chat.options.antigravity.sandbox, sandbox);
+    assert.equal(new ProviderPreferences(store).all().antigravity.sandbox, sandbox);
+    await (await hub.runner.start(chat.id, 'Capture native arguments')).done;
+    const result = JSON.parse(store.messages(chat.id).findLast(row=>row.role==='assistant').content);
+    assert.equal(result.approved, false);
+    assert.equal(result.sandbox, sandbox);
+    if (!sandbox) assert.deepEqual(result.settings, { agentMode: '', enableTerminalSandbox: false });
+  }
+  assert.ok(readdirSync(dataDir).filter(name=>name.endsWith('.bak')).some(name=>readFileSync(join(dataDir,name),'utf8')===original));
+  const rows = store.db.prepare('SELECT companion_id,config FROM chat_companion_permission_ceilings WHERE chat_id=?').all(chat.id);
+  const storedCeiling = id => JSON.parse(rows.find(row=>row.companion_id===id).config);
+  assert.deepEqual(storedCeiling(gemini.id), { ...ceiling, options: { permissionMode: 'configured', mode: 'auto' } });
+  assert.deepEqual(storedCeiling(chatgpt.id), { ...ceiling, readOnlyLocked: true });
+  writeFileSync(settingsFile, 'invalid JSON');
+  await request(path, 'PATCH', { partial: true, sandbox: true }, 400);
+  assert.equal(hub.runner.preferences.all().antigravity.sandbox, false);
+  assert.equal(store.chat(chat.id).options.antigravity.sandbox, false);
+  assert.equal(readFileSync(settingsFile, 'utf8'), 'invalid JSON');
 });
 
 test('gear and global permissions commit together and concurrent drafts roll back over HTTP', async t => {

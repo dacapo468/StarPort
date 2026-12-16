@@ -9,9 +9,7 @@ import { PROVIDERS } from '../src/providers.mjs';
 import { createHub } from '../src/server.mjs';
 import { edge, startEdge, until } from './edge-session.mjs';
 
-test('Edge edits, creates and restores collaboration templates across themes and input modes', {
-  skip: !existsSync(edge), timeout: 120000
-}, async t => {
+async function editorFixture(t) {
   const sandbox = await mkdtemp(join(tmpdir(), 'starport-collab-editor-'));
   const output = process.env.STARPORT_COLLAB_EDITOR_SCREENSHOTS;
   const registry = {
@@ -34,6 +32,180 @@ test('Edge edits, creates and restores collaboration templates across themes and
   const port = await hub.listen();
   assert.notEqual(port, 3210);
   const origin = 'http://127.0.0.1:' + port;
+  browser = await startEdge(join(sandbox, 'profile'));
+  return { sandbox, output, hub, origin, browser };
+}
+
+test('Edge steps from inherited collaboration limits and clears overrides', {
+  skip: !existsSync(edge), timeout: 60000
+}, async t => {
+  const { sandbox, output, hub, origin, browser } = await editorFixture(t);
+  const { call, evaluate, wait, viewport, screenshot } = browser;
+  const { store, workflows } = hub;
+  const q = JSON.stringify;
+  const dialog = '#agent-desk-dialog[open]';
+  const field = label => `[...document.querySelectorAll('${dialog} .collab-policy-grid label')]
+    .find(node => node.firstElementChild?.textContent === ${q(label)}).querySelector('input')`;
+  const calls = field('调用上限');
+  const parallel = field('并发上限');
+  const depth = field('连线委派深度');
+  const inheritedSelfDepth = `document.querySelector('${dialog} [data-role-id="builder"] .collab-self-call-depth input')`;
+  const button = (scope, label) => `[...document.querySelectorAll(${q(scope + ' button')})]
+    .find(node => node.textContent.trim() === ${q(label)})`;
+  const openRules = () => evaluate(button('.collab-sidebar-seats', '规则 ⚙') + '.click()');
+  const clickAt = async (control, onStepper = false) => {
+    const { x, y, width, height, right, padding } = await evaluate(`(() => {
+      const node = ${control};
+      return { ...node.getBoundingClientRect().toJSON(), padding: parseFloat(getComputedStyle(node).paddingRight) };
+    })()`);
+    const point = onStepper ? { x: right - padding - 8, y: y + height / 2 - 5 } : { x: x + width / 2, y: y + height / 2 };
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await call('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+  };
+  const key = async (control, name, windowsVirtualKeyCode) => {
+    await evaluate(control + '.focus()');
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode });
+    }
+  };
+  const wheel = async (control, focused) => {
+    const { x, y } = await evaluate(`(() => {
+      const input = ${control};
+      if (${focused}) input.focus();
+      else input.blur();
+      input.addEventListener('wheel', () => { input.dataset.wheelStart = input.value; }, { once: true });
+      const rect = input.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -100 });
+    await wait(control + '.dataset.wheelStart !== undefined');
+    return evaluate(control + '.dataset.wheelStart');
+  };
+  const save = async () => {
+    await evaluate(button(dialog, '保存') + '.click()');
+    await wait('!document.querySelector(' + q(dialog) + ')');
+  };
+
+  await viewport(1440, 960);
+  await Promise.all([
+    once(browser.listeners, 'Page.loadEventFired', { signal: AbortSignal.timeout(15000) }),
+    call('Page.navigate', { url: origin })
+  ]);
+  await wait('globalThis.StarportWorkflows?.status === "ready" && typeof applyLanguage === "function"');
+  await evaluate('applyLanguage("zh")');
+  await wait('!!document.querySelector(".first-theme-dialog[open]")');
+  await evaluate('document.querySelector(\'.first-theme-dialog[open] [data-theme-choice="deep-space"]\').click()');
+  await wait('!document.querySelector(".first-theme-dialog[open]")');
+  const chat = store.newChat({ title: '规则步进测试', workspace: sandbox, project_bound: true, world_visible: false });
+  const template = workflows.collaborationStore.requireTemplate('builtin_all_hands');
+  workflows.collaborationStore.update(template.id, { policy: { ...template.policy, selfCallDepth: { builder: 2 } } });
+  const mount = workflows.saveCollabMount(chat.id, { collabId: 'builtin_all_hands' });
+  const overrides = () => workflows.collaborationStore.mount(chat.id, mount.id).overrides;
+  await evaluate('openChat(' + q(chat.id) + ')');
+  await wait('state.chat?.id === ' + q(chat.id));
+  await evaluate('StarportWorkflows.load()');
+  await evaluate('StarportAgentsRoom.showCollab("builtin_all_hands")');
+  await wait('!!(' + button('.collab-sidebar-seats', '规则 ⚙') + ')');
+  await openRules();
+  assert.deepEqual(await evaluate(`[${calls}.value, ${calls}.placeholder, ${parallel}.type, ${parallel}.max]`), ['', '12', 'number', '']);
+  await clickAt(calls);
+  await wait(calls + '.value === ""');
+  const huge = '1' + '0'.repeat(349);
+  const attemptPaste = (control, disabled) => evaluate(`(() => {
+    const input = ${control};
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', ${q(huge)});
+    input.disabled = ${disabled};
+    try {
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }));
+      input.dispatchEvent(new InputEvent('beforeinput', { data: ${q(huge)}, inputType: 'insertFromPaste', cancelable: true }));
+      const state = [input.type, input.value];
+      input.value = '7';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.value = state[1];
+      return state;
+    } finally { input.disabled = false; }
+  })()`);
+  assert.equal(await evaluate(inheritedSelfDepth + '.readOnly'), true);
+  assert.deepEqual(await attemptPaste(inheritedSelfDepth, false), ['number', '2']);
+  assert.deepEqual(await attemptPaste(calls, true), ['number', '']);
+  await save();
+  assert.deepEqual(overrides(), {});
+
+  await openRules();
+  assert.equal(await wheel(calls, false), '');
+  await evaluate('delete ' + calls + '.dataset.wheelStart');
+  assert.equal(await wheel(calls, true), '12');
+  // Chromium builds without native wheel stepping must restore the empty inherited field.
+  await wait(`['', '13'].includes(${calls}.value)`);
+  t.diagnostic(await evaluate(calls + '.value') === '13' ?
+    'Native wheel stepping advanced the inherited limit to 13.' :
+    'This Chromium build did not step on wheel input. The seeded value was restored.');
+  await evaluate(calls + '.select()');
+  await key(calls, 'Backspace', 8);
+  await key(calls, 'ArrowDown', 40);
+  assert.equal(await evaluate(calls + '.value'), '11');
+  await evaluate(calls + '.select()');
+  await key(calls, 'Backspace', 8);
+  await clickAt(calls, true);
+  assert.equal(await evaluate(calls + '.value'), '13');
+  if (output) {
+    const path = join(output, 'inherited-calls-12-to-13.png');
+    await screenshot(path);
+    t.diagnostic(path);
+  }
+  await key(parallel, 'ArrowUp', 38);
+  assert.equal(await evaluate(parallel + '.value'), '5');
+  if (output) {
+    const path = join(output, 'inherited-parallel-4-to-5.png');
+    await screenshot(path);
+    t.diagnostic(path);
+  }
+  await key(depth, 'ArrowDown', 40);
+  assert.equal(await evaluate(depth + '.value'), '1');
+  await save();
+  assert.deepEqual(overrides(), { maxCalls: 13, maxParallel: 5, maxDepth: 1 });
+
+  await openRules();
+  for (const control of [calls, parallel, depth]) {
+    await evaluate(control + '.select()');
+    await key(control, 'Backspace', 8);
+  }
+  await save();
+  assert.deepEqual(overrides(), {});
+
+  await openRules();
+  const enter = async raw => {
+    await evaluate(calls + '.select()');
+    await call('Input.insertText', { text: raw });
+  };
+  for (const invalid of ['0', '-1', '1.5', '1e2']) {
+    await enter(invalid);
+    assert.equal(await evaluate(calls + '.checkValidity()'), false);
+  }
+  await enter('00017');
+  assert.equal(await evaluate(calls + '.checkValidity()'), true);
+  await save();
+  assert.deepEqual(overrides(), { maxCalls: 17 });
+  await openRules();
+  await enter(huge);
+  assert.equal(await evaluate(calls + '.value'), huge);
+  await key(calls, 'ArrowUp', 38);
+  assert.equal(await evaluate(calls + '.value'), String(BigInt(huge) + 1n));
+  await clickAt(`(${calls}).parentElement.querySelector('.collab-exact-step-up')`);
+  assert.equal(await evaluate(calls + '.value'), String(BigInt(huge) + 2n));
+  await save();
+  assert.deepEqual(overrides(), { maxCalls: String(BigInt(huge) + 2n) });
+  await openRules();
+  assert.equal(await evaluate(calls + '.value'), String(BigInt(huge) + 2n));
+});
+
+test('Edge edits, creates and restores collaboration templates across themes and input modes', {
+  skip: !existsSync(edge), timeout: 120000
+}, async t => {
+  const { sandbox, output, hub, origin, browser } = await editorFixture(t);
   const templates = async () => {
     const res = await fetch(origin + '/api/workflows/state?surface=workbench', { headers: { 'X-Hub-Token': hub.token } });
     assert.ok(res.ok);
@@ -41,7 +213,6 @@ test('Edge edits, creates and restores collaboration templates across themes and
   };
   const baseline = (await templates()).find(template => template.engine === 'orchestrate');
   assert.ok(baseline?.builtin);
-  browser = await startEdge(join(sandbox, 'profile'));
   const { call, evaluate, wait, viewport, screenshot } = browser;
   const q = JSON.stringify;
   const dialog = '#agent-desk-dialog[open]';

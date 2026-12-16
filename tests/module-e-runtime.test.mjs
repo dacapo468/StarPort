@@ -99,16 +99,16 @@ test('pending grants are rechecked when global settings change in a project or a
   for(const projectId of [project.id,null]){
     const chat=store.newChat({project_bound:1,project_id:projectId,world_visible:0});
     const task={companion:callee.id,task:'task'};
-    workflows.saveSettings({companionCallsEnabled:true});
-    workflows.updateCompanion(caller.id,{callTargets:[callee.id]});
+    const allowed={[callee.id]:callee.gears.map(gear=>gear.id)};
+    workflows.saveSettings({companionCallMode:'auto',companionCallAllowlist:allowed});
     const grant=workflows.callGrant(chat,{companionId:caller.id});
     assert.deepEqual(grant.callees.map(c=>c.id),[callee.id]);
     const session=workflows.callSession(grant);
-    workflows.updateCompanion(caller.id,{callTargets:[]});
+    workflows.saveSettings({companionCallAllowlist:{}});
     await assert.rejects(session.start(task),/当前可调用的伙伴：无/);
-    workflows.updateCompanion(caller.id,{callTargets:[callee.id]});
+    workflows.saveSettings({companionCallAllowlist:allowed});
     workflows.saveSettings({companionCallsEnabled:false});
-    await assert.rejects(session.start(task),/当前可调用的伙伴：无/);
+    await assert.rejects(session.start(task),/本轮没有伙伴调用权限/);
   }
 });
 

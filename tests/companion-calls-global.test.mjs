@@ -57,13 +57,13 @@ test('standalone turns use the actual replying companion and apply a gear only t
     gears: [{ id: 'other-sol', name: 'sol', provider: 'codex', model: 'fixture' }]
   });
   const unready = workflows.createCompanion({ name: '未就绪', provider: 'codex', gears: [], gearVersion: 2 });
-  workflows.updateCompanion(lead.id, { callTargets: [worker.id, other.id, unready.id] });
+  workflows.saveSettings({ companionCallAllowlist: { [worker.id]: ['astra', 'review'], [other.id]: ['other-sol'] } });
   const chat = store.newChat({ title: '游离验收', provider: 'claude', workspace: dir, project_bound: 1 });
   const bind = id => store.setSetting('world.chatCompanions', { [chat.id]: id });
   bind(lead.id);
   workflows.rememberDirectGear('default', worker.id, 'astra');
   const before = workflows.lastDirectGearIds(true).default[worker.id];
-  const turn = await runner.start(chat.id, '叫 ChatGPT Sol 去查资料');
+  const turn = await runner.start(chat.id, '请调用伙伴 ChatGPT 的 Sol 档位去查资料');
   await turn.done;
   const answer = store.messageById(chat.id, turn.assistant.id);
   assert.equal(answer.details.finalAnswer || answer.content, '档位核对完成', answer.details.error);
@@ -134,6 +134,7 @@ test('parallel same-companion call branches keep their exact parent IDs, permiss
     ]
   }, { id: 'worker' });
   const chat = store.newChat({ provider: 'codex', workspace: dir, options: { codex: { model: 'astra', permissionMode: 'ask', sandbox: 'read-only' } } });
+  workflows.saveSettings({ companionCallMode: 'auto', companionCallAllowlist: { worker: ['astra', 'sol'] } });
   store.setSetting('world.chatCompanions', { [chat.id]: worker.id });
   const publish = workflows.broadcastRaw;
   workflows.broadcastRaw = (event, packet) => {
@@ -198,8 +199,73 @@ test('startup drops populated legacy authorization tables and never copies their
   t.after(async () => { await upgraded.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
   assert.deepEqual(upgraded.store.db.prepare("SELECT name FROM sqlite_master WHERE name IN ('room_calls','project_calls')").all(), []);
   const { workflows, store } = upgraded;
-  const callees = () => workflows.callGrant(store.chat(chat.id), { companionId: a.id })?.callees.map(callee => callee.id);
+  const callees = () => workflows.callGrant(store.chat(chat.id), { companionId: a.id, requestText: '请调用伙伴' })?.callees.map(callee => callee.id);
   assert.deepEqual(callees(), [a.id, b.id, c.id]);
   workflows.updateCompanion(a.id, { callTargets: [] });
+  assert.deepEqual(callees(), [a.id, b.id, c.id]);
+  workflows.saveSettings({ companionCallAllowlist: {} });
   assert.equal(callees(), undefined);
+});
+
+test('legacy disabled setting and intersection of custom callers migrate once with stable gear IDs', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-call-migration-'));
+  const options = { port: 0, mobilePort: 0, dataDir: dir, registry };
+  const old = createHub(options);
+  const a = old.workflows.createCompanion({name:'A',provider:'codex'});
+  const b = old.workflows.createCompanion({name:'B',provider:'codex'});
+  const c = old.workflows.createCompanion({name:'C',provider:'codex'});
+  old.workflows.updateCompanion(a.id,{callTargets:[a.id,b.id]});
+  old.workflows.updateCompanion(c.id,{callTargets:[b.id,c.id]});
+  old.store.setSetting('workflows.settings',{companionCallsEnabled:false});
+  await old.close();
+
+  const hub = createHub(options);
+  t.after(async () => { await hub.close(); await rm(dir,{recursive:true,force:true,maxRetries:5}); });
+  const {workflows}=hub;
+  assert.equal(workflows.settings().companionCallMode,'architecture');
+  assert.deepEqual(workflows.settings().companionCallAllowlist,{[b.id]:b.gears.map(gear=>gear.id)});
+  workflows.updateCompanion(a.id,{callTargets:[]});
+  assert.deepEqual(workflows.settings().companionCallAllowlist,{[b.id]:b.gears.map(gear=>gear.id)});
+});
+
+test('an excluded pinned gear cannot be used explicitly or by default, including in nested calls', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'starport-call-allowlist-'));
+  const actual=[];
+  const hub=createHub({port:0,mobilePort:0,dataDir:dir,registry,implementations:{
+    codex:async({unattended,options,contextTools,emit})=>{
+      const call=(companion,task,gear)=>contextTools.call('starport_companion_call',{companion,task,...gear?{gear}:{}});
+      const wait=({callId})=>contextTools.call('starport_companion_wait',{callId,seconds:5});
+      if(!unattended){
+        await assert.rejects(call('worker','blocked','blocked'),/未配置档位/);
+        const result=await wait(await call('worker','nested'));
+        assert.equal(result.status,'done',result.error);
+      }else{
+        actual.push(options.model);
+        if(actual.length===1){
+          await assert.rejects(call('leaf','blocked','blocked'),/未配置档位/);
+          const result=await wait(await call('leaf','fallback'));
+          assert.equal(result.status,'done',result.error);
+        }
+      }
+      emit({type:'final-answer',text:'done'});
+    }
+  }});
+  t.after(async()=>{await hub.close();await rm(dir,{recursive:true,force:true,maxRetries:5});});
+  const {store,runner,workflows}=hub;
+  for(const id of ['worker','leaf']){
+    workflows.createCompanion({name:id,provider:'codex',gearVersion:2,gears:[
+      {id:'blocked',name:'Blocked',provider:'codex',model:id+'-blocked'},
+      {id:'allowed',name:'Allowed',provider:'codex',model:id+'-allowed'}
+    ]},{id});
+    workflows.rememberDirectGear('default',id,'blocked');
+  }
+  workflows.saveSettings({companionCallAllowlist:{worker:['allowed'],leaf:['allowed']}});
+  const chat=store.newChat({provider:'codex',workspace:dir});
+  const started=await runner.start(chat.id,'请找几个伙伴一起完成');
+  await started.done;
+  assert.equal(store.messageById(chat.id,started.assistant.id).status,'complete');
+  assert.deepEqual(actual,['worker-allowed','leaf-allowed']);
+  const {gears}=workflows.companion('worker');
+  workflows.updateCompanion('worker',{gears:gears.filter(gear=>gear.id!=='allowed')});
+  assert.deepEqual(workflows.settings().companionCallAllowlist,{leaf:['allowed']});
 });

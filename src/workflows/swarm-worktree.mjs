@@ -653,10 +653,11 @@ function matchesMode(file, mode) {
 }
 
 export class SwarmWorkspaceManager {
-  constructor({ workflows, chat, runId }) {
+  constructor({ workflows, chat, runId, forceReadOnly = false }) {
     this.workflows = workflows;
     this.chat = chat;
     this.runId = runId;
+    this.forceReadOnly = forceReadOnly;
     this.mode = 'none';
     this.degradeNote = '';
     this.effectiveWorkspace = '';
@@ -746,6 +747,10 @@ export class SwarmWorkspaceManager {
       return { mode: 'none' };
     }
     this.effectiveWorkspace = resolve(rawWs);
+    if (this.forceReadOnly) {
+      this.mode = 'readonly';
+      return { mode: 'readonly' };
+    }
 
     let topOut;
     try {
@@ -969,7 +974,8 @@ export class SwarmWorkspaceManager {
 
     let entry = this.workers.get(instanceId);
     if (!entry) {
-      const safeId = String(instanceId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const name = String(instanceId).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeId = name.length > 48 ? 'sha256-' + createHash('sha256').update(instanceId).digest('hex').slice(0, 32) : name;
       const wtDir = join(this.tempRoot, 'wt-' + safeId);
       await this.addWorktree(wtDir, this.currentBaseCommit);
       await this.bindJunctions(wtDir);

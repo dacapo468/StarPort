@@ -452,7 +452,7 @@ test('an explicit catalog refresh is shared with active windows and a newly open
 
 test('character settings expose four tabs and preserve untouched gear and permission settings', async () => {
   const calls = [];
-  const companion = { id: 'test', name: 'Claude', provider: 'claude', model: 'opus',
+  const companion = { id: 'test', name: 'Claude', provider: 'claude', model: 'opus', callTargets: ['legacy'],
     gearVersion: 2, gears: [
       { id: 'default', name: '默认档', provider: 'claude', model: 'opus', effort: '' },
       { id: 'review', name: '审阅档', provider: 'antigravity', model: 'claude-opus-4-6', effort: '' }
@@ -462,6 +462,7 @@ test('character settings expose four tabs and preserve untouched gear and permis
     return { ...companion, ...payload };
   } });
   env.context.StarportWorkflows.companion = () => companion;
+  env.context.StarportWorkflows.data.companionCallSettings = { readyIds: ['test'], customIds: ['test'] };
   env.context.StarportAgentsRoom.openCompanionConfig(companion);
   const nodes = env.all(env.body);
   assert.deepEqual(nodes.filter(node => node.attrs?.role === 'tab').map(node => node.textContent),
@@ -469,6 +470,7 @@ test('character settings expose four tabs and preserve untouched gear and permis
   assert.equal(nodes.some(node => node.tag === 'select' && node.options.some(option => option.value === 'codex')), false);
   assert.ok(nodes.some(node => node.className === 'companion-settings-permissions'));
   assert.ok(nodes.some(node => node.className === 'companion-gear-manager'));
+  assert.equal(nodes.some(node => node.attrs?.['aria-label'] === '可以调用的伙伴'), false);
   nodes.find(node => node.attrs?.placeholder?.startsWith('例如：Gemini')).value = 'Claude 新名字';
   await nodes.find(node => node.tag === 'form').onsubmit({ preventDefault() {} });
   assert.deepEqual(calls, [{ name: 'Claude 新名字' }]);

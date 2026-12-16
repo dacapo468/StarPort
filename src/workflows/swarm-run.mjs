@@ -4,7 +4,7 @@ import '../../public/mention-syntax.js';
 import { CALL_IDLE_STOP_MINUTES, COLLAB_CONSECUTIVE_FAILURE_LIMIT } from '../companion-limits.mjs';
 import { redact } from '../process.mjs';
 import { clip, newId, now, oneLine } from './common.mjs';
-import { collabPolicyLimits, hidesConversation, isBlindReviewer, positiveCollabInteger, SWARM_DEPENDENCY_INSTRUCTION } from './collab.mjs';
+import { collabPolicyLimits, hidesConversation, isBlindReviewer, positiveCollabInteger, swarmSeatMentionConflict, SWARM_DEPENDENCY_INSTRUCTION } from './collab.mjs';
 import { fitExcerpt } from './cards.mjs';
 import * as prompts from './prompts.mjs';
 import { isReadOnlyRoomConfig } from './records.mjs';
@@ -162,10 +162,17 @@ export function buildSwarmRoster({
     } else if (role.kind === 'worker') {
       // A run can never start more distinct instances than its total call budget.
       const configuredCap = positiveCollabInteger(mount.seatParallel?.[role.id] ?? role.maxParallel) ?? 2;
-      const cap = Math.min(configuredCap, maxCalls);
-      const instances = Array.from({ length: cap }, (_, idx) => {
-        const index = idx + 1;
-        const instanceId = `${role.id}-${index}`;
+      const callLimit = BigInt(maxCalls);
+      const seatLimit = BigInt(configuredCap);
+      const cap = seatLimit < callLimit ? seatLimit : callLimit;
+      const instances = [];
+      let nextIndex = 1n;
+      // Role IDs cannot contain colons. Keep worker identities separate from role IDs and mention handles.
+      const workerId = index => `worker:${role.id}-${index}`;
+      const getInstance = index => {
+        const instanceId = workerId(index);
+        const existing = instancesById.get(instanceId);
+        if (existing) return existing;
         const inst = {
           kind: 'worker',
           roleId: role.id,
@@ -181,8 +188,9 @@ export function buildSwarmRoster({
           callSeq: 0
         };
         instancesById.set(instanceId, inst);
+        instances.push(inst);
         return inst;
-      });
+      };
       workerRoles.set(role.id, {
         kind: 'worker',
         roleId: role.id,
@@ -190,7 +198,12 @@ export function buildSwarmRoster({
         seat,
         cap,
         alias,
-        instances
+        instances,
+        getInstance,
+        nextUnusedIndex() {
+          while (instancesById.has(workerId(nextIndex))) nextIndex++;
+          return nextIndex <= cap ? nextIndex : null;
+        }
       });
     } else if (role.kind === 'reviewer') {
       const verifier = {
@@ -269,6 +282,7 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
   const source = String(rawText || '');
   const masked = maskCodeForMentions(source);
   const rawHits = [];
+  const speaker = roster.instancesById.get(speakerInstanceId);
 
   for (let i = 0; i < masked.length; i++) {
     if (!mentionSyntax.mentionStart(masked, i)) continue;
@@ -287,33 +301,24 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
       const suffixMatch = /^-(\d+)(?![\dA-Za-z_-])/.exec(masked.slice(afterBase));
       if (suffixMatch) {
         end = afterBase + suffixMatch[0].length;
-        explicitIndex = Number(suffixMatch[1]);
+        explicitIndex = BigInt(suffixMatch[1]);
       } else if (/[\dA-Za-z_-]/.test(masked[afterBase] || '')) {
         continue;
       }
 
       if (domainEnd(masked, i) > end) continue;
 
-      const span = end - pos;
-      const validRank = candidate.targetKind === 'invalid' ? 0 : 1;
-      const officialRank = candidate.isOfficial ? 1 : 0;
-      if (
-        !best ||
-        span > best.span ||
-        (span === best.span && validRank > best.validRank) ||
-        (span === best.span && validRank === best.validRank && handle.length > best.baseLen) ||
-        (span === best.span && validRank === best.validRank && handle.length === best.baseLen && officialRank > best.officialRank)
-      ) {
-        best = {
-          start: i,
-          end,
-          span,
-          baseLen: handle.length,
-          validRank,
-          officialRank,
-          explicitIndex,
-          candidate
-        };
+      const numberedWorker = candidate.targetKind === 'worker' && explicitIndex !== null;
+      const validInstance = numberedWorker && explicitIndex >= 1n && explicitIndex <= candidate.entry.cap;
+      const self = numberedWorker
+        ? speaker?.roleId === candidate.roleId && speaker.index === explicitIndex
+        : speakerInstanceId !== null && candidate.entry.instanceId === speakerInstanceId;
+      // For the same span, prefer another recipient and then a numbered action seat.
+      const rank = [end - pos, Number(candidate.targetKind !== 'invalid'), Number(!self),
+        Number(validInstance), handle.length, Number(candidate.isOfficial)];
+      const difference = best ? rank.findIndex((value, index) => value !== best.rank[index]) : -1;
+      if (!best || (difference !== -1 && rank[difference] > best.rank[difference])) {
+        best = { start: i, end, rank, explicitIndex, candidate };
       }
     }
 
@@ -369,8 +374,8 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
     if (hit.targetKind !== 'worker') continue;
     const workerRole = roster.workerRoles.get(hit.roleId);
     if (!workerRole) continue;
-    if (hit.explicitIndex !== null && hit.explicitIndex >= 1 && hit.explicitIndex <= workerRole.cap) {
-      const inst = workerRole.instances[hit.explicitIndex - 1];
+    if (hit.explicitIndex !== null && hit.explicitIndex >= 1n && hit.explicitIndex <= workerRole.cap) {
+      const inst = workerRole.getInstance(hit.explicitIndex);
       if (inst.instanceId !== speakerInstanceId) recordPick(inst.instanceId);
     }
   }
@@ -404,16 +409,15 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
       if (!workerRole) continue;
       let targetInst = null;
       if (hit.explicitIndex !== null) {
-        if (hit.explicitIndex < 1 || hit.explicitIndex > workerRole.cap) {
+        if (hit.explicitIndex < 1n || hit.explicitIndex > workerRole.cap) {
           invalidMentions.push({ handle: hit.rawHandle, outOfRange: true });
           continue;
         }
-        const inst = workerRole.instances[hit.explicitIndex - 1];
+        const inst = workerRole.getInstance(hit.explicitIndex);
         if (inst.instanceId === speakerInstanceId) continue;
         targetInst = inst;
       } else {
         const candidates = workerRole.instances.filter(inst => inst.instanceId !== speakerInstanceId);
-        if (!candidates.length) continue;
         candidates.sort((a, b) => {
           const pickedDelta = pickedCount(a.instanceId) - pickedCount(b.instanceId);
           if (pickedDelta) return pickedDelta;
@@ -422,9 +426,16 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
           if (aBusy !== bBusy) return aBusy - bBusy;
           if (a.mailbox.length !== b.mailbox.length) return a.mailbox.length - b.mailbox.length;
           if (a.turns !== b.turns) return a.turns - b.turns;
-          return a.index - b.index;
+          return a.index < b.index ? -1 : 1;
         });
-        targetInst = candidates[0];
+        const best = candidates[0];
+        const unused = workerRole.nextUnusedIndex();
+        // A fresh instance has no picks, pending work or completed turns.
+        if (unused !== null && (!best || pickedCount(best.instanceId) || best.running ||
+            best.mailbox.length || best.turns || unused < best.index)) {
+          targetInst = workerRole.getInstance(unused);
+        } else targetInst = best;
+        if (!targetInst) continue;
         recordPick(targetInst.instanceId);
       }
 
@@ -441,6 +452,11 @@ export function parseSwarmMentions(rawText, roster, { speakerInstanceId = null }
   return { dispatches, barriers, invalidMentions, mentionLabels };
 }
 
+function workerInstanceHandles(worker) {
+  const first = `@${worker.role.name}-1`;
+  return worker.cap === 1n ? first : `${first} … @${worker.role.name}-${worker.cap}`;
+}
+
 function rosterSummaryLines(roster, disabledRoles = new Set()) {
   const lines = [];
   if (roster.lead) {
@@ -448,7 +464,7 @@ function rosterSummaryLines(roster, disabledRoles = new Set()) {
   }
   for (const worker of roster.workerRoles.values()) {
     const disabled = disabledRoles.has(worker.roleId);
-    const slots = worker.instances.map(inst => `@${inst.label}`).join('、');
+    const slots = workerInstanceHandles(worker);
     const aliasHint = worker.alias ? `，伙伴别名 @${worker.alias}-1..${worker.cap}` : '';
     lines.push(`- ${worker.role.name}（伙伴：${worker.seat.spec.name}，并发上限 ${worker.cap}${disabled ? '，已熔断停用' : ''}）：实例 ${slots}（也可写 @${worker.role.name}${aliasHint}）`);
   }
@@ -492,6 +508,7 @@ function boardAnonymizer(roster) {
       if (name) identities.add(name);
     }
   }
+  for (const worker of roster.workerRoles.values()) identities.add(worker.seat.spec.name);
   const names = [...identities].filter(Boolean).sort((a, b) => b.length - a.length)
     .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const handles = new RegExp('[@＠](?:' + names + ')(?:-\\d+)?(?![\\w-])', 'giu');
@@ -589,10 +606,15 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
 
   const verifiers = roster.verifiers;
   const anonymizeBoard = boardAnonymizer(roster);
+  const callLimit = BigInt(policy.maxCalls);
+  const reservedCalls = BigInt(verifiers.length + 1);
   let totalCalls = 0;
   let pendingWorkerStarts = 0;
-  const remainingCalls = () => policy.maxCalls - totalCalls;
-  const availableWorkerCalls = () => Math.max(0, remainingCalls() - pendingWorkerStarts - verifiers.length - 1);
+  const remainingCalls = () => callLimit - BigInt(totalCalls);
+  const availableWorkerCalls = (extraReserve = 0) => {
+    const available = remainingCalls() - reservedCalls - BigInt(pendingWorkerStarts + extraReserve);
+    return available > 0n ? available : 0n;
+  };
   const stopped = () => run.stopped || session.closing || workflows.closing;
   let verifyRetriesUsed = 0;
   let stepOrder = 0;
@@ -685,7 +707,8 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
     return health;
   };
 
-  const workspaceMgr = new SwarmWorkspaceManager({ workflows, chat, runId: run.id });
+  const workspaceMgr = new SwarmWorkspaceManager({ workflows, chat, runId: run.id,
+    forceReadOnly: session.modelGrant && workflows.callRuntimeReadOnly(session.modelGrant.callerRuntime) });
 
   async function executeInstanceTurn(instance, {
     ws,
@@ -795,9 +818,10 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
       const baseCompanion = workflows.companion(step.companionId);
       if (!baseCompanion) throw new Error('这个位置的伙伴已不存在');
       const companion = step.spec ? { ...baseCompanion, ...step.spec } : baseCompanion;
+      if (session.modelGrant) workflows.assertModelCollabSeat(session.modelGrant, seats.get(role.id));
 
       const readOnly = ws.readonly || workspaceMgr.mode === 'readonly';
-      let deskOptions = workflows.deskOptionsFor(companion);
+      let deskOptions = workflows.callDeskOptions(companion, chat, session.modelGrant?.callerRuntime);
       if (readOnly) {
         if (companion.provider === 'codex') {
           deskOptions = { ...deskOptions, mode: 'chat', sandbox: 'read-only', permissionMode: 'ask' };
@@ -889,7 +913,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
       workflows.saveCard(run);
 
       const userMessageId = session.userMessageId;
-      const modelOnly = role.kind !== 'lead';
+      const modelOnly = !!session.modelGrant || role.kind !== 'lead';
       const memory = isolated || blind ? null : workflows.companionMemoryPolicy(chat, companion.id);
       if (memory) {
         memory.propose = memory.propose && !modelOnly && !readOnly;
@@ -922,7 +946,6 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
         memory,
         historyRead: !isolated && !blind,
         bare: isolated || blind,
-        callChain: [role.id],
         disableCompanionCalls: true,
         seat: blind ? 'blind' : null,
         includeFailureTrace: !isChildCall,
@@ -1080,7 +1103,9 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
   }
 
   try {
-    if (policy.maxCalls < verifiers.length + 3) {
+    const conflict = swarmSeatMentionConflict(template.roles);
+    if (conflict) notify(`蜂群模板存在点名冲突：@${conflict}。请修改对应席位的 ID 或名称。`);
+    if (callLimit < reservedCalls + 2n) {
       notify(BUDGET_TOO_SMALL);
       markFailure('needs-attention', BUDGET_TOO_SMALL);
       return;
@@ -1132,7 +1157,8 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
         ...parsed.barriers.map(b => `@${b.label}`)
       ].join('、');
       const validSlots = [...roster.workerRoles.values()]
-        .flatMap(w => w.instances.map(i => `@${i.label}`))
+        .filter(worker => !disabledRoles.has(worker.roleId))
+        .map(workerInstanceHandles)
         .join('、');
       postSystem(`协调员首轮点名未命中可派发的已分配行动席（无效或当前不可直接派工的目标：${badList}）。当前可用行动席实例：${validSlots}。`);
 
@@ -1166,7 +1192,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
       let waveSuccesses = 0;
 
       while (!stopped() && !taskError) {
-        if (availableWorkerCalls() === 0 && pendingWorkerStarts === 0) {
+        if (availableWorkerCalls() === 0n && pendingWorkerStarts === 0) {
           const hadPending = [...roster.workerRoles.values()].some(w => w.instances.some(i => i.mailbox.length > 0));
           if (hadPending) {
             clearAllMailboxes();
@@ -1190,7 +1216,8 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
               if (!inst.running && inst.mailbox.length > 0) eligible.push(inst);
             }
           }
-          eligible.sort((a, b) => (a.mailbox[0]?.seq ?? 0) - (b.mailbox[0]?.seq ?? 0) || a.index - b.index);
+          eligible.sort((a, b) => (a.mailbox[0]?.seq ?? 0) - (b.mailbox[0]?.seq ?? 0) ||
+            (a.index < b.index ? -1 : a.index > b.index ? 1 : 0));
         }
 
         while (eligible.length > 0 && activeCount < policy.maxParallel && availableWorkerCalls() > 0) {
@@ -1286,7 +1313,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
         const waveBaseTree = mergeTree();
         const mergeResult = await workspaceMgr.preMergeWave([...waveTouchedInstances], {
           onConflict: async ({ conflictFiles }) => {
-            if (stopped() || remainingCalls() <= verifiers.length + 1) return false;
+            if (stopped() || remainingCalls() <= reservedCalls) return false;
 
             postSystem(`临时集结区预合并遇到冲突（文件：${conflictFiles.join('、')}），唤醒协调员直接编辑化解冲突标记。`);
             const resolveStep = await executeInstanceTurn(lead, {
@@ -1318,7 +1345,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
       }
 
       // Reserve one remaining call for the coordinator after verification.
-      if (shouldVerify && verifiers.length && remainingCalls() >= verifiers.length + 1) {
+      if (shouldVerify && verifiers.length && remainingCalls() >= reservedCalls) {
         if (!await requireCleanStaging('验收前集结区已被修改：')) return;
         if (stopped()) return;
         const tree = mergeTree();
@@ -1368,7 +1395,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
             const retryCoord = await executeInstanceTurn(lead, {
               ws: workspaceMgr.stagingWorkspace(),
               task: '针对第 ' + verifyRetriesUsed + ' 轮验收驳回意见派发修补',
-              closingInstruction: '## 验收打回修补（剩余行动席调用额度：' + (availableWorkerCalls() - 1) + ' 次）\n独立验收未通过。请结合留言板中的验收意见，用 @行动席实例名 指派具体行动席修补问题（行动席工作区会自动同步当前预合并基线）。'
+              closingInstruction: '## 验收打回修补（剩余行动席调用额度：' + availableWorkerCalls(1) + ' 次）\n独立验收未通过。请结合留言板中的验收意见，用 @行动席实例名 指派具体行动席修补问题（行动席工作区会自动同步当前预合并基线）。'
             });
             if (stopped()) return;
             if (retryCoord.status !== 'done') {
@@ -1390,7 +1417,7 @@ export async function runSwarmCollaboration({ workflows, run, chat, mount, sessi
       }
 
       const lastVerificationPassed = verifiedTree !== null && verifiedTree === mergeTree();
-      const remainingWorkerCalls = Math.max(0, availableWorkerCalls() - 1);
+      const remainingWorkerCalls = availableWorkerCalls(1);
       const canDispatch = remainingWorkerCalls > 0 && hasHealthyWorkers() && (!verifiers.length || lastVerificationPassed || !verificationIssue);
       if (remainingCalls() <= 0) {
         failVerification('蜂群协作调用预算已用尽。', 'failed');

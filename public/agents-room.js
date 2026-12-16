@@ -350,8 +350,13 @@ globalThis.StarportAgentsRoom = (() => {
 
   function writeChatCompanion(chatId, companionId) {
     bindingEpochs.set(chatId, ++chatCompanionEpoch);
+    applyChatCompanion(chatId, companionId);
+  }
+
+  function applyChatCompanion(chatId, companionId) {
     if (companionId) worldMeta.chatCompanions[chatId] = companionId;
     else delete worldMeta.chatCompanions[chatId];
+    if (state.chat?.id === chatId) state.chat.boundCompanionId = companionId ?? null;
   }
 
   function syncChatCompanions(bindings, since) {
@@ -362,6 +367,16 @@ globalThis.StarportAgentsRoom = (() => {
       else delete next[id];
     }
     worldMeta.chatCompanions = next;
+    const chat = state.chat;
+    if (chat?.project_bound && !chat.options?.desk && !state.cachedChat) applyChatCompanion(chat.id, next[chat.id]);
+  }
+
+  function syncChatSnapshotBinding(chat, since) {
+    if (!chat || !Object.hasOwn(chat, 'boundCompanionId')) return;
+    const { id, boundCompanionId } = chat;
+    const previous = worldMeta.chatCompanions[id] ?? null;
+    if (bindingWrites.has(id) || bindingEpochs.get(id) > since) applyChatCompanion(id, previous);
+    else if (previous !== boundCompanionId) writeChatCompanion(id, boundCompanionId);
   }
 
   function bindChatCompanionOnServer(chatId, companionId, gearId, options) {
@@ -374,7 +389,10 @@ globalThis.StarportAgentsRoom = (() => {
       if ((result?.chatCompanions?.[chatId] ?? null) !== (companionId ?? null)) throw new Error(tr('未能绑定草稿伙伴'));
       confirmed.id = companionId;
       if (result.lastDirectGearIds && W.data) W.data.lastDirectGearIds = result.lastDirectGearIds;
-      if (state.chat?.id === chatId && result.chat && bindingWrites.get(chatId)?.job === job) Object.assign(state.chat, result.chat);
+      if (bindingWrites.get(chatId)?.job === job) {
+        if (state.chat?.id === chatId && result.chat) Object.assign(state.chat, result.chat);
+        applyChatCompanion(chatId, companionId);
+      }
       return bindingWrites.get(chatId)?.job === job;
     }).catch(error => {
       if (bindingWrites.get(chatId)?.job === job) writeChatCompanion(chatId, confirmed.id);
@@ -552,14 +570,17 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function memberStatus(c, isActiveChatCompanion = false) {
-    const runningCompId = state.run ? runningChatCompanionId() : null;
-    if (state.run && (runningCompId ? c.id === runningCompId : isActiveChatCompanion)) {
+    const chatId = state.chat?.id;
+    const run = chatId ? state.run : null;
+    const runningCompId = run ? runningChatCompanionId() : null;
+    if (run && (runningCompId ? c.id === runningCompId : isActiveChatCompanion)) {
       return { kind: 'running', text: '对话中' };
     }
-    const work = W.companionWork(c.id);
+    const runs = W.runningForChat(chatId);
+    const work = W.companionWork(c.id, runs);
     if (work?.queued) return { kind: 'queued', text: '排队中' };
     if (work) return { kind: 'running', text: '工作中', since: work.started };
-    if (W.busyCompanions().has(c.id)) return { kind: 'running', text: '工作中' };
+    if (W.busyCompanions(runs).has(c.id)) return { kind: 'running', text: '工作中' };
     const last = lastStep(c.id)?.step;
     if (last?.status === 'failed') return { kind: 'failed', text: '上次没完成' };
     if (last?.ended) return { kind: 'done', text: tr('{time} 完成', { time: W.when(last.ended) }) };
@@ -1379,7 +1400,6 @@ globalThis.StarportAgentsRoom = (() => {
     }
     const rendered = Math.round(list.getBoundingClientRect().height);
     handle?.setAttribute('aria-valuemin', min);
-    // The automatic layout may show two rows even in a very short panel.
     handle?.setAttribute('aria-valuemax', Math.max(max, rendered));
     handle?.setAttribute('aria-valuenow', Math.max(min, rendered));
   }
@@ -1501,20 +1521,25 @@ globalThis.StarportAgentsRoom = (() => {
       sidebarGearChoice?.position?.();
       if (!list || !bottom) return;
       const bounds = sidebarListBounds(panel, list);
+      const listRect = list.getBoundingClientRect();
+      const listTop = listRect.top - list.scrollTop;
+      const rows = [...list.querySelectorAll(':scope > :not(.sort-indicator)')].slice(0, 4);
+      const rowEnds = rows.map(row => row.getBoundingClientRect().bottom - listTop);
+      const fourRows = Math.ceil(rowEnds.at(-1) || 0);
+      const autoListMax = Math.max(bounds.min, Math.min(bounds.max, fourRows));
       const manual = sidebarListDrag?.height ?? sidebarListHeight;
-      let listMax;
-      if (manual !== null) {
-        listMax = Math.max(bounds.min, Math.min(bounds.max, manual));
-      } else {
-        const listRect = list.getBoundingClientRect();
-        const listTop = listRect.top - list.scrollTop;
-        const rows = [...list.querySelectorAll(':scope > :not(.sort-indicator)')].slice(0, 4);
-        const rowEnds = rows.map(row => row.getBoundingClientRect().bottom - listTop);
+      const listMax = manual === null ? autoListMax : Math.max(bounds.min, Math.min(bounds.max, manual));
+      if (!sidebarListDrag) {
+        const stage = document.getElementById('companion-portrait-stage');
+        const padBottom = parseFloat(getComputedStyle(panel).paddingBottom) || 0;
         const footerBottom = bottom.getBoundingClientRect().bottom - panel.getBoundingClientRect().top + panel.scrollTop;
-        const available = panel.clientHeight - footerBottom + listRect.height -
-          (parseFloat(getComputedStyle(panel).paddingBottom) || 0) - 2;
-        listMax = Math.max(rowEnds[Math.min(1, rowEnds.length - 1)] || 0,
-          rowEnds.findLast(end => end <= available) || 0);
+        const stageH = stage ? stage.getBoundingClientRect().height : 0;
+        // Budget for the automatic list height so manually expanding the list can scroll the panel.
+        const fixedHeight = footerBottom + padBottom - stageH - listRect.height;
+        const portraitCap = Math.max(180, Math.min(316, Math.floor(panel.clientHeight - fixedHeight - autoListMax))) + 'px';
+        if (panel.style.getPropertyValue('--companion-portrait-max') !== portraitCap) {
+          panel.style.setProperty('--companion-portrait-max', portraitCap);
+        }
       }
       setSidebarListHeight(panel, list, handle, listMax, bounds);
       if (sidebarRevealPending && !sidebarListDrag) {
@@ -1588,7 +1613,7 @@ globalThis.StarportAgentsRoom = (() => {
     if (!root || state.chat || W.status !== 'ready') return;
     const groupId = currentGroupId(), active = activeCompanion();
     const people = workbenchMembers(groupId).map(comp => [comp, readyGear(comp, groupId)]);
-    const ready = people.filter(([, gear]) => gear), pending = people.filter(([, gear]) => !gear);
+    const hasReady = people.some(([, gear]) => gear);
     const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, tr('请选择模型'), tr('创建新伙伴')]);
     if (root.dataset.signature === signature) return;
     root.dataset.signature = signature;
@@ -1611,28 +1636,19 @@ globalThis.StarportAgentsRoom = (() => {
       return el('div', { class: 'welcome-companion-card' + (selected && gear ? ' selected' : '') +
         (gear ? '' : ' pending'), 'data-companion-id': comp.id }, [select, trigger]);
     };
-    const grid = (rows, isReady = false) =>
-      el('div', { class: 'welcome-companion-grid' + (isReady ? ' ready' : '') }, rows.map(card));
-    const wasExpanded = root.querySelector('details')?.open || false;
-    root.replaceChildren(...(ready.length ? [
-      grid(ready, true),
+    const grid = el('div', { class: 'welcome-companion-grid' + (hasReady ? ' ready' : '') }, people.map(card));
+    root.replaceChildren(grid, hasReady ?
       el('div', { class: 'welcome-connection-links' }, [
-        pending.length ? el('details', { open: wasExpanded }, [
-          el('summary', { text: tr('还有 {count} 位伙伴待配档', { count: pending.length }) }), grid(pending)
-        ]) : null,
         el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'),
           onclick: () => Room.openCompanionConfig(null, {
             worldMeta, defaultProvider: active?.provider || (state.providers || []).find(p => p.installed && !p.retired)?.id || 'codex'
           }) })
-      ])
-    ] : [
-      grid(pending),
+      ]) :
       el('div', { class: 'welcome-connection-guide' }, [
         el('h2', { text: tr('连接你的第一个 AI 工具，点亮对应伙伴') }),
         el('p', { text: tr('星港复用本机已有的 Claude Code、Codex、Antigravity、Ollama 等工具，连接后自动为对应伙伴配好档位。') }),
         el('button', { type: 'button', class: 'primary-button', text: tr('检测 / 连接 AI 工具'), onclick: openConnections })
-      ])
-    ]));
+      ]));
   }
 
   function gearActionsMenu(base, selectedId, finish) {
@@ -2023,7 +2039,7 @@ globalThis.StarportAgentsRoom = (() => {
     const groupId = currentGroupId();
     const selected = selectedCollabMount(chatId)?.collabId;
     const signature = JSON.stringify([chatId, groupId, selected, W.sidebarCollabId?.(), globalThis.StarportI18n?.language,
-      W.collabMountsFor(chatId), W.collaborations(), W.data.lastCollabSeats, W.data.running,
+      W.collabMountsFor(chatId), W.collaborations(), W.data.lastCollabSeats, W.runningForChat(chatId),
       W.data.lastDirectGearIds, W.data.workbenchOrder, W.companions(), state.chat?.companionGears,
       !chatId && prefs.collabRules[collabModeKey(null, groupId)]]);
     if (panel.dataset.collabSignature === signature && panel.firstElementChild?.classList.contains('collab-section')) return;
@@ -3025,6 +3041,7 @@ globalThis.StarportAgentsRoom = (() => {
     worldMeta,
     chatCompanionEpoch: () => chatCompanionEpoch,
     syncChatCompanions,
+    syncChatSnapshotBinding,
     bindChatCompanionOnServer,
     refreshWorldMeta,
     applyWorldMetaPayload,

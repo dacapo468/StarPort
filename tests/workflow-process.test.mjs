@@ -183,9 +183,10 @@ test('ordinary calls keep levels 1, 2 and 100 visible and retain an open fold on
   fold.querySelector('.wf-call-fold-toggle').onclick();
   assert.deepEqual(visibleDepths(tree), Array.from({ length: 100 }, (_, index) => index + 1));
   const middle = fold.querySelector('.wf-call-fold-body');
-  assert.equal(middle.children.length, 97, 'expanded calls are siblings at the same indentation');
-  assert.match(f.words(middle.firstChild), /第 3 层/);
-  assert.match(f.words(middle.children.at(-1)), /第 99 层/);
+  const callRows = middle.children.filter(node => node.dataset?.callDepth);
+  assert.equal(callRows.length, 97, 'expanded calls are siblings at the same indentation');
+  assert.match(f.words(callRows[0]), /第 3 层/);
+  assert.match(f.words(callRows.at(-1)), /第 99 层/);
 
   calls.push(makeCall(101));
   tree = draw();

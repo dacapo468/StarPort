@@ -19,14 +19,14 @@
   const accessHints = { '': () => tr('无建议'), readonly: () => tr('只读'), workspace: () => tr('工作区'), full: () => tr('完全访问') };
   const actions = { delegate: () => tr('委派'), collect: () => tr('收集观点'), review: () => tr('复核') };
   const limits = {
-    maxCalls: [1, 16, 8, () => tr('调用上限')],
+    maxCalls: [1, null, 8, () => tr('调用上限')],
     maxParallel: [1, null, 4, () => tr('并发上限')],
     maxDepth: [1, 3, 2, () => tr('连线委派深度')],
     maxRetries: [0, 3, 2, () => tr('修订次数')]
   };
   const swarmLimits = {
     ...limits,
-    maxCalls: [1, 32, 16, () => tr('调用上限')],
+    maxCalls: [1, null, 16, () => tr('调用上限')],
     maxRetries: [0, 3, 1, () => tr('修订次数')]
   };
   const limitsFor = engine => engine === 'swarm' ? swarmLimits : limits;
@@ -551,7 +551,7 @@
     }
     if (engine === 'council') {
       const count = roles.filter(role => role.kind === 'panelist').length;
-      const fits = 2 * count + 1 <= policy.maxCalls;
+      const fits = BigInt(2 * count + 1) <= BigInt(policy.maxCalls);
       const peer = policy.peerReview && fits;
       const configured = ready && count >= 2 && roles.some(role => role.kind === 'synthesizer');
       return {
@@ -838,6 +838,105 @@
     });
   }
 
+  function numberField(label, attrs, min, max, onValue, hint) {
+    const unbounded = max === null;
+    const needsExactInput = raw => unbounded && typeof positiveInteger(raw) === 'string';
+    const inheritedValue = attrs.placeholder ?? '';
+    const startsExact = needsExactInput(attrs.value || inheritedValue);
+    const canEdit = input => !input.readOnly && !input.disabled;
+    let seeded = false;
+    const seedInheritedValue = ({ target: input }) => {
+      if (!canEdit(input) || input.value !== '' || !input.placeholder || input.validity.badInput) return;
+      // The native stepper reads the value after the initiating event.
+      input.value = input.placeholder;
+      seeded = true;
+      setTimeout(() => {
+        if (seeded) input.value = '';
+        seeded = false;
+      }, 0);
+    };
+    const updateValue = ({ target: input }) => {
+      if (!canEdit(input)) return;
+      seeded = false;
+      const raw = input.value;
+      const value = unbounded ? positiveInteger(raw) : Number(raw);
+      if (unbounded) {
+        input.setCustomValidity(raw !== '' && value === undefined ? tr('可输入任意正整数。') : '');
+        // Preserve exact digits once native number stepping would round them.
+        if (needsExactInput(raw || inheritedValue) && input.type === 'number' && !input.validity.badInput) {
+          input.type = 'text';
+          input.value = raw;
+        }
+      }
+      if (input.validity?.badInput) return;
+      if (raw === '') onValue(undefined);
+      else if (unbounded ? value !== undefined : Number.isInteger(value) && value >= min && value <= max) onValue(value);
+    };
+    const stepExact = (input, direction) => {
+      if (!canEdit(input)) return;
+      const value = positiveInteger(input.value || inheritedValue);
+      if (value === undefined && input.value) return;
+      const next = value === undefined ? BigInt(min) : BigInt(value) + direction;
+      if (next < min) return;
+      input.value = String(next);
+      updateValue({ target: input });
+    };
+    const insertUnrepresentable = (event, raw) => {
+      const input = event.target;
+      if (!canEdit(input) || input.type !== 'number' || !needsExactInput(raw) || Number.isFinite(Number(raw))) return;
+      event.preventDefault();
+      input.type = 'text';
+      input.value = raw;
+      updateValue(event);
+    };
+    const input = el('input', {
+      type: startsExact ? 'text' : 'number', inputmode: unbounded ? 'numeric' : null, min, max, step: 1, ...attrs,
+      onmousedown: event => {
+        if (event.button === 0 && event.target.type === 'number') seedInheritedValue(event);
+      },
+      onwheel: event => {
+        const input = event.target;
+        if (input === document.activeElement && input.type === 'number' && event.deltaY && !event.ctrlKey) {
+          seedInheritedValue(event);
+        }
+      },
+      onkeydown: event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        if (event.target.type === 'number') seedInheritedValue(event);
+        else {
+          event.preventDefault();
+          stepExact(event.target, event.key === 'ArrowUp' ? 1n : -1n);
+        }
+      },
+      onblur: event => {
+        const input = event.target;
+        if (canEdit(input) && input.type === 'text' && !needsExactInput(input.value || inheritedValue) && input.checkValidity()) {
+          input.type = 'number';
+        }
+      },
+      onbeforeinput: unbounded && (event => insertUnrepresentable(event, event.data)),
+      onpaste: unbounded && (event => insertUnrepresentable(event, event.clipboardData?.getData('text'))),
+      oninput: updateValue
+    });
+    const item = field(label, input, hint);
+    if (!unbounded || attrs.readonly) return item;
+    const arrow = (name, direction) => el('span', {
+      class: 'collab-exact-step-' + name,
+      onmousedown: event => event.preventDefault(),
+      onclick: event => {
+        event.preventDefault();
+        input.focus();
+        stepExact(input, direction);
+      }
+    });
+    const children = [...item.children];
+    children[1] = el('span', { class: 'collab-number-input' }, [input,
+      el('span', { class: 'collab-exact-stepper', 'aria-hidden': 'true' }, [arrow('up', 1n), arrow('down', -1n)])
+    ]);
+    item.replaceChildren(...children);
+    return item;
+  }
+
   function seatParallelInput(role, cap, attrs, onValue) {
     return positiveIntegerInput({
       value: String(cap), required: true,
@@ -868,15 +967,7 @@
           value: String(policy[key] ?? (inherited ? '' : fallback)),
           placeholder: inherited ? String(inherited[key] ?? fallback) : null,
         };
-        const control = max === null ? positiveIntegerInput(attrs, value => update(key, value)) : el('input', {
-          ...attrs, type: 'number', min, max, step: 1,
-          oninput: event => {
-            const raw = event.target.value, value = Number(raw);
-            if (raw === '') update(key, undefined);
-            else if (Number.isInteger(value) && value >= min && value <= max) update(key, value);
-          }
-        });
-        item = field(label(), control, policyHint(key, engine));
+        item = numberField(label(), attrs, min, max, value => update(key, value), policyHint(key, engine));
       } else if (inherited) {
         item = field(flagLabel(key, engine), selectFor([
           ['', tr('沿用模板（{value}）', { value: enabledText(inherited[key]) })],
@@ -929,9 +1020,9 @@
         };
         const drawDepth = () => {
           const depth = current ?? templateDepth;
-          depthSlot.replaceChildren(...(depth ? [field(tr('自调用深度'), positiveIntegerInput({
+          depthSlot.replaceChildren(...(depth ? [numberField(tr('自调用深度'), {
             value: String(depth), required: true, readonly: current === undefined
-          }, value => { if (value !== undefined) save(value); }))] : []));
+          }, 1, null, value => { if (value !== undefined) save(value); })] : []));
         };
         const change = value => {
           current = value;
@@ -979,7 +1070,7 @@
         reason = tr('未选独立验收');
       }
       if (key === 'peerReview' && policy.peerReview &&
-        2 * seats.filter(role => role.kind === 'panelist').length + 1 > policy.maxCalls) {
+        BigInt(2 * seats.filter(role => role.kind === 'panelist').length + 1) > BigInt(policy.maxCalls)) {
         current = enabledText(false);
         reason = tr('调用额度不足时，主持人直接综合初稿。');
       }
@@ -1138,9 +1229,9 @@
               })),
               field(tr('可见性'), selectFor(choicesOf(visibilities), role.visibility, value => { role.visibility = value; })),
               field(tr('权限建议'), selectFor(choicesOf(accessHints), role.accessHint || '', value => { role.accessHint = value; })),
-              definition.engine === 'swarm' && role.kind === 'worker' ? field(tr('单席并发上限'), positiveIntegerInput({
+              definition.engine === 'swarm' && role.kind === 'worker' ? numberField(tr('单席并发上限'), {
                 value: String(seatCap(role)), required: true
-              }, value => { if (value !== undefined) role.maxParallel = value; }), tr('可输入任意正整数。')) : null
+              }, 1, null, value => { if (value !== undefined) role.maxParallel = value; }, tr('可输入任意正整数。')) : null
             ].filter(Boolean)),
             editText(role, 'prompt', tr('位置提示词'), 6000, { required: true, multiline: true })
           ]);
@@ -1657,7 +1748,7 @@
 
   function currentRunHint(target) {
     if (!target.runningId || !target.seatVersion) return null;
-    const run = W.data?.running?.find(item => item.id === target.runningId && item.mountId === target.mountId);
+    const run = W.runningForChat(target.chatId).find(item => item.id === target.runningId && item.mountId === target.mountId);
     if (!run?.seats?.length || run.seatVersion === target.seatVersion) return null;
     return el('p', { class: 'collab-sidebar-hint',
       text: tr('本轮仍用 {names}', { names: run.seats.map(seat => seat.companionName).join(' · ') }),
@@ -1787,10 +1878,10 @@
     ]);
   }
 
-  function runningByArchitecture() {
-    const architectures = new Map(collabMounts().map(mount => [mount.id, mount.collabId]));
+  function runningByArchitecture(chatId) {
+    const architectures = new Map(collabMountsFor(chatId).map(mount => [mount.id, mount.collabId]));
     const earliest = new Map();
-    for (const run of W.data?.running || []) {
+    for (const run of W.runningForChat(chatId)) {
       const id = architectures.get(run.mountId);
       const started = Date.parse(run.started);
       if (run.kind !== 'collab' || !id || !Number.isFinite(started)) continue;
@@ -1814,7 +1905,7 @@
       el('h4', { text: tr(label) }), el('div', { class: 'sidebar-companion-actions' }, actions)
     ]);
     const configure = target => target ? openSidebarRules(collaboration(target.collabId), target) : toast(tr('当前星港后台仍是旧版本，请先重启星港'));
-    const running = runningByArchitecture();
+    const running = runningByArchitecture(chatId);
     const rows = templates.map(item => {
       const target = collabTarget(item.id, chatId, groupId);
       const active = template?.id === item.id;

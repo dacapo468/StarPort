@@ -80,6 +80,7 @@ function fixture({ language = 'zh', mounts = [], collabMounts = [], chatId = 'ch
     getAttribute(key) { return this.attrs[key]; }
     removeAttribute(key) { delete this.attrs[key]; }
     addEventListener() {}
+    setCustomValidity() {}
     dispatchEvent(event) { events.push(event.type); }
     closest(selector) {
       const match = selector.startsWith('.') ? this.classList.contains(selector.slice(1)) : this.tagName.toLowerCase() === selector;
@@ -332,9 +333,10 @@ function verifyPolicyGrid(container, index, keys, translated, mode) {
     const numeric = keys[i].startsWith('max');
     assert.ok(textOf(field).includes(label));
     const [control] = controls(field, numeric || mode === 'template' ? 'input' : 'select');
-    if (keys[i] === 'maxParallel') {
-      assert.equal(control.getAttribute('type'), 'text');
-      assert.equal(control.getAttribute('inputmode'), 'numeric');
+    if (keys[i] === 'maxParallel' || keys[i] === 'maxCalls') {
+      assert.equal(control.getAttribute('type'), 'number');
+      assert.equal(control.getAttribute('min'), '1');
+      assert.equal(control.getAttribute('step'), '1');
       assert.equal(control.getAttribute('max'), undefined);
     } else if (numeric) {
       assert.equal(control.getAttribute('type'), 'number');
@@ -460,7 +462,6 @@ for (const language of ['zh', 'en']) {
     assert.equal(metadata.children[0].textContent, translated('双语与发布'));
     const engine = labeled(dialog, translated('协作引擎'), 'select');
     const callLimit = labeled(dialog, translated('调用上限'), 'input');
-    inputValue(callLimit, '7');
     inputValue(callLimit, '17');
     for (const spec of policies) {
       const selected = builtins[spec.index].engine;
@@ -477,10 +478,10 @@ for (const language of ['zh', 'en']) {
       ]);
     }
     engine.onchange({ target: { value: 'orchestrate' } });
-    assert.equal(String(labeled(dialog, translated('调用上限'), 'input').value), '7');
+    assert.equal(String(labeled(dialog, translated('调用上限'), 'input').value), '17');
     await submit(dialog);
     const saved = f.calls.find(req => req.method === 'PATCH').body;
-    assert.equal(collabData(saved).policy.maxCalls, 7);
+    assert.equal(collabData(saved).policy.maxCalls, 17);
   });
 
   test(`import previews show only each engine's budget in ${language}`, async () => {
@@ -569,6 +570,7 @@ test('portable templates import exact concurrency, self-call depths and swarm se
   Object.assign(orchestrate.policy, { maxParallel: '0009007199254740991', maxDepth: 3,
     selfCallDepth: { [worker.id]: '000' + huge, 'other-worker': false } });
   swarm.policy.maxParallel = huge;
+  swarm.policy.maxCalls = huge;
   swarm.roles.find(role => role.kind === 'worker').maxParallel = '000' + huge;
   file.files = [{ text: async () => JSON.stringify(payload) }];
   await file.onchange();
@@ -580,6 +582,7 @@ test('portable templates import exact concurrency, self-call depths and swarm se
   assert.equal(imported.policy.maxDepth, 3);
   assert.deepEqual(imported.policy.selfCallDepth, { [worker.id]: huge, 'other-worker': false });
   assert.equal(importedSwarm.policy.maxParallel, huge);
+  assert.equal(importedSwarm.policy.maxCalls, huge);
   assert.equal(importedSwarm.roles.find(role => role.kind === 'worker').maxParallel, huge);
 });
 
@@ -819,7 +822,7 @@ test('mounted seats surface blockers and allow tuning during a run', async () =>
   assert.equal(withClass(section, 'collab-architecture-in-use').length, 0);
   assert.equal(withClass(section, 'collab-current-status').length, 0);
   mount.runningId = 'run';
-  f.data.running.push({ id: 'run', mountId: mount.id, kind: 'collab', started: new Date().toISOString() });
+  f.data.running.push({ id: 'run', chatId: mount.chatId, mountId: mount.id, kind: 'collab', started: new Date().toISOString() });
   section = f.W.collabSection('chat', 'room');
   const row = withClass(section, 'collab-architecture-row').find(node => node.dataset.collabId === collabId);
   const select = withClass(row, 'collab-architecture-select')[0];
@@ -1965,7 +1968,7 @@ test('swarm seatParallel controls save draft preferences, PATCH/POST mount paylo
   f.W.openCollabMount({ chatId: 'chat', mountId: 'cm_swarm' });
   assert.ok(withClass(f.dialog(), 'collab-dialog-parallel').every(node => !node.disabled));
 
-  // 3. Template editor clamps swarm limits and strips maxParallel when switching to orchestrate
+  // 3. Switching to orchestrate preserves unbounded limits and removes the per-seat cap
   f.W.openCollabEditor(builtins[2]);
   dialog = f.dialog();
   assert.equal(labeled(dialog, '单席并发上限', 'input').value, '3');
@@ -1978,7 +1981,7 @@ test('swarm seatParallel controls save draft preferences, PATCH/POST mount paylo
   inputValue(labeled(addedRole, '位置提示词', 'textarea'), '独立执行');
   labeled(dialog, '协作引擎', 'select').onchange({ target: { value: 'orchestrate' } });
   assert.equal(labeled(dialog, '单席并发上限', 'input'), undefined);
-  assert.equal(String(labeled(dialog, '调用上限', 'input').value), '16');
+  assert.equal(String(labeled(dialog, '调用上限', 'input').value), '24');
   assert.equal(String(labeled(dialog, '并发上限', 'input').value), '9007199254740993');
   await submit(dialog);
   const patchedTemplate = f.calls.filter(req => req.method === 'PATCH').at(-1).body;

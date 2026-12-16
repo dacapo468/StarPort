@@ -586,7 +586,7 @@ test('companion calls: the global switch and caller choose targets; calls run at
       (prompts[who]||=[]).push(full);tools[who]=contextTools?.definitions.map(d=>d.name)||[];
       if(prompt.includes('慢任务')){await new Promise(resolve=>signal.aborted?resolve():signal.addEventListener('abort',resolve));throw Object.assign(Error('已停止'),{canceled:true});}
       if(prompt.includes('让乙找丙')){const {callId}=await contextTools.call('starport_companion_call',{companion:'丙',task:'丙来复核'});return reply(emit,'我负责：转交\n丙的结论：'+(await collect(contextTools,callId)).output);}
-      if(prompt==='丙来复核')await assert.rejects(contextTools.call('starport_companion_call',{companion:'乙',task:'试图回调'}),/不能调用「乙」。当前可调用的伙伴：丙/);
+      if(prompt==='丙来复核')await assert.rejects(contextTools.call('starport_companion_call',{companion:'乙',task:'试图回调'}),/不能调用「乙」。当前可调用的伙伴：甲、丙/);
       if(who==='甲'){
         const proposal={kind:'preference',title:'调用越权提议',content:'模型内部算数要求',evidence:'请甲算一下'};
         await assert.rejects(contextTools.call('starport_memory_propose',proposal),/星港工具参数无效/);
@@ -606,20 +606,17 @@ test('companion calls: the global switch and caller choose targets; calls run at
   const caller=workflows.createCompanion({name:'调用方',provider:'claude'},{id:'caller'});
   store.setSetting('world.chatCompanions',{[chat.id]:caller.id});
   assert.equal(workflows.settings().companionCallsEnabled,true);
-  assert.deepEqual(workflows.callGrant(chat).callees.map(c=>c.id),['a','b','c','caller']);
+  assert.equal(workflows.callGrant(chat),null);
+  assert.deepEqual(workflows.callGrant(chat,{requestText:'请调用伙伴'}).callees.map(c=>c.id),['a','b','c','caller']);
   workflows.saveSettings({companionCallsEnabled:false});
   await ask('你好');assert.ok(!tools.main.includes('starport_companion_call'));
-  assert.throws(()=>workflows.updateCompanion(caller.id,{callTargets:['outsider']}),/可调用的伙伴不存在/);
-  workflows.updateCompanion(caller.id,{callTargets:['a','c']});
-  workflows.updateCompanion('a',{callTargets:[]});
-  workflows.updateCompanion('b',{callTargets:['c']});
-  workflows.updateCompanion('c',{callTargets:['b','c']});
+  assert.throws(()=>workflows.saveSettings({companionCallAllowlist:{outsider:['unknown']}}),/不存在的伙伴或档位/);
+  const allowlist=Object.fromEntries(['a','c'].map(id=>[id,workflows.companion(id).gears.map(gear=>gear.id)]));
+  workflows.saveSettings({companionCallAllowlist:allowlist});
   assert.equal(workflows.callGrant(chat),null);
-  workflows.saveSettings({companionCallsEnabled:true});
+  workflows.saveSettings({companionCallMode:'auto'});
   assert.deepEqual(workflows.callGrant(chat).callees.map(c=>c.id),['a','c']);
-  assert.deepEqual(workflows.companion(caller.id).callTargets,['a','c']);
-  assert.equal(workflows.callGrant(chat,{companionId:'a'}),null);
-  assert.deepEqual(workflows.callGrant(chat,{companionId:'b'}).callees.map(c=>c.id),['c']);
+  assert.deepEqual(workflows.callGrant(chat,{companionId:'b'}).callees.map(c=>c.id),['a','c']);
 
   const answer=await ask('请甲算一下');
   assert.ok(tools.main.includes('starport_companion_call')&&tools.main.includes('starport_companion_wait'));
@@ -628,7 +625,8 @@ test('companion calls: the global switch and caller choose targets; calls run at
   assert.match(prompts['甲'][0],/## 调用方 交给你的任务\n算一下 6×7/);assert.match(prompts['甲'][0],/用户：请甲算一下/,'the callee sees the conversation so far');
   assert.match(prompts['甲'][0],/交办的内部任务，不是用户原话/);
   assert.doesNotMatch(prompts['甲'][0],/星港候选记忆约定/);
-  assert.deepEqual(tools['甲'],['starport_memory_search','starport_memory_read','starport_history_search','starport_history_read']);
+  assert.ok(tools['甲'].includes('starport_companion_call'));
+  assert.ok(!tools['甲'].includes('starport_collaboration_run'));
   assert.deepEqual(store.memory.list({view:'candidate'}).items,[]);
   const deskOf=card=>store.chat(card.steps[0].deskChatId);
   assert.equal(deskOf(cards()[0]).options.desk.call,true,'a fresh desk, not 甲\'s persistent one');
@@ -662,6 +660,7 @@ test('companion calls: the global switch and caller choose targets; calls run at
 test('multi-mention turns block companion calls while preserving the attended native session',{timeout:30000},async t=>{
   const dataDir=mkdtempSync(join(tmpdir(),'hub-direct-call-boundary-'));
   const callNames=['starport_companion_call','starport_companion_wait'];
+  const architectureNames=['starport_collaboration_list','starport_collaboration_run'];
   const seen=[];
   let round='warmup',release=()=>{};
   let barrier=Promise.resolve();
@@ -671,8 +670,8 @@ test('multi-mention turns block companion calls while preserving the attended na
     const entry={round,who,prompt,toolInstructions,session,names:contextTools?.definitions.map(d=>d.name),mcp:contextMcp?.toolNames};
     seen.push(entry);
     if(round.startsWith('multi')){
-      const args=[{companion:who==='主模型'?'丙':who,task:'这次调用应被拒绝'},{callId:'missing'}];
-      entry.rejected=await Promise.all(callNames.map(async (name,i)=>{
+      const args=[{companion:who==='主模型'?'丙':who,task:'这次调用应被拒绝'},{callId:'missing'},{},{collabId:'builtin_review',task:'拒绝启动'}];
+      entry.rejected=await Promise.all([...callNames,...architectureNames].map(async (name,i)=>{
         let native;
         try{await contextTools.call(name,args[i]);}catch(error){native=error.message;}
         const response=await fetch(contextEnv.STARPORT_CONTEXT_URL,{
@@ -700,9 +699,7 @@ test('multi-mention turns block companion calls while preserving the attended na
     workflows.createCompanion({name,provider:'zcode'},{id});
     workflows.addMember(room.id,id);
   }
-  workflows.updateCompanion('a',{callTargets:['a','b']});
-  workflows.updateCompanion('b',{callTargets:['b','c']});
-  workflows.updateCompanion('c',{callTargets:[]});
+  workflows.saveSettings({companionCallMode:'auto'});
   const chat=store.newChat({group_id:room.id,provider:'zcode',workspace:dataDir});
   const receipt=id=>store.messageById(chat.id,id);
   const settled=()=>!workflows.runs.size&&!runner.active.size;
@@ -719,7 +716,7 @@ test('multi-mention turns block companion calls while preserving the attended na
     assert.equal(receipt(turn.assistant.id).status,'complete');
   };
   const hasCalls=({names,mcp,toolInstructions})=>{
-    for(const name of callNames){
+    for(const name of [...callNames,...architectureNames]){
       assert.ok(names.includes(name));
       assert.ok(mcp.includes(name));
       assert.ok(toolInstructions.includes(name));
@@ -732,8 +729,8 @@ test('multi-mention turns block companion calls while preserving the attended na
   assert.equal(seen.length,3);
   seen.forEach(hasCalls);
   const savedSession=who=>who==='主模型'?store.session(chat.id,'zcode'):store.session(who==='甲'?aDesk:bDesk,'zcode');
-  assert.match(savedSession('甲').fingerprint,/:calls=a,b$/);
-  assert.match(savedSession('乙').fingerprint,/:calls=b,c$/);
+  assert.match(savedSession('甲').fingerprint,/:calls=a,b,c$/);
+  assert.match(savedSession('乙').fingerprint,/:calls=a,b,c$/);
   assert.match(savedSession('主模型').fingerprint,/:calls=a,b,c$/);
   assert.equal(workflows.callGrant(chat,{disableCompanionCalls:true}),null);
   assert.equal(workflows.callGrant(store.chat(aDesk),{disableCompanionCalls:true}),null);
@@ -785,7 +782,7 @@ test('multi-mention turns block companion calls while preserving the attended na
     assert.equal(entry.session,entry.who==='主模型'?'native-direct-2':undefined);
     assert.equal(entry.collected,'丙 的回复');
   }
-  assert.match(savedSession('乙').fingerprint,/:calls=b,c$/);
+  assert.match(savedSession('乙').fingerprint,/:calls=a,b,c(?:,default_glm)?$/);
   assert.match(savedSession('主模型').fingerprint,/:calls=a,b,c$/);
 
   round='long';

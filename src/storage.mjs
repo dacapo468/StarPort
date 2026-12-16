@@ -957,7 +957,7 @@ export class Store {
     const assignedLegacyProjects=[...new Set([...this.setting('workbench.migratedLegacySources',[]),...this.setting('workbench.legacyClaimed',[])])].filter(id=>legacyIds.has(id));
     const chats=listed.chats.map(({group_id,...chat})=>({...chat,folder_mode:chat.follow_project?'inherit':'override',extra_folders:chat.workspaces.filter(path=>this._normFolderKey(path)!==this._normFolderKey(chat.workspace))}));
     return {format:'harness-hub',version:4,exported:new Date().toISOString(),projects:listed.projects.map(({group_id,...p})=>p),chats,...exportWorkbench(this),assignedLegacyProjects,attachments,messages,
-      planetLayoutArchive:this.exportPlanetLayoutArchive(),sharedMemory:this.memory.export(),contextInstructions:this.instructions.export(),historyImports:this.db.prepare('SELECT * FROM history_imports').all().filter(row=>visible.has(row.chat_id)),queuedMessages:this.db.prepare('SELECT * FROM queued_messages ORDER BY rowid').all().filter(row=>visible.has(row.chat_id)).map(row=>this.queue.decode(row))};
+      planetLayoutArchive:this.exportPlanetLayoutArchive(),sharedMemory:this.memory.export(),contextInstructions:this.instructions.export(),historyImports:this.db.prepare('SELECT * FROM history_imports').all().filter(row=>visible.has(row.chat_id)),queuedMessages:this.db.prepare('SELECT * FROM queued_messages ORDER BY position,rowid').all().filter(row=>visible.has(row.chat_id)).map(row=>this.queue.decode(row))};
     });
   }
   import(data,attachments) {

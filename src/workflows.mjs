@@ -17,6 +17,7 @@ import { providerDefinition, validateOptions } from './providers.mjs';
 import { isCustomAcpProviderId, isProviderId } from './provider-ids.mjs';
 import { registeredProviderIds, isRegisteredProvider, requireRegisteredProvider } from './custom-acp.mjs';
 import { intersectCompanionPermissions } from './provider-preferences.mjs';
+import { writeAntigravitySandbox } from './adapters/antigravity-startup.mjs';
 import { redact } from './process.mjs';
 import { splitTrace } from './message-trace.mjs';
 import { userFolders } from './folders.mjs';
@@ -33,7 +34,8 @@ import { ensureSchema } from './workflows/schema.mjs';
 import { clearLegacyCompanionRoles, migrateBrowserData, renameDefaultHunyuan } from './workflows/migrate.mjs';
 import { handleWorkflowRoutes } from './workflows/routes.mjs';
 import { CollaborationStore } from './workflows/collab-store.mjs';
-import { collaborationCallRestriction, collaborationCallees, recordAbandonedCall, runCollaboration } from './workflows/collab-run.mjs';
+import { collaborationCallRestriction, collaborationCallees, prepareCollaboration, recordAbandonedCall, runCollaboration } from './workflows/collab-run.mjs';
+import { CALL_MODES, gearAllowed, readCallPolicy, requestsCollaboration, validateCallAllowlist } from './workflows/call-policy.mjs';
 import { collaborationPrompt, hidesConversation, isBlindReviewer } from './workflows/collab.mjs';
 import { cleanupOrphanSwarmWorktrees } from './workflows/swarm-worktree.mjs';
 
@@ -62,9 +64,10 @@ export const DEFAULT_NEW_ROOM_COMPANIONS=Object.freeze([
 
 export class Workflows {
   // examRoot is where exam folders go; by default StarPortExams on the user's desktop.
-  constructor({store,runner,broadcast=()=>{},dataDir,registry=null,defaultWorkspace='',examRoot=null,recoverOnInit=true,clockFactory=options=>new CompanionClock(options)}){
+  constructor({store,runner,broadcast=()=>{},dataDir,registry=null,antigravitySettingsFile,defaultWorkspace='',examRoot=null,recoverOnInit=true,clockFactory=options=>new CompanionClock(options)}){
     this.store=store;this.db=store.db;this.runner=runner;this.broadcastRaw=broadcast;this.registry=registry;this.defaultWorkspace=defaultWorkspace;this.clockFactory=clockFactory;
     this.dataDir=dataDir;this.examRoot=examRoot;this.starting=new Set();this.deletingProjects=new Set();
+    this.antigravitySettingsFile=antigravitySettingsFile;
     this.runs=new Map();this.collabCalls=new Map();this.deskQueues=new Map();this.pendingFinishes=new Set();this.finishRetryTimer=null;
     this.ledger=new Ledger({db:this.db,store,root:join(dataDir,'ledgers'),mount:id=>this.mount(id),companionName:id=>this.companion(id)?.name});
     ensureSchema(this.db);
@@ -79,6 +82,9 @@ export class Workflows {
     this.collaborationStore=new CollaborationStore(this);
     retireDefaultOllama(this.db, dataDir);
     withTx(this.db,()=>migrateBuiltinGears(store));
+    const savedCalls=store.setting('workflows.settings')||{};
+    if(!Object.hasOwn(savedCalls,'companionCallAllowlist'))
+      store.setSetting('workflows.settings',{...savedCalls,...readCallPolicy(savedCalls,this.companions())});
     clearLegacyCompanionRoles(this.db);
     renameDefaultHunyuan(this.db);
     this.migrateProjectCompanionScopes();
@@ -339,9 +345,26 @@ export class Workflows {
     if (defaultBondPersonality !== 'gentle') companion.defaultBondPersonality = defaultBondPersonality;
     return companion;
   }
-  syncProviderPermissions(provider,raw,{applyToChats=true,partial=false,quiet=false}={}){
+  withProviderPermissions(fn){
+    let sandbox,restore;
+    try{
+      return withTx(this.db,()=>{
+        const result=fn(enabled=>{sandbox=enabled;});
+        if(this.antigravitySettingsFile&&typeof sandbox==='boolean')
+          restore=writeAntigravitySandbox(this.antigravitySettingsFile,sandbox);
+        return result;
+      });
+    }catch(error){
+      if(restore)restore();
+      throw error;
+    }
+  }
+  syncProviderPermissions(provider,raw,{applyToChats=true,partial=false,quiet=false,setNativeSandbox}={}){
+    const sandboxEdit=provider==='antigravity'&&Object.hasOwn(raw,'sandbox');
+    if(sandboxEdit&&typeof raw.sandbox!=='boolean')throw fail('终端沙箱设置必须是布尔值。');
     let roomsChanged=false;
-    const saved=withTx(this.db,()=>{
+    const transact=setNativeSandbox?fn=>withTx(this.db,()=>fn(setNativeSandbox)):fn=>this.withProviderPermissions(fn);
+    const saved=transact(setSandbox=>{
       const preferences=this.runner.preferences;
       const selection=preferences.remember(provider,partial?{...preferences.all()[provider],...raw}:raw);
       if(!Object.keys(selection).length)return selection;
@@ -365,6 +388,22 @@ export class Workflows {
         saveCompanion.run(JSON.stringify({...data,options}),row.id);
       }
       roomsChanged=this.clearRoomPermissionOverrides(provider,partial?Object.keys(patch):null);
+      if(sandboxEdit){
+        setSandbox(patch.sandbox);
+        // A migrated workspace override must follow an explicit global sandbox edit.
+        // Read-only ceilings still protect the conversation, including across providers.
+        const ceilings=this.db.prepare(`SELECT chat_id,companion_id,config FROM chat_companion_permission_ceilings
+          WHERE json_extract(config,'$.permissionProvider')=?`).all(provider);
+        const inherit=this.db.prepare('UPDATE chat_companion_permission_ceilings SET config=? WHERE chat_id=? AND companion_id=?');
+        for(const row of ceilings){
+          const config=JSON.parse(row.config);
+          if(isReadOnlyRoomConfig(config,provider))continue;
+          const options=config.options??companionOptions(provider,null,config.access);
+          if(!Object.hasOwn(options,'sandbox'))continue;
+          delete options.sandbox;
+          inherit.run(JSON.stringify({...config,options}),row.chat_id,row.companion_id);
+        }
+      }
       const path='$.'+provider;
       this.db.prepare(`UPDATE chats SET options=json_set(options,?,json_patch(json_extract(options,?),?))
         WHERE json_type(options,?)='object' AND json_type(options,'$.desk') IS NULL`)
@@ -379,7 +418,11 @@ export class Workflows {
         if(effective?.provider!==provider)continue;
         const roomOptions=this.deskOptionsFor(effective);
         const options={...roomOptions,...intersectCompanionPermissions(provider,validateOptions(provider,chat.options[provider]),roomOptions)};
-        const keys=new Set([...Object.keys(patch),'permissionMode','sandbox','mode']);
+        const keys=new Set(Object.keys(patch));
+        if(sandboxEdit&&partial){
+          const ceiling=this.chatPermissionCeiling(chatId,id,provider);
+          if(ceiling)options.sandbox=options.sandbox||ceiling.sandbox;
+        }else for(const key of ['permissionMode','sandbox','mode'])keys.add(key);
         update.run(path,path,JSON.stringify(Object.fromEntries([...keys].filter(key=>Object.hasOwn(options,key)).map(key=>[key,options[key]]))),chatId);
       }
       return selection;
@@ -658,7 +701,7 @@ export class Workflows {
       provider,
       model:tuning.model||'',
       effort:tuning.effort||'',
-      gearName,rawOptions:options,
+      gearId:preset?.id||inherited?.id||null,gearName,rawOptions:options,
       service:provider==='deepseek'?tuning.service||'':'',
       access:eff.access,
       options
@@ -754,19 +797,19 @@ export class Workflows {
     const status=this.registry?.cache?.get(provider)?.value;
     return !status||(!status.retired&&status.status!=='missing'&&status.status!=='check-failed'&&!status.temporarilyUnavailable&&status.loggedIn!==false);
   }
-  callableCompanions(callerId,{chain=[],companions=this.companions()}={}){
-    const caller=companions.find(companion=>companion.id===callerId);
-    if(callerId&&!caller)return [];
-    return companions.filter(companion=>(companion.id===callerId||!chain.includes(companion.id))&&
-      (!Array.isArray(caller?.callTargets)||caller.callTargets.includes(companion.id))&&
-      companion.gears.some(gear=>this.callProviderReady(gear.provider||companion.provider)));
+  callableCompanions(callerId,{chain=[],companions=this.companions(),allowlist=this.settings().companionCallAllowlist}={}){
+    if(callerId&&!companions.some(companion=>companion.id===callerId))return [];
+    return companions.filter(companion=>companion.id===callerId||!chain.includes(companion.id))
+      .map(companion=>({...companion,gears:companion.gears.filter(gear=>
+        gearAllowed(allowlist,companion.id,gear.id)&&this.callProviderReady(gear.provider||companion.provider))}))
+      .filter(companion=>companion.gears.length);
   }
   companionCallSettings(companions){
-    const ready=this.callableCompanions(null,{companions});
+    const ready=this.callableCompanions(null,{companions,allowlist:null});
     return {
       readyIds:ready.map(companion=>companion.id),
       customIds:companions.filter(companion=>Array.isArray(companion.callTargets)).map(companion=>companion.id),
-      hasTargets:ready.some(companion=>this.callableCompanions(companion.id,{companions}).length>0)
+      hasTargets:this.callableCompanions(null,{companions}).length>0
     };
   }
   validateCallTargets(id,raw){
@@ -775,14 +818,31 @@ export class Workflows {
   }
   settings(){
     const saved=this.store.setting('workflows.settings',null)||{};
-    return {planners:[],companionCallsEnabled:saved.companionCallsEnabled!==false,...companionLimits(saved)};
+    const policy=readCallPolicy(saved,Object.hasOwn(saved,'companionCallAllowlist')?[]:this.companions());
+    return {planners:[],companionCallsEnabled:policy.companionCallMode!=='architecture',...policy,...companionLimits(saved)};
   }
   saveSettings(raw={}){
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))throw fail('多伙伴调度设置无效');
     const previous=this.settings();
     if(Object.hasOwn(raw,'companionCallsEnabled')&&typeof raw.companionCallsEnabled!=='boolean')throw fail('伙伴互调开关无效');
+    const mode=Object.hasOwn(raw,'companionCallMode')?raw.companionCallMode:
+      raw.companionCallsEnabled===undefined?previous.companionCallMode:raw.companionCallsEnabled?'explicit':'architecture';
+    if(!CALL_MODES.includes(mode))throw fail('伙伴协作模式无效');
+    const allowlist=Object.hasOwn(raw,'companionCallAllowlist')?
+      validateCallAllowlist(raw.companionCallAllowlist,id=>this.companion(id)):previous.companionCallAllowlist;
     const limits=validateCompanionLimits(raw,previous);
-    this.store.setSetting('workflows.settings',{planners:[],companionCallsEnabled:raw.companionCallsEnabled??previous.companionCallsEnabled,...limits});this.broadcast('settings');
+    this.store.setSetting('workflows.settings',{planners:[],companionCallMode:mode,companionCallAllowlist:allowlist,...limits});this.broadcast('settings');
     return this.settings();
+  }
+  pruneCallGears(companionId,gears){
+    const saved=this.store.setting('workflows.settings')||{},allowlist=saved.companionCallAllowlist;
+    if(!allowlist||!Object.hasOwn(allowlist,companionId)||!Array.isArray(allowlist[companionId]))return;
+    const allowed=allowlist[companionId].filter(id=>gears.some(gear=>gear.id===id));
+    if(allowed.length===allowlist[companionId].length)return;
+    const next={...allowlist};
+    if(allowed.length)next[companionId]=allowed;
+    else delete next[companionId];
+    this.store.setSetting('workflows.settings',{...saved,companionCallAllowlist:next});
   }
   // Minutes a desk may run, or 0 when the user has not turned the step limit on.
   stepMinutes(){const limits=this.settings();return limits.stepLimitEnabled?limits.stepMinutes:0;}
@@ -904,7 +964,7 @@ export class Workflows {
     this.broadcast('companions');return this.companion(cid);
   }
   updateCompanion(id,raw){
-    const {roomsChanged,keepsakesChanged}=withTx(this.db,()=>{
+    const {roomsChanged,keepsakesChanged}=this.withProviderPermissions(setNativeSandbox=>{
       const old=this.companion(id);if(!old)throw fail('伙伴不存在',404);
       const tuning={model:old.model||'',effort:old.effort||'',service:old.service||''};
       if((Object.hasOwn(raw,'expectedProvider')&&old.provider!==raw.expectedProvider)||
@@ -930,6 +990,7 @@ export class Workflows {
       this.db.prepare('UPDATE companions SET data=?,updated=? WHERE id=?').run(JSON.stringify(data),now(),id);
       const nextById=new Map((data.gears||[]).map(gear=>[gear.id,gear]));
       const removedIds=new Set((old.gears||[]).map(gear=>gear.id).filter(gid=>!nextById.has(gid)));
+      if(removedIds.size)this.pruneCallGears(id,data.gears);
       const changedProviderGears=new Set((old.gears||[]).filter(gear=>{
         const nextGear=nextById.get(gear.id);
         return nextGear&&(gear.provider||old.provider)!==(nextGear.provider||data.provider);
@@ -948,7 +1009,7 @@ export class Workflows {
           !fields.some(field=>field.key===key)&&!(gear.provider==='codex'&&key==='sandbox'&&Object.hasOwn(changes,'permissionMode')))){
           throw fail('供应商权限设置无效');
         }
-        this.syncProviderPermissions(gear.provider,changes,{partial:true,quiet:true});
+        this.syncProviderPermissions(gear.provider,changes,{partial:true,quiet:true,setNativeSandbox});
       }
       return {roomsChanged:roomsChanged||!!raw.permissionEdit,keepsakesChanged:this.intimacy?.syncKeepsakeUnlocksTx({...data,id})};
     });
@@ -1053,6 +1114,7 @@ export class Workflows {
         this.store.setSetting('world.deletedDefaultCompanions',[...deleted]);
       }
       this.db.prepare('DELETE FROM companions WHERE id=?').run(id);
+      this.pruneCallGears(id,[]);
       const prune=this.db.prepare('UPDATE companions SET data=json_set(data,\'$.callTargets\',json(?)),updated=? WHERE id=?');
       for(const row of this.db.prepare("SELECT id,data FROM companions WHERE json_type(data,'$.callTargets')='array'").all()){
         const {callTargets}=JSON.parse(row.data);
@@ -1289,7 +1351,7 @@ export class Workflows {
         this.saveCard(run);
       }
       // Drafts waiting behind a stopped run wait for the user instead of starting on their own.
-      if(run.card.details.workflowRun.kind!=='call'){
+      if(run.card.details.workflowRun.kind!=='call'&&!run.collab?.modelGrant){
         this.store.queue.hold(run.chatId,'当前任务已停止，请确认后继续发送。');
         this.broadcastRaw('message',this.runner.packet(run.chatId));
       }
@@ -1365,7 +1427,7 @@ export class Workflows {
     }catch(error){console.warn(redact(error.message));}
     // Inspect the queue before dispatch can consume its head. Failed runs
     // hold the remaining drafts for a manual decision.
-    if(!this.closing&&result.kind!=='call'){
+    if(!this.closing&&result.kind!=='call'&&!run.collab?.modelGrant){
       const failed=['failed','verify-failed','needs-attention'].includes(result.status);
       if(failed){
         try{
@@ -1545,7 +1607,7 @@ export class Workflows {
   // Who calls from this chat, and whom it may call. A desk calls as its companion, for the
   // conversation it works for; exam seats and Starport's own desks (planners, summaries) never
   // call. A companion may call itself, but cannot call back into another ancestor.
-  callGrant(chat,{chain=[],disableCompanionCalls=false,companionId=this.runner.replyCompanion?.(chat,{})?.id??null,options}={}){
+  callGrant(chat,{disableCompanionCalls=false,companionId=this.runner.replyCompanion?.(chat,{})?.id??null,options,requestText='',userMessageId=null}={}){
     if(!chat||disableCompanionCalls)return null;
     const desk=chat?.options?.desk;
     if(desk?.collabRunId){
@@ -1557,7 +1619,12 @@ export class Workflows {
       if(!parent||!seat||seat.companionId!==desk.companionId||!this.companion(seat.companionId))return null;
       // A live call owns its ancestry. Ignore supplied chain metadata for collaboration desks.
       const path=owner.chain??[seat.role.id];
-      const callees=collaborationCallees(session,path).filter(callee=>this.companion(callee.id));
+      const callees=collaborationCallees(session,path).filter(callee=>{
+        if(!this.companion(callee.id))return false;
+        if(!session.modelGrant)return true;
+        try{this.assertModelCollabSeat(session.modelGrant,session.seats.get(callee.roleId));return true;}
+        catch(error){if(error.status===409)return false;throw error;}
+      });
       if(!callees.length)return null;
       const callerOptions=options??validateOptions(chat.provider,chat.options?.[chat.provider]);
       return {chat:parent,callerId:seat.companionId,callerName:seat.spec.name,callerRoleId:seat.role.id,callerRoleName:seat.role.name,callerGearName:seat.spec.gearName,
@@ -1565,27 +1632,92 @@ export class Workflows {
     }
     if(desk&&(!desk.companionId||desk.exam||desk.isolated||desk.mountId))return null;
     const parent=desk?this.store.chat(desk.parentChatId):chat;
-    if(!parent||chain.length>=CALL_DEPTH||!this.settings().companionCallsEnabled)return null;
-    const callerId=desk?desk.companionId:companionId,caller=this.companion(callerId);
-    const callees=this.callableCompanions(callerId,{chain});
     const owner=this.runs.get(desk?.runId);
-    const parentCallId=desk?.call&&owner?.desks.has(chat.id)?owner.id:null;
-    return callees.length?{chat:parent,callerId,callerName:caller?.name||'当前对话的伙伴',
-      chain:[...chain,callerId],parentCallId,workId:desk?.workId||owner?.workId||this.runner.active.get(chat.id)?.workId,
+    const parentCall=desk?.call&&owner?.desks.has(chat.id)?owner:null;
+    if(desk?.call&&(!parentCall||parentCall.stopped))return null;
+    const chain=parentCall?.callChain||[];
+    const {companionCallMode:mode,companionCallAllowlist:allowlist}=this.settings();
+    if(!parent||chain.length>=CALL_DEPTH||mode==='architecture')return null;
+    const callerId=desk?desk.companionId:companionId;
+    const companions=this.companions();
+    const caller=companions.find(person=>person.id===callerId);
+    const callees=this.callableCompanions(callerId,{chain,companions,allowlist});
+    if(!callees.length)return null;
+    const explicit=parentCall?parentCall.callExplicit:!!requestText&&requestsCollaboration(requestText,[
+      ...callees.filter(person=>person.id!==callerId).flatMap(person=>[person.name,...person.gears.map(gear=>gear.name)]),
+      ...this.collaborationStore.list().flatMap(template=>[template.name,template.nameEn])
+    ]);
+    if(!this.callModePermits(explicit,mode))return null;
+    return {chat:parent,callerId,callerName:caller?.name||'当前对话的伙伴',
+      chain:[...chain,callerId],parentCallId:parentCall?.id||null,
+      explicit,userMessageId,mode,canRunCollaboration:!parentCall,
+      workId:desk?.workId||owner?.workId||this.runner.active.get(chat.id)?.workId,
       callerRuntime:{provider:chat.provider,access:caller?.access,options:options??validateOptions(chat.provider,chat.options?.[chat.provider])},
-      callees:callees.map(({id,name,avatar,role,gears})=>({id,name,avatar,role,gears:gears.map(({id,name})=>({id,name}))}))}:null;
+      callees:callees.map(({id,name,avatar,role,gears})=>({id,name,avatar,role,gears:gears.map(({id,name})=>({id,name}))}))};
+  }
+  callModePermits(explicit,mode=this.settings().companionCallMode){
+    return mode==='auto'||mode==='explicit'&&explicit===true;
+  }
+  assertModelCollabSeat(grant,{companionId,spec,role}){
+    const settings=this.settings(),person=this.companion(companionId);
+    if(!this.callModePermits(grant.explicit)||!person?.gears.some(gear=>gear.id===spec.gearId)||
+      !gearAllowed(settings.companionCallAllowlist,companionId,spec.gearId)||!this.callProviderReady(spec.provider))
+      throw fail(`「${role.name}」的档位无法用于伙伴发起的协作，请检查名单、档位和工具状态`,409);
   }
   callSpec(chat,callee,gear=null){
     const companion=this.companion(callee.id);
-    const tuning=gear||this.workbenchGear(companion,chat);
-    if(!tuning||!this.callProviderReady(tuning.provider||companion.provider))throw fail('该档位尚未就绪，请指定已就绪的档位');
+    const preferred=this.workbenchGear(companion,chat);
+    const tuning=gear||callee.gears.find(item=>item.id===preferred?.id)||callee.gears[0];
+    if(!tuning)throw fail('该档位尚未就绪，请指定已就绪的档位');
     return this.snapshotSpec(callee.id,{mode:'preset',gearId:tuning.id},chat);
   }
   // One caller's turn: the calls it hands out, which it collects with wait. When the turn ends,
   // whatever it never collected is stopped.
   callSession(grant){
-    const calls=new Map(),collected=new Set();let count=0,closed=false;
-    return {callees:grant.callees,collab:!!grant.collabRoot,
+    const calls=new Map(),collected=new Set();let count=0,closed=false,launching=false,collaborationLaunch=null;
+    const assertActive=()=>{
+      if(closed||!this.store.chat(grant.chat.id)||!this.callModePermits(grant.explicit))throw fail('本轮没有伙伴调用权限',409);
+    };
+    const checkBudget=()=>{
+      if(count>=CALL_LIMIT)throw fail(`这一轮最多调用 ${CALL_LIMIT} 次伙伴`);
+      if([...calls.values()].filter(call=>this.runs.has(call.run.id)).length+Number(launching)>=CALL_PARALLEL)
+        throw fail(`同时最多 ${CALL_PARALLEL} 个调用在进行，先取回已有的结果`);
+    };
+    const modelGrant={...grant,assertActive};
+    const collaboration=grant.canRunCollaboration?{
+      list:()=>{
+        assertActive();
+        const architectures=[];
+        for(const {id} of this.collaborationStore.list()){
+          let selection;
+          try{selection=prepareCollaboration(this,grant.chat.id,{collabId:id,modelGrant});}
+          catch(error){if(error.status>=400&&error.status<500)continue;throw error;}
+          const {template,seats}=selection;
+          architectures.push({id,name:template.name,description:template.description,engine:template.engine,
+            seats:[...seats.values()].map(({role,companionId,spec})=>({roleId:role.id,role:role.name,
+              companionId,companion:spec.name,gearId:spec.gearId,gear:spec.gearName}))});
+        }
+        return {architectures};
+      },
+      start:async({collabId,task}={})=>{
+        assertActive();checkBudget();
+        if(typeof collabId!=='string'||!collabId||typeof task!=='string'||!task.trim()||task.length>20000)
+          throw fail('请指定协作架构 ID 和 1–20000 字符的任务');
+        if(launching||[...calls.values()].some(call=>call.architecture&&this.runs.has(call.run.id)))
+          throw fail('请先取回当前协作架构的结果',409);
+        launching=true;count++;
+        const launch=runCollaboration(this,grant.chat.id,{collabId,text:task,workId:grant.workId},undefined,modelGrant)
+          .then(run=>{
+            const {id}=run,card=run.card.details.workflowRun;
+            calls.set(id,{run,architecture:true,callee:{name:card.collabName},step:card});
+            if(closed)this.stopRun(id,'发起协作的回合已结束');
+            return {callId:id,collabId,architecture:card.collabName,status:'running'};
+          }).catch(error=>{count--;throw error;}).finally(()=>{launching=false;});
+        collaborationLaunch=launch;
+        return launch;
+      }
+    }:null;
+    return {callees:grant.callees,collab:!!grant.collabRoot,collaboration,
       start:async(args={})=>{
         if(closed)throw fail('本次调用已结束',409);
         const name=String(args.companion||'').trim().replace(/^@/,''),task=typeof args.task==='string'?args.task.trim():'';
@@ -1602,8 +1734,10 @@ export class Workflows {
           const call=this.startCall(chat,grant,callee,task);calls.set(call.id,call);
           return {callId:call.id,companion:callee.name,roleId:callee.roleId,gearName:callee.gearName,provider:callee.provider,model:callee.model,status:'running'};
         }
-        const available=chat&&this.settings().companionCallsEnabled
-          ?this.callableCompanions(grant.callerId,{chain:grant.chain}).filter(c=>grant.callees.some(offered=>offered.id===c.id)):[];
+        assertActive();
+        const available=this.callableCompanions(grant.callerId,{chain:grant.chain}).map(callee=>({
+          ...callee,gears:callee.gears.filter(gear=>grant.callees.find(offered=>offered.id===callee.id)?.gears.some(item=>item.id===gear.id))
+        })).filter(callee=>callee.gears.length);
         const named=available.find(c=>c.id===name);
         const matches=named?[named]:available.filter(c=>!name||c.name===name);
         const gearMatches=gearInput?matches.flatMap(callee=>{
@@ -1618,8 +1752,7 @@ export class Workflows {
         if(!name&&!gearInput)throw fail('请指定伙伴或档位');
         const {callee,gear}=gearMatches[0]||{callee:matches[0]};
         const spec=this.callSpec(chat,callee,gear);
-        if(count>=CALL_LIMIT)throw fail(`这一轮最多调用 ${CALL_LIMIT} 次伙伴`);
-        if([...calls.values()].filter(call=>this.runs.has(call.run.id)).length>=CALL_PARALLEL)throw fail(`同时最多 ${CALL_PARALLEL} 个调用在进行，先取回已有的结果`);
+        checkBudget();
         const call=this.startCall(chat,grant,callee,task,spec);calls.set(call.run.id,call);
         count++;
         return {callId:call.run.id,companion:callee.name,gearName:spec.gearName,provider:spec.provider,model:spec.model,status:'running'};
@@ -1647,7 +1780,7 @@ export class Workflows {
           const stopped=run?run.stopped:call.stopped;
           const running=!stopped&&(run?this.runs.has(run.id):!call.settled);
           pending.push({callId,companion:callee.name,roleId:callee.roleId,label:step.label,
-            running,status:running?'running':step.status==='done'?'done':stopped||step.status==='stopped'?'stopped':'failed'});
+            running,status:running?'running':['done','passed'].includes(step.status)?'done':stopped||step.status==='stopped'?'stopped':'failed'});
         }
         return pending;
       },
@@ -1665,7 +1798,8 @@ export class Workflows {
           this.stopCollabChildren(grant.collabRoot,grant.owner,note);
         }else{
           for(const call of calls.values())if(this.runs.has(call.run.id))this.stopRun(call.run.id,note);
-          return Promise.allSettled([...calls.values()].map(call=>call.run.promise));
+          return Promise.allSettled([...calls.values()].map(call=>call.run.promise).concat(
+            collaborationLaunch?.then(({callId})=>calls.get(callId)?.run.promise)||[]));
         }
       }
     };
@@ -1676,6 +1810,7 @@ export class Workflows {
     const row={order:1,companionId:callee.id,companionName:callee.name,task,verify:false,key:callee.id,...(spec?{spec}:{})};
     const run=this.createRun(chat,{kind:'call',workId:grant.workId,title:`${grant.callerName} 调用 ${callee.name}`,trigger:'call',caller:{id:grant.callerId,name:grant.callerName},
       parentCallId:grant.parentCallId??null,plan:{source:'direct',rows:[row]}});
+    run.callChain=grant.chain;run.callExplicit=grant.explicit;
     const step=this.addStep(run,row);this.saveCard(run);
     this.launch(run,async()=>{
       await this.runStep(run,chat,step,{mode:'call',callerName:grant.callerName,chain:grant.chain,
@@ -1692,6 +1827,7 @@ export class Workflows {
     const seat=session.seats.get(callee.roleId);
     if(!chat||seat?.companionId!==callee.id||!this.companion(callee.id)||!this.companion(grant.callerId))
       throw fail(`当前协作的席位已变更，现在不能委派给「${callee.name}」`,409);
+    if(session.modelGrant)this.assertModelCollabSeat(session.modelGrant,seat);
     const chain=owner.chain??[grant.callerRoleId];
     const restriction=collaborationCallRestriction(session,chain,callee.roleId);
     if(restriction)throw fail(restriction);
@@ -1703,7 +1839,7 @@ export class Workflows {
       const subject=selfCall?'当前工位的自调用':`伙伴「${callee.name}」的 ${callee.roleId} 席位`;
       throw fail(`${subject}已连续失败 ${COLLAB_CONSECUTIVE_FAILURE_LIMIT} 次，请改派其他可用席位，或自行兜底并说明原因。`,409);
     }
-    if(session.callCount>=policy.maxCalls)throw fail(`本次协作最多调用 ${policy.maxCalls} 次伙伴`);
+    if(session.callCount>=BigInt(policy.maxCalls))throw fail(`本次协作最多调用 ${policy.maxCalls} 次伙伴`);
     if(session.children.size>=policy.maxParallel)throw fail(`本次协作同时最多进行 ${policy.maxParallel} 个调用，请先取回结果`);
     const dispatchOrder=session.callCount+1;
     const {role,spec}=seat;
@@ -1778,6 +1914,16 @@ export class Workflows {
   callResult(call,session){
     const {run,step,callee}=call;
     const running=run?this.runs.has(run.id):!call.settled;
+    if(call.architecture){
+      const status=running?'running':run.stopped||step.status==='stopped'?'stopped':
+        ['done','passed'].includes(step.status)?'done':'failed';
+      const conclusion=conclusionStep(step);
+      const output=step.collabEngine==='review'?step.steps.filter(item=>item.attempt===conclusion?.attempt&&item.output)
+        .map(item=>`${item.label}：\n${item.output}`).join('\n\n'):conclusion?.output;
+      return {callId:run.id,collabId:step.collabId,architecture:callee.name,status,
+        ...!running&&output?{output:clip(output,20000)}:{},
+        ...['failed','stopped'].includes(status)?{error:step.failureReason||step.notes.at(-1)||'协作没有完成'}:{}};
+    }
     const status=running?'running':step.status==='done'?'done':step.status==='stopped'||run?.stopped?'stopped':'failed';
     const result={callId:run?.id||call.id,companion:callee.name,status,
       ...(callee.roleId?{roleId:callee.roleId,gearName:callee.gearName}:{}),
@@ -1789,8 +1935,9 @@ export class Workflows {
     // Ordinary calls share seat health. Self-calls share health with this caller's retries.
     const health=call.health.get(callee.roleId||callee.id),maxConsecutiveFailures=COLLAB_CONSECUTIVE_FAILURE_LIMIT;
     const consecutiveFailures=health?.consecutiveFailures??0,exhausted=Boolean(health?.disabled);
-    const budgetLeft=Math.max(0,session.policy.maxCalls-session.callCount),budgetExhausted=budgetLeft===0;
-    const remainingRetries=exhausted?0:Math.min(Math.max(0,maxConsecutiveFailures-consecutiveFailures),budgetLeft);
+    const budgetLeft=BigInt(session.policy.maxCalls)-BigInt(session.callCount),budgetExhausted=budgetLeft<=0n;
+    const retryLimit=Math.max(0,maxConsecutiveFailures-consecutiveFailures);
+    const remainingRetries=exhausted||budgetExhausted?0:budgetLeft<BigInt(retryLimit)?Number(budgetLeft):retryLimit;
     const subject=call.selfCall?'当前工位的自调用':`伙伴「${callee.name}」`;
     const streak=`${subject}已连续失败 ${consecutiveFailures}/${maxConsecutiveFailures} 次`;
     let notice;
@@ -1842,6 +1989,9 @@ export class Workflows {
     const rawOptions=companion.legacyReadOnly?companionOptions(companion.provider,null,'readonly'):companion.rawOptions;
     return deskOptions(companion.provider,{...companion,rawOptions,defaults:this.providerPermissionDefaults(companion.provider)});
   }
+  callRuntimeReadOnly(runtime){
+    return !!runtime&&isReadOnlyRoomConfig(runtime,runtime.provider);
+  }
   callDeskOptions(companion,chat,selfCallRuntime){
     const options=this.deskOptionsFor(companion);
     if(!selfCallRuntime)return options;
@@ -1851,7 +2001,7 @@ export class Workflows {
     if(ceiling)Object.assign(options,intersectCompanionPermissions(provider,options,ceiling));
     if(selfCallRuntime.provider===provider)
       Object.assign(options,intersectCompanionPermissions(provider,options,selfCallRuntime.options));
-    else if(isReadOnlyRoomConfig(selfCallRuntime,selfCallRuntime.provider)){
+    else if(this.callRuntimeReadOnly(selfCallRuntime)){
       const readOnly=deskOptions(provider,{access:'readonly'});
       Object.assign(options,intersectCompanionPermissions(provider,options,readOnly));
     }
@@ -1938,6 +2088,7 @@ export class Workflows {
     try{
       const baseCompanion=this.companion(step.companionId);if(!baseCompanion)throw new Error('这个位置的伙伴已不存在');
       const companion=step.spec?{...baseCompanion,...step.spec}:baseCompanion;
+      if(collab&&session.modelGrant)this.assertModelCollabSeat(session.modelGrant,session.seats.get(role.id));
       let desk,cursor=null;
       if(context.mode==='adhoc'){
         releaseDesk=await this.takeDesk(run,this.companionDesk(companion,chat,{isolated:context.isolated}).desk.id,step);
@@ -1963,7 +2114,7 @@ export class Workflows {
           desk=slot.desk=this.store.updateChat(slot.desk.id,{options:{...options,desk:{...options.desk,runId:run.id,parentCallId}}});
           continuing=slot.turns>0;
         }else{
-          const options=this.deskOptionsFor(companion);
+          const options=this.callDeskOptions(companion,chat,session.modelGrant?.callerRuntime);
           if(context.selfCallOptions)Object.assign(options,intersectCompanionPermissions(companion.provider,options,context.selfCallOptions));
           desk=this.newDesk(chat,{provider:companion.provider,options,
             title:`[工位] ${companion.name} · ${role.name}`,meta:{companionId:companion.id,runId:run.id,workId:run.workId,collabRunId:context.collabRunId,collabRoleId:role.id,parentCallId,
@@ -1994,7 +2145,7 @@ export class Workflows {
       if(context.mode==='adhoc'&&!context.isolated)this.db.prepare('UPDATE companion_desks SET cursor=? WHERE companion_id=? AND chat_id=?').run(context.userMessageId,companion.id,chat.id);
       this.saveCard(run);
       const userMessageId=collab?session.userMessageId:run.card.details.workflowRun.userMessageId;
-      const modelOnly=context.mode==='call'||(collab&&(!!context.callerName||role.kind==='reviewer'&&context.upstream?.length>0))
+      const modelOnly=context.mode==='call'||(collab&&(!!session.modelGrant||!!context.callerName||role.kind==='reviewer'&&context.upstream?.length>0))
         ||(context.mode==='workflow'&&!userMessageId);
       const feedback=step.attempt>0||continuing;
       const memory=exam||isolated?null:this.companionMemoryPolicy(chat,companion.id);
@@ -2011,7 +2162,8 @@ export class Workflows {
       // An examinee gets no memory and none of the user's standing preferences: only the exam.
       // A called companion that falls silent is handed back as failed, so its caller can go on.
       const result=await this.execDesk(run,desk.id,prompt,{attachments:exam||continuing||peerReview?[]:(context.attachmentIds||[]),minutes,idleStopMinutes:context.mode==='call'||(collab&&context.callerName)?CALL_IDLE_STOP_MINUTES:0,
-        memory,historyRead:!exam&&!isolated,bare:exam||isolated,userCompanionTurn:context.mode==='adhoc',callChain:context.chain||[],disableCompanionCalls:context.disableCompanionCalls,seat:collab&&blind?'blind':null,includeFailureTrace:!step.callId,
+        memory,historyRead:!exam&&!isolated,bare:exam||isolated,userCompanionTurn:context.mode==='adhoc',
+        callUserMessageId:context.mode==='adhoc'?context.userMessageId:null,disableCompanionCalls:context.disableCompanionCalls,seat:collab&&blind?'blind':null,includeFailureTrace:!step.callId,
         requireCompanionTools:!!(collab&&session.template.engine==='orchestrate'&&role.kind==='lead'&&!context.callerName),
         onRuntime:runtime=>updateProgress(()=>{step.runtime=runtime;step.deskMessageId=runtime.messageId;this.saveCard(run);}),
         onCheckpoint:checkpoint=>updateProgress(()=>{step.checkpoint=checkpoint;this.saveCard(run);}),

@@ -964,10 +964,9 @@ button.usage-loading:disabled { opacity: 1; }
 #welcome h1 { font-size: clamp(23px, 4vw, 36px); }
 .welcome-companion-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(148px, (100% - 18px) / 3)), 1fr));
   gap: 8px;
 }
-.welcome-companion-grid.ready { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
 .welcome-companion-card {
   position: relative;
   display: grid;
@@ -997,14 +996,23 @@ button.usage-loading:disabled { opacity: 1; }
   cursor: pointer;
 }
 .welcome-companion-pick::before { content: ''; position: absolute; inset: 0; }
-.welcome-companion-pick strong, .welcome-companion-gear span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-companion-pick strong, .welcome-companion-gear span, .welcome-companion-waiting {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .welcome-companion-pick .room-avatar { flex: none; width: 28px; height: 28px; }
 .welcome-companion-check { margin-inline-start: auto; color: var(--accent, currentColor); }
-.welcome-companion-gear, .welcome-companion-waiting { margin-inline-start: 36px; font-size: 12px; }
-.welcome-companion-gear { position: relative; width: fit-content; max-width: calc(100% - 36px); gap: 3px; padding-block: 3px; }
+.welcome-companion-gear, .welcome-companion-waiting {
+  margin-inline-start: 36px;
+  padding-block: 3px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.welcome-companion-gear { position: relative; width: fit-content; max-width: calc(100% - 36px); gap: 3px; }
+.welcome-companion-waiting { color: var(--muted); }
 .welcome-companion-gear svg { flex: none; width: 12px; height: 12px; transform: rotate(90deg); }
 .welcome-connection-links { margin-top: 12px; font-size: 13px; text-align: left; }
-.welcome-connection-links summary { width: fit-content; cursor: pointer; margin-bottom: 8px; }
 .welcome-connection-guide {
   margin-top: 20px;
   padding: 16px 12px;
@@ -3153,14 +3161,51 @@ html[lang=en] .provider-note {
   color: var(--ink);
   background: color-mix(in srgb, currentColor 8%, transparent);
 }
+.queue-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+}
+.queue-grip:not(:disabled) { cursor: grab; }
+.queue-moving .queue-grip:not(:disabled) { cursor: grabbing; }
+.queue-drop-before { box-shadow: inset 0 2px var(--focus-edge); }
+.queue-drop-after { box-shadow: inset 0 -2px var(--focus-edge); }
+@media (hover: hover) and (pointer: fine) {
+  .queue-copy { opacity: 0; transition: opacity .12s ease; }
+  .queue-item:is(:hover, :focus-within, .queue-moving) .queue-copy { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .queue-grip, .queue-copy { min-width: 36px; min-height: 36px; }
+  .queue-grip:disabled { touch-action: auto; }
+}
 .queue-delete:hover { color: var(--danger, color-mix(in srgb, var(--room-danger), var(--message-error) 45%)); }
 .queue-save { background: var(--surface-control); color: var(--ink); }
 .queue-add { min-width: 26px; font-size: 16px; }
 .queue-avatar { flex: none; display: grid; place-items: center; border-radius: 50%; overflow: hidden; width: 17px; height: 17px; background: var(--avatar-bg); border: 0; }
 .queue-avatar.has-image { background: transparent; }
 .queue-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.queue-participants { display: flex; align-items: center; flex: none; gap: 3px; font-size: 10px; }
-.queue-participants-more { color: var(--muted); white-space: nowrap; }
+.queue-architecture { color: var(--ink); font-weight: 400; flex-shrink: 1; }
+.queue-items { container-type: inline-size; }
+.queue-seats, .queue-seat { display: inline-flex; align-items: center; gap: 4px; }
+.queue-seats { flex: 0 1 auto; min-width: 0; gap: 8px; }
+.queue-seat { min-width: 17px; }
+.queue-seat-avatar { flex: none; }
+.queue-seat-name {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 540px) {
+  .queue-seat-name { display: none; }
+  .queue-seats { flex: none; gap: 4px; }
+}
 .queue-preview-row { display: flex; align-items: center; gap: 8px; }
 .queue-preview-row .attachment-chip { max-width: 100%; }
 .queue-item .attachment-list { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; margin: 4px 0; }

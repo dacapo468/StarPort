@@ -15,9 +15,43 @@ function workbenchTranslations() {
   const index = readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
   assert.match(index, /i18n\.js"><\/script>\s*<script defer src="\/gear-translations\.js"/);
   runInNewContext(readFileSync(new URL('../public/gear-translations.js',import.meta.url),'utf8'), {StarportI18n:i18n});
+  runInNewContext(readFileSync(new URL('../public/model-manager-translations.js',import.meta.url),'utf8'), {StarportI18n:i18n});
   runInNewContext(readFileSync(new URL('../public/workbench-translations.js',import.meta.url),'utf8'), {StarportI18n:i18n});
   return i18n;
 }
+test('swarm seat conflicts are translated in template errors and run cards',()=>{
+  const i18n=load(new Map([['starport-language','en']]));
+  const messages=[
+    ['蜂群席位标识「w-1」与行动席实例点名冲突，请修改该席位的 ID 或名称。',
+      'The swarm seat identifier “w-1” conflicts with a numbered action seat mention. Change the seat ID or name.'],
+    ['蜂群模板存在点名冲突：@w-1。请修改对应席位的 ID 或名称。',
+      'This swarm template has an ambiguous mention (@w-1). Change the corresponding seat ID or name.']
+  ];
+  for(const [zh,en] of messages)assert.equal(i18n.notice(zh),en);
+  i18n.setLanguage('zh');
+  for(const [zh] of messages)assert.equal(i18n.notice(zh),zh);
+});
+test('Claude background notices translate current, historical and timed-out messages',()=>{
+  const i18n=load(new Map([['starport-language','en']]));
+  const commands='本轮结束时仍在运行的后台命令已随本轮停止：npm test、构建 等 6 个。';
+  const commandsEn='Background commands still running when this turn ended were stopped: npm test, 构建 (6 total).';
+  const hint='星港在每轮结束时关闭 Claude Code，需要持续运行的服务请在终端里单独启动。';
+  const hintEn=' Starport closes Claude Code after each turn. Start long-running services directly in a terminal.';
+  const timeout='等待后台命令已达时间上限。';
+  const timeoutEn='The wait for background commands reached its time limit.';
+  const messages=[
+    [commands+hint.replace('Code，','Code（与 claude -p 相同），'),commandsEn+hintEn.replace('turn.','turn (like claude -p).')],
+    [commands+hint,commandsEn+hintEn],
+    [timeout+commands+hint,timeoutEn+' '+commandsEn+hintEn],
+    [timeout+'本轮结束时仍在运行的后台任务已随本轮停止：npm test、Explore。',
+      timeoutEn+' Background tasks still running when this turn ended were stopped: npm test, Explore.'],
+    ['Claude Code 在等待后台任务时提前退出（exit code 2）。'+timeout+commands+hint,
+      'Claude Code exited early while waiting for background tasks (exit code 2). '+timeoutEn+' '+commandsEn+hintEn],
+  ];
+  for(const [zh,en] of messages)assert.equal(i18n.notice(zh),en);
+  i18n.setLanguage('zh');
+  for(const [zh] of messages)assert.equal(i18n.notice(zh),zh);
+});
 test('Little Planet first-entry hint and dismissal are translated',()=>{
   const i18n=load(new Map([['starport-language','en']]));
   const hint='每与一位星港默认 AI 娘成功对话一次，就会在小星球里激活一位 AI 娘。';

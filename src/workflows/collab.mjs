@@ -45,8 +45,8 @@ function unbounded(value,fallback,label){
 
 export function collabPolicyLimits(engine='orchestrate'){
   return engine==='swarm'
-    ?{maxCalls:[1,32,16],maxParallel:[1,null,4],maxDepth:[1,3,2],maxRetries:[0,3,1]}
-    :{maxCalls:[1,16,8],maxParallel:[1,null,4],maxDepth:[1,3,2],maxRetries:[0,3,2]};
+    ?{maxCalls:[1,null,16],maxParallel:[1,null,4],maxDepth:[1,3,2],maxRetries:[0,3,1]}
+    :{maxCalls:[1,null,8],maxParallel:[1,null,4],maxDepth:[1,3,2],maxRetries:[0,3,2]};
 }
 
 const validRoleId=id=>typeof id==='string'&&/^[a-zA-Z0-9][\w-]{0,39}$/.test(id);
@@ -96,6 +96,28 @@ export function collabPolicy(raw={},base={},partial=false,engine='orchestrate',r
 
 const templateFields=['name','nameEn','description','descriptionEn','version','author','license','engine','roles','links','policy','result'];
 const templateData=record=>Object.fromEntries(templateFields.filter(key=>Object.hasOwn(record,key)).map(key=>[key,record[key]]));
+
+export function swarmSeatMentionConflict(roles) {
+  const handles = role => [role.id, role.name, role.nameEn].filter(Boolean);
+  const workers = roles.filter(role => role.kind === 'worker').map(role => ({
+    id: role.id, handles: handles(role).map(handle => handle.toLowerCase())
+  }));
+  for (const role of roles) {
+    for (const handle of handles(role)) {
+      const base = /^(.+)-\d+$/s.exec(handle.toLowerCase())?.[1];
+      if (base && workers.some(worker => worker.id !== role.id && worker.handles.includes(base))) return handle;
+    }
+  }
+  return null;
+}
+
+export function validateCollabTemplateSave(template) {
+  if (template.engine === 'swarm') {
+    const conflict = swarmSeatMentionConflict(template.roles);
+    if (conflict) throw fail(`蜂群席位标识「${conflict}」与行动席实例点名冲突，请修改该席位的 ID 或名称。`);
+  }
+  return template;
+}
 
 export function collabData(raw,old={}){
   fields(raw,templateFields,'协作模板');

@@ -190,6 +190,7 @@ test('a direct reply owns its live and historical companion calls', { skip: !exi
   const port = await hub.listen();
   assert.notEqual(port, 3210);
   const { store, workflows } = hub;
+  workflows.saveSettings({ companionCallMode: 'auto' });
   const deskReads = [];
   const deskTurn = workflows.deskTurn.bind(workflows);
   workflows.deskTurn = (deskId, messageId, options) => {
@@ -199,9 +200,9 @@ test('a direct reply owns its live and historical companion calls', { skip: !exi
   workflows.deskPollMs = 20;
   const project = store.workbench.create({ name: '伙伴调用验收', workspace: dir });
   const chat = store.newChat({ project_id: project.id, project_bound: 1, world_visible: 0, provider: 'claude', title: '主伙伴调用', workspace: dir });
-  workflows.createCompanion({ name: '测试执行', provider: 'codex', callTargets: [] }, { id: 'call_worker' });
-  workflows.createCompanion({ name: '测试复核', provider: 'codex', callTargets: ['call_worker'] }, { id: 'call_reviewer' });
-  const lead = workflows.createCompanion({ name: '测试主伙伴', provider: 'claude', avatarImage: 'claude.png', callTargets: ['call_reviewer'],
+  workflows.createCompanion({ name: '测试执行', provider: 'codex' }, { id: 'call_worker' });
+  workflows.createCompanion({ name: '测试复核', provider: 'codex' }, { id: 'call_reviewer' });
+  const lead = workflows.createCompanion({ name: '测试主伙伴', provider: 'claude', avatarImage: 'claude.png',
     gearVersion: 2, gears: [{ id: 'lead_gear', name: '主档位', provider: 'claude', model: 'test-model' }]
   }, { id: 'call_lead' });
   workflows.bindWorkbenchCompanion(chat, { companionId: lead.id, gearId: 'lead_gear' });
@@ -251,6 +252,7 @@ test('a direct reply owns its live and historical companion calls', { skip: !exi
   const childId = await evaluate(`$('${child}').dataset.callMessageId`);
   const reviewerId = await evaluate(`$('${reviewer}').dataset.callMessageId`);
   assert.equal(await evaluate(`findMessageTarget(${JSON.stringify(childId)}, { open: true }).target.open`), true);
+  await click(child + ' .native-workflow > summary');
   await wait(`!!$('${child} .native-tool')`);
   await click(child + ' .wf-call-stop');
   await wait(`$('${child} .wf-step-status')?.classList.contains('stopped') &&
@@ -429,9 +431,12 @@ test('direct and @ replies across streaming, completion and mobile', { skip: !ex
     await viewport(1380, 1000);
   };
   const processOpen = () => evaluate(`$(${JSON.stringify(process)}).open`);
-  const appearance = () => evaluate(`(() => {
+  const appearance = () => evaluate(`(async () => {
     const header = $('#messages .companion-reply-header');
     const body = $(${JSON.stringify(answerBlock)}).firstElementChild;
+    // Compare the final theme colors, not an intermediate frame of the link transition.
+    await Promise.allSettled(body.querySelector('a').getAnimations()
+      .filter(animation => animation.transitionProperty === 'color').map(animation => animation.finished));
     const styles = (node, ...keys) => keys.map(key => getComputedStyle(node)[key]);
     const bounds = node => [node.getBoundingClientRect().left, node.getBoundingClientRect().width];
     return {
@@ -527,7 +532,7 @@ test('direct and @ replies across streaming, completion and mobile', { skip: !ex
   assert.equal(await evaluate("$('.wf-card-head').getAttribute('aria-expanded')"), 'false');
   await click(cardHead);
   await assertMentionHead('ChatGPT');
-  assert.equal(await evaluate("$('.wf-card-collapse').textContent"), 'Collapse card');
+  assert.equal(await evaluate("$('.wf-card-collapse').textContent"), 'Collapse');
   assert.equal(await evaluate("$('.workflow-label').textContent"), 'View activity');
   assert.equal(await evaluate("$('.wf-step .message-copy').title"), await evaluate("$('.wf-step .message-copy').getAttribute('aria-label')"));
   assert.equal(await evaluate("$('.wf-step .message-copy').getAttribute('aria-label')"), 'Copy message');

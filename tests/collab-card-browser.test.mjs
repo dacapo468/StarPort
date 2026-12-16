@@ -148,12 +148,12 @@ test('Edge opens a planner dispatch and isolates a broken message row during a c
     const ledger = actions(StarportWorkflows.renderCard(message));
     run.mountId = 'missing-mount';
     return [planned,ledger,!!StarportWorkflows.renderCard(message).querySelector('.wf-card-actions')];
-  })()`),[['保存为工作流','收起卡片'],['台账'],false]);
+  })()`),[['保存为工作流'],['台账'],false]);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.wf-plan-note')].map(note=>note.innerText)`),['执行顺序由 Codex · gpt-6.2-sol 排出']);
   assert.equal(await evaluate(`document.querySelectorAll('.wf-mention-reply .message-body').length`),2);
   assert.deepEqual(await evaluate(`state.messages.at(-1).details.workflowRun.steps.map(step=>step.output)`),card.details.workflowRun.steps.map(step=>step.output));
 
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.wf-plan-task')].map(node=>node.textContent)`),
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.wf-assignment-preview')].map(node=>node.textContent)`),
     ['Claude 的历史任务','ChatGPT 的历史任务']);
   assert.deepEqual(await evaluate(`(() => {
     const msg=structuredClone(state.messages.at(-1));
@@ -168,7 +168,7 @@ test('Edge opens a planner dispatch and isolates a broken message row during a c
     return {
       plan:card.querySelectorAll('.wf-plan').length,
       repeatedDuty:card.querySelectorAll('.wf-step-duty').length,
-      explicitDuty:render().querySelector('.wf-mention-reply .message-body')?.textContent.trim(),
+      explicitDuty:render().querySelector('.wf-mention-reply .native-final-answer .message-body')?.textContent.trim(),
       preview:[...StarportWorkflows.planTable(run,msg,{includeDirect:true}).querySelectorAll('.wf-plan-order')].map(node=>node.textContent)
     };
   })()`),{plan:0,repeatedDuty:0,explicitDuty:'我负责：主动说明',preview:['1','1']});
@@ -498,15 +498,16 @@ test('Edge shows one collaboration card, folds legacy rows, and retries an inter
   await evaluate('StarportWorkflows.openSettings()');
   await check('!!document.querySelector("#settings-dialog[open] #settings-workflows:not([hidden]) .workflow-settings-form")','Inline scheduling settings');
   assert.equal(await evaluate('!!document.querySelector("#agent-desk-dialog")?.open'),false);
-  assert.equal(await evaluate('document.querySelectorAll("#settings-workflows .workflow-settings-section").length'),3);
+  assert.equal(await evaluate('document.querySelectorAll("#settings-workflows .workflow-settings-section").length'),4);
+  assert.equal(await evaluate('!!document.querySelector("#settings-workflows .workflow-settings-section #companion-call-allowlist-title")'),true);
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
   const narrow=await evaluate(`(() => {
     const panel=document.querySelector("#settings-dialog .settings-panels");
     return panel.scrollWidth <= panel.clientWidth + 1;
   })()`);
   assert.equal(narrow,true,'Inline scheduling fields fit on a narrow page');
-  await evaluate('document.querySelector("#settings-workflows button[type=submit]").click()');
-  await check('!!document.querySelector("#settings-workflows form [role=status]").textContent','Saving stays in settings');
+  await evaluate('document.querySelector("#workflow-settings-save").click()');
+  await check('document.querySelector("#settings-dialog").open && !!document.querySelector("#workflow-settings-status").textContent','Saving stays in settings');
   assert.deepEqual(workflows.settings().planners,[]);
   await evaluate('document.querySelector("#settings-dialog").close()');
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});

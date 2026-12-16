@@ -8,7 +8,7 @@ import { PROVIDERS } from '../src/providers.mjs';
 import { createHub } from '../src/server.mjs';
 import { edge, startEdge, until } from './edge-session.mjs';
 
-test('the sidebar clocks follow live collaboration records in desktop and mobile workbenches', {
+test('the sidebar clocks follow the active conversation on desktop and mobile', {
   skip: !existsSync(edge), timeout: 90000
 }, async t => {
   const folder = await mkdtemp(join(tmpdir(), 'starport-sidebar-timer-'));
@@ -44,18 +44,23 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
   const collabId = 'builtin_erwin_levi';
   const chats = ['资料整理', '审阅实验记录', '空闲对话'].map(title =>
     store.newChat({ title, workspace: folder, project_bound: true, world_visible: false }));
-  const people = ['Claude', 'Sol', 'Gemini', 'DeepSeek'].map((name, index) =>
+  const people = ['Claude', 'Sol', 'DeepSeek'].map((name, index) =>
     workflows.createCompanion({ name, avatar: name[0], provider: 'codex', gearVersion: 2,
       gears: [{ id: 'main', name: 'Standard', model: 'isolated-' + index }] }).id);
   const start = async (index, seconds) => {
     const chat = chats[index];
-    const mount = records.saveMount(chat.id, { collabId, assignments: { erwin: people[index * 2], levi: people[index * 2 + 1] } });
+    const mount = records.saveMount(chat.id, { collabId, assignments: { erwin: people[0], levi: people[index + 1] } });
     const { run: id } = await workflows.runCollab(chat.id, { text: '请整理这份资料。', mountId: mount.id });
     const run = workflows.runs.get(id);
+    const card = run.card.details.workflowRun;
+    const step = await until(() => card.steps.find(step => step.companionId === people[0] && step.started && !step.queued),
+      'shared lead started in ' + chat.title);
     const started = new Date(Date.now() - seconds * 1000).toISOString();
-    run.card.details.workflowRun.started = started;
-    workflows.saveCard(run);
-    return { id, started };
+    const stepStarted = new Date(Date.parse(started) + 1000).toISOString();
+    card.started = started;
+    step.started = stepStarted;
+    workflows.stepChanged(run);
+    return { id, started, stepStarted };
   };
 
   const row = `.collab-architecture-row[data-collab-id="${collabId}"]`;
@@ -68,9 +73,22 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
   const more = row + ' .collab-row-more';
   const time = node(timer) + '?.textContent';
   const startTime = node(timer + ' [data-live-since]') + '?.dataset.liveSince';
+  const companion = index => `#sidebar-companion-list [data-companion-id="${people[index]}"]`;
+  const companionTime = node(companion(0) + ' [data-live-since]') + '?.dataset.liveSince';
+  const leftRunning = chat => node(`#groups .chat-row[data-chat-id="${chat.id}"] .chat-link.running`);
+  const companionsIdle = `!${node('#sidebar-companion-list .room-member.running, #sidebar-companion-list [data-live-since]')}`;
+  const sidebarIdle = `!${node(timer)} && !${node(dot)} && ${companionsIdle}`;
+  const expectRun = (browser, run) => browser.wait(`${startTime} === ${q(run.started)} && ${companionTime} === ${q(run.stepStarted)} && !!${node(companion(0) + '.running .room-dot')}`);
+  const afterPaint = browser => browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  const open = async (browser, chat) => {
+    await browser.evaluate(`openChat(${q(chat.id)})`);
+    await afterPaint(browser);
+  };
   const show = async (browser, chat) => {
     await browser.wait('globalThis.StarportWorkflows?.status === "ready" && state.loaded');
-    await browser.evaluate(`applyLanguage('zh'); StarportTheme.set('sea'); openChat(${q(chat.id)})`);
+    // Save the phone's language choice so a delayed desktop sync cannot replace it.
+    await browser.evaluate(`selectWorkbenchLanguage('zh'); StarportTheme.set('sea')`);
+    await open(browser, chat);
     await browser.evaluate(`StarportAgentsRoom.showCollab(${q(collabId)})`);
     await browser.wait(`state.chat?.id === ${q(chat.id)} && ${node(row)}?.getClientRects().length > 0`);
   };
@@ -91,7 +109,7 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
   await show(desktop, chats[0]);
   assert.equal(await desktop.evaluate(`!${node(timer)} && !${node(dot)}`), true);
   const newer = await start(0, 222);
-  await desktop.wait(`${startTime} === ${q(newer.started)}`);
+  await expectRun(desktop, newer);
   const beforeTick = await desktop.evaluate(time);
   await desktop.wait(`${time} !== ${q(beforeTick)}`);
 
@@ -133,7 +151,6 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
   const longName = '艾尔文和里维 · 长篇资料检索、独立分析与交叉复核协作架构';
   records.update(collabId, { name: longName });
   const older = await start(1, 3730);
-  await desktop.wait(`${startTime} === ${q(older.started)}`);
   const checkLong = browser => browser.evaluate(`(() => {
     const row = ${node(row)}, button = ${node(name)}, label = button.firstElementChild;
     const clock = ${node(timer)}.getBoundingClientRect(), action = ${node(more)}.getBoundingClientRect();
@@ -141,13 +158,32 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
       getComputedStyle(label).textOverflow === 'ellipsis' && label.getBoundingClientRect().right <= clock.left &&
       clock.right <= action.left && action.right <= row.getBoundingClientRect().right && row.scrollWidth <= row.clientWidth;
   })()`);
-  await t.test('the oldest run survives reload and chat changes, with an unclipped long timer', async () => {
-    await show(desktop, chats[2]);
-    assert.equal(await desktop.evaluate(startTime), older.started);
+  await t.test('switching conversations isolates architecture, partner and timer while the left list stays global', async () => {
+    await desktop.wait(`!!${leftRunning(chats[0])} && !!${leftRunning(chats[1])}`);
+    await expectRun(desktop, newer);
+    assert.equal(await desktop.evaluate(`!!${node(companion(1) + '.running .room-dot')} && !${node(companion(2) + '.running')}`), true);
+    await open(desktop, chats[1]);
+    await expectRun(desktop, older);
+    await desktop.click('#tab-btn-companion');
+    assert.equal(await desktop.evaluate(`!!${node(companion(0) + '.running .room-dot')}.getClientRects().length && !!${node(companion(2) + '.running .room-dot')} && !${node(companion(1) + '.running')}`), true);
+    await open(desktop, chats[2]);
+    assert.equal(await desktop.evaluate(companionsIdle), true);
+    await desktop.click('#tab-btn-desks');
+    assert.equal(await desktop.evaluate(sidebarIdle), true);
+    assert.equal(await desktop.evaluate(`${node(name)}.getAttribute('aria-pressed')`), 'true');
+    await desktop.click('#new-chat');
+    await afterPaint(desktop);
+    assert.equal(await desktop.evaluate(`!state.chat && ${sidebarIdle}`), true);
+    assert.equal(await desktop.evaluate(`!!${leftRunning(chats[0])} && !!${leftRunning(chats[1])}`), true);
+    await open(desktop, chats[0]);
+    await expectRun(desktop, newer);
+  });
+
+  await t.test('the selected run survives reload, with an unclipped long timer', async () => {
     await desktop.evaluate("localStorage.setItem('starport-features-width', '220')");
     await desktop.call('Page.reload');
-    await show(desktop, chats[2]);
-    await desktop.wait(`${startTime} === ${q(older.started)}`);
+    await show(desktop, chats[1]);
+    await expectRun(desktop, older);
     assert.ok(await desktop.evaluate(box('#features') + '.width <= 221'));
     assert.equal(await checkLong(desktop), true);
     await renderAt(desktop, older.started, 3730);
@@ -176,8 +212,11 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
     await phone.call('Network.enable');
     await phone.call('Network.setCookie', { url: mobile, name: 'starport_device', value: deviceToken, httpOnly: true });
     await phone.call('Page.navigate', { url: mobile });
+    await phone.wait("globalThis.StarportWorkflows?.status === 'ready' && state.loaded && !document.getElementById('mobile-boot')");
     await show(phone, chats[2]);
-    await phone.wait(`${startTime} === ${q(older.started)}`);
+    assert.equal(await phone.evaluate(sidebarIdle), true);
+    await open(phone, chats[1]);
+    await expectRun(phone, older);
     assert.equal(await checkLong(phone), true);
     assert.equal(await phone.evaluate(style(more, 'opacity')), '1');
     assert.equal(await phone.evaluate(style(dot, 'visibility')), 'visible');
@@ -189,7 +228,10 @@ test('the sidebar clocks follow live collaboration records in desktop and mobile
 
   workflows.stopRun(older.id);
   await until(() => !workflows.runs.has(older.id), 'older run stopped');
-  await desktop.wait(`${startTime} === ${q(newer.started)}`);
+  await desktop.wait(sidebarIdle);
+  assert.equal(await desktop.evaluate(`!!${leftRunning(chats[0])} && !${leftRunning(chats[1])}`), true);
+  await open(desktop, chats[0]);
+  await expectRun(desktop, newer);
   workflows.stopRun(newer.id);
-  await desktop.wait(`!${node(timer)} && !${node(dot)}`);
+  await desktop.wait(sidebarIdle);
 });

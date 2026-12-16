@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHub } from '../src/server.mjs';
+import { ClipboardActions } from '../src/clipboard.mjs';
 import { PROVIDERS } from '../src/providers.mjs';
 import { edge, startEdge } from './edge-session.mjs';
 
@@ -20,13 +21,16 @@ const clipboardFixture = `(() => {
     writeText:async text=>{systemClipboard={text,formats:['text/plain']};},
     write:async items=>{
       const formats=items[0].types;
-      systemClipboard={text:'',formats,blob:await items[0].getType(formats[0])};
+      const read=async type=>formats.includes(type)?(await items[0].getType(type)).text():'';
+      systemClipboard={text:await read('text/plain'),html:await read('text/html'),formats,
+        blob:formats.includes('image/png')?await items[0].getType('image/png'):null};
     }
   }});
   window.clipEntry=()=>JSON.parse(localStorage.getItem(${js(key)}));
-  window.pasteInto=(selector,text='',filename='',fromBrowser=false)=>{
+  window.pasteInto=(selector,text='',filename='',fromBrowser=false,html=systemClipboard.html)=>{
     const area=document.querySelector(selector),data=new DataTransfer();
     if(text)data.setData('text/plain',text);
+    if(html)data.setData('text/html',html);
     if(filename){
       const blob=fromBrowser?systemClipboard.blob:Uint8Array.from(atob(${js(png)}),c=>c.charCodeAt(0));
       data.items.add(new File([blob],filename,{type:'image/png'}));
@@ -37,6 +41,99 @@ const clipboardFixture = `(() => {
     return allowed;
   };
 })()`;
+
+test('Edge copies queue entries and unsaved drafts into both Starport editors', {skip:!existsSync(edge),timeout:65000}, async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'starport-queue-clipboard-'));
+  const writes=[];
+  const nativeClipboard=new ClipboardActions();
+  const hub=createHub({port:0,dataDir:join(dir,'data'),muteAlerts:true,clipboardActions:{
+    async writeFiles(paths){writes.push(paths);return {sequence:await nativeClipboard.sequence()};},
+    async sequence(){return nativeClipboard.sequence();}
+  },registry:{list:async()=>[{...PROVIDERS.codex,installed:true}],models:async()=>({models:[]}),
+    resolve:()=>({command:process.execPath}),probe:async()=>({loggedIn:true}),record(){}}});
+  let browser;
+  t.after(async()=>{await browser?.close();await hub.close();await rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200});});
+  const origin='http://127.0.0.1:'+await hub.listen();
+  const {store,attachments}=hub;
+  store.setSetting('workbench.firstTheme',false);
+  const chat=store.newChat({provider:'codex',workspace:dir,title:'Queue copy'});
+  const rows=await Promise.all([
+    attachments.upload({name:'one.png',data:png}),
+    attachments.upload({name:'two.png',data:png,kind:'sketch'}),
+    attachments.upload({name:'note.txt',data:'aGk='})
+  ]);
+  rows.push(attachments.web({title:'Web',url:'https://example.org/',text:'Snapshot'}));
+  const ids=rows.map(row=>row.id);
+  const source=store.queue.add(chat.id,{clientId:'source',text:'Copy the whole entry',attachments:rows,options:{model:'fixture'}});
+  const empty=store.queue.add(chat.id,{clientId:'empty',text:'请查看这些附件。',attachments:rows.slice(0,3)});
+  const dest=store.queue.add(chat.id,{clientId:'destination',text:'Destination '});
+  store.queue.hold(chat.id,'等待测试');
+
+  browser=await startEdge(join(dir,'edge'));
+  const {evaluate,wait,call}=browser;
+  await call('Browser.grantPermissions',{origin,permissions:['clipboardReadWrite','clipboardSanitizedWrite']});
+  await call('Emulation.setFocusEmulationEnabled',{enabled:true});
+  await call('Page.navigate',{url:origin});
+  await call('Page.bringToFront');
+  await wait('typeof state!=="undefined" && state.loaded');
+  await evaluate('openChat('+js(chat.id)+')');
+  await wait("document.querySelectorAll('.queue-item').length===3");
+  const selector=row=>'[data-queue-id="'+row.id+'"]';
+  const action=(row,label)=>evaluate(`[...document.querySelector(${js(selector(row))}).querySelectorAll('button')].find(button=>button.textContent===t(${js(label)}))?.onclick()`);
+  const copy=async(row,text)=>{
+    await action(row,'复制');
+    assert.equal(await evaluate('navigator.clipboard.readText()'),text);
+  };
+  const paste=async where=>{
+    await evaluate('document.querySelector('+js(where)+').focus()');
+    for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',
+      {type,key:'v',code:'KeyV',windowsVirtualKeyCode:86,modifiers:2});
+  };
+  const clearPrompt=()=>evaluate("StarportComposer.consume(StarportComposer.ids(),draftKey());$('#prompt').value=''");
+  const assertIds=expected=>wait('JSON.stringify(StarportComposer.ids())==='+js(js(expected)));
+  const editor=selector(dest)+' textarea';
+  await copy(source,source.content);
+  assert.deepEqual((await evaluate('navigator.clipboard.read().then(items=>items.flatMap(item=>item.types))')).sort(),['text/html','text/plain']);
+  assert.equal(await evaluate("$('#prompt').disabled"),false);
+  await paste('#prompt');
+  await assertIds(ids);
+  assert.equal(await evaluate("$('#prompt').value"),source.content);
+
+  await action(dest,'修改');
+  await wait('!!document.querySelector('+js(editor)+')');
+  await evaluate('document.querySelector('+js(editor)+').setSelectionRange(12,12)');
+  await paste(editor);
+  await wait('document.querySelectorAll('+js(selector(dest)+' .attachment-chip')+').length===4');
+  await action(dest,'复制');
+  assert.equal(await evaluate('navigator.clipboard.readText()'),'Destination '+source.content);
+  await action(dest,'保存');
+  assert.deepEqual(store.queue.get(chat.id,dest.id).details.attachments.map(row=>row.id),ids);
+  assert.equal(store.queue.get(chat.id,dest.id).details.options?.model||'','');
+
+  await clearPrompt();
+  await action(empty,'复制');
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem('+js(key)+')).nativeMode'),'windows');
+  assert.deepEqual(writes.at(-1),rows.slice(0,3).map(row=>row.path));
+  // The native file write is stubbed so the host clipboard never contains test files.
+  assert.equal(await evaluate(`$('#prompt').dispatchEvent(new ClipboardEvent('paste',{
+    clipboardData:new DataTransfer(),bubbles:true,cancelable:true}))`),false);
+  await assertIds(ids.slice(0,3));
+  assert.equal(await evaluate("$('#prompt').value"),'');
+  await clearPrompt();
+  await copy(source,source.content);
+  await evaluate('navigator.clipboard.writeText("External text")');
+  await paste('#prompt');
+  await wait("$('#prompt').value==='External text'");
+  assert.deepEqual(await evaluate('StarportComposer.ids()'),[]);
+
+  await clearPrompt();
+  await copy(source,source.content);
+  // Simulate a clipboard write outside Starport's copy handler with identical text.
+  await evaluate('navigator.clipboard.writeText('+js(source.content)+')');
+  await paste('#prompt');
+  await wait("$('#prompt').value==="+js(source.content)+" && !StarportComposer.busy");
+  assert.deepEqual(await evaluate('StarportComposer.ids()'),[]);
+});
 
 test('Edge restores copied message attachments across editors, projects and windows', {skip:!existsSync(edge),timeout:95000}, async t=>{
   const dir=await mkdtemp(join(tmpdir(),'starport-clipboard-edge-'));
@@ -103,7 +200,7 @@ test('Edge restores copied message attachments across editors, projects and wind
 
   await t.test('mixed copy writes plain text and restores the same IDs in a new conversation and another window',async()=>{
     await open(source);await copy(original);
-    assert.deepEqual(await evaluate('systemClipboard.formats'),['text/plain']);
+    assert.deepEqual(await evaluate('systemClipboard.formats'),['text/plain','text/html']);
     assert.equal(await evaluate('systemClipboard.text'),originalText);
     assert.equal(await evaluate('clipEntry().textNormalized'),normalized);
     assert.equal(writes.length,0);
@@ -118,11 +215,21 @@ test('Edge restores copied message attachments across editors, projects and wind
     await second.call('Page.navigate',{url:origin});
     await second.wait('document.readyState==="complete" && state.chats.length');
     await second.evaluate('openChat('+js(dest.id)+')');
-    assert.equal(await second.evaluate('pasteInto("#prompt",'+js(normalized)+')'),true);
+    const html=await evaluate('systemClipboard.html');
+    assert.equal(await second.evaluate('pasteInto('+['#prompt',normalized,'',false,html].map(js).join(',')+')'),true);
     await second.wait('JSON.stringify(StarportComposer.ids())==='+js(js(ids)));
     assert.equal(await second.evaluate('document.querySelector("#prompt").value'),normalized);
     assert.equal(count(),initial);
     assert.deepEqual(second.errors,[]);
+  });
+
+  await t.test('a new Windows clipboard sequence invalidates a matching HTML marker',async()=>{
+    await open(source);await copy(original);await open(dest);await clearPrompt();
+    sequence++;
+    await paste('#prompt',normalized);
+    await wait('clipEntry()===null && !StarportComposer.busy');
+    assert.equal(await evaluate("$('#prompt').value"),normalized);
+    assert.deepEqual(await evaluate('StarportComposer.ids()'),[]);
   });
 
   await t.test('foreign clipboard text and screenshots never restore old attachments',async()=>{
@@ -135,6 +242,24 @@ test('Edge restores copied message attachments across editors, projects and wind
     await wait("StarportComposer.readAttachments()[0]?.name==='fresh.png'");
     assert.equal(await evaluate('clipEntry()'),null);
     assert.equal(count(),initial+1);
+  });
+
+  await t.test('mobile clipboard restores attachments only with the original HTML marker',async()=>{
+    await evaluate("document.head.append(el('meta',{name:'starport-mobile-channel',content:'1'}))");
+    try {
+      await open(source);await copy(original);await open(dest);await clearPrompt();
+      await paste('#prompt',normalized);
+      await awaitIds(ids);
+      assert.equal(await evaluate('systemClipboard.text'),originalText);
+      await clearPrompt();
+      await evaluate('navigator.clipboard.writeText('+js(originalText)+')');
+      await paste('#prompt',normalized);
+      await wait('!StarportComposer.busy');
+      assert.equal(await evaluate("$('#prompt').value"),normalized);
+      assert.deepEqual(await evaluate('StarportComposer.ids()'),[]);
+    } finally {
+      await evaluate("document.querySelector('meta[name=starport-mobile-channel]').remove()");
+    }
   });
 
   await t.test('pure attachments use native sequence or browser and text fallbacks',async()=>{
@@ -253,17 +378,19 @@ test('Edge restores copied message attachments across editors, projects and wind
   });
   await t.test('the execCommand compatibility path keeps its own payload',async()=>{
     await open(source);
-    await evaluate(`navigator.clipboard.writeText=async()=>{throw Error('Access denied')};
+    await evaluate(`navigator.clipboard.write=async()=>{throw Error('Access denied')};
       const exec=document.execCommand.bind(document);
       document.execCommand=(action,...args)=>{
         if(action!=='copy')return exec(action,...args);
-        systemClipboard={text:document.activeElement.value,formats:['text/plain']};
-        document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true}));
+        const data=new DataTransfer();
+        const area=document.activeElement;
+        area.dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}));
+        systemClipboard={text:data.getData('text/plain'),html:data.getData('text/html'),formats:[...data.types]};
         return true;
       };`);
     await copy(original);
     assert.equal(await evaluate('clipEntry().textNormalized'),normalized);
-    assert.deepEqual(await evaluate('systemClipboard.formats'),['text/plain']);
+    assert.deepEqual(await evaluate('systemClipboard.formats'),['text/plain','text/html']);
   });
   assert.deepEqual(browser.errors,[]);
 });

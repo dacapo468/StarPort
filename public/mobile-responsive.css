@@ -140,6 +140,7 @@
   #settings-dialog :is(input,select,textarea) { max-inline-size: 100%; font-size: 16px; }
 
   html[data-theme] #welcome { padding: 24px 18px 8px; }
+  .welcome-connection-guide { margin-top: 12px; padding-block: 12px; }
   #welcome-profile-hint { margin-top: 8px; }
   #welcome-profile-hint-btn { min-height: 44px; }
   html[data-theme] #conversation { padding: 16px 14px 34px; }

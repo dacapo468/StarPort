@@ -337,7 +337,7 @@ test('bottom guard times out while hidden or waiting for an image and cancellati
 test('tail messages use real layout and citations opt out of bottom sticking', () => {
   const read = path => readFileSync(new URL('../public/' + path, import.meta.url), 'utf8');
   assert.match(read('style.css'), /#messages > \.message:nth-last-child\(-n\+6\)\s*\{\s*content-visibility: visible/);
-  assert.match(read('app.js'), /showChat\(id, data, \{ (?:historyEntry, )?keepScroll: sameChat \|\| !!cached, stickToBottom: !includeMessageId \}\)/);
+  assert.match(read('app.js'), /showChat\(id, data, \{ (?:historyEntry, )?keepScroll: sameChat \|\| !!cached, stickToBottom: !includeMessageId, bindingEpoch \}\)/);
   assert.match(read('app.js'), /showChat\(id, cached, \{ historyEntry, cached: true, stickToBottom: !includeMessageId \}\)/);
   assert.match(read('shared-context.js'), /cancelStickToBottom\?\.\(\);\s*target\.scrollIntoView/);
 });

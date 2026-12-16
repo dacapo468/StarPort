@@ -11,10 +11,65 @@ import { prepareExternalClaude, editDenyRule } from '../external-tools/claude-la
 import { externalToolServers } from '../external-tools/claude-tools.mjs';
 import {requireClaudeNetworkProtection} from '../claude-network.mjs';
 
-// Claude Code reports a background agent or workflow in a later native turn of
-// the same session; `claude -p` holds its result for exactly these task types.
-// Background shells end with the process there too, so they never hold a turn.
+// Claude Code can report background task results in a later native turn.
 const HOLDING_TASKS=new Set(['local_agent','local_workflow']);
+const ENDED_TASKS=new Set(['completed','failed','killed','stopped']);
+const FINITE_BASH_COMMANDS={
+  node:/^(?:--test(?:\s|$)|(?:\.\/)?scripts\/(?:run-tests|build-[\w-]+|package-release)\.mjs(?:\s|$))/,
+  npm:/^(?:run(?:-script)?\s+)?(?:test|build|package|pack)(?:[:_-](?!watch|dev|serve)[\w-]+)?(?:\s|$)/,
+  python:/^-m\s+(?:pytest|unittest|build)(?:\s|$)/,
+  cargo:/^(?:test|build|package)(?:\s|$)/,
+  go:/^(?:test|build)(?:\s|$)/,
+  make:/^(?:test|build|package)(?:\s|$)/,
+  cmake:/^--build(?:\s|$)/,
+  dotnet:/^(?:test|build|pack)(?:\s|$)/,
+  playwright:/^test(?:\s|$)/,
+  vite:/^build(?:\s|$)/,
+  vitest:/^(?:run|--run)(?:\s|$)/,
+  pytest:/^/,
+  jest:/^/,
+  tsc:/^/,
+};
+const BASH_HELPERS=new Set(['cd','echo','printf','grep','head','tee','wc']);
+
+function finiteBackgroundBash(input){
+  const {command,run_in_background}=input||{};
+  if(run_in_background!==true||typeof command!=='string'||/`|\$\(/.test(command))return false;
+  // Recognize simple command chains and log redirections. Unknown syntax or
+  // a command outside this allowlist keeps the regular end-of-turn behavior.
+  const tokens=/\r?\n|[^\S\r\n]+|&&|\|\||[;|]|\d*>&\d+|\d*(?:>>|>|<)|(?:'[^'\r\n]*'|"[^"\r\n]*"|\\[^\r\n]|[^\s"'\\;&|<>()])+/gy;
+  let offset=0,redirect=false,finite=false;
+  let words=[];
+  for(const [token] of (command+'\n').matchAll(tokens)){
+    offset+=token.length;
+    if(/^(?:\r?\n|&&|\|\||[;|])$/.test(token)){
+      if(redirect)return false;
+      if(!words.length)continue;
+      const [commandName,...args]=words;
+      words=[];
+      let name=commandName.replace(/^\.\//,'').replace(/\.(?:cmd|exe)$/i,'');
+      if(['pnpm','yarn','bun'].includes(name))name='npm';
+      if(name==='python3')name='python';
+      if(name==='npx'||name==='npm'&&args[0]==='exec'){
+        if(name==='npm')args.shift();
+        while(['--','--yes','-y'].includes(args[0]))args.shift();
+        name=args.shift();
+      }
+      if(BASH_HELPERS.has(name))continue;
+      if(args.some(arg=>/^--(?:watch|continuous)|^-[a-z]*w[a-z]*$|(?:^|[:_-])watch(?:$|[:_-])/i.test(arg)))return false;
+      if(!Object.hasOwn(FINITE_BASH_COMMANDS,name)||!FINITE_BASH_COMMANDS[name].test(args.join(' ')))return false;
+      finite=true;
+    }else if(/^\d*(?:>|<)/.test(token)){
+      if(redirect)return false;
+      redirect=!token.includes('>&');
+    }else if(token.trim()){
+      const word=token.replace(/^(['"])(.*)\1$/,'$2');
+      if(!redirect&&(words.length||!/^[A-Za-z_][\w]*=/.test(word)))words.push(word);
+      redirect=false;
+    }
+  }
+  return offset===command.length+1&&finite;
+}
 
 // Every current Claude model stops one response, thinking included, at 128k
 // output tokens, and Claude Code drops reasoning cut off there rather than
@@ -34,7 +89,7 @@ const thinkingServer=({createSdkMcpServer,tool})=>createSdkMcpServer({name:'star
     async()=>({content:[{type:'text',text:'Checkpoint recorded. Continue your reasoning from here.'}]}),
     {annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}})]});
 
-export async function runClaude({runtime,options,session,initialContext,prompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl,knowledgeDirs=[],roomDirs=[],makeQuery,sdkOptions={},requireCompanionTools=false,backgroundSettleMs=30000,retryTimeoutMs}) {
+export async function runClaude({runtime,options,session,initialContext,prompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl,knowledgeDirs=[],roomDirs=[],makeQuery,sdkOptions={},requireCompanionTools=false,backgroundSettleMs=30000,backgroundBashWaitMs=60*60_000,retryTimeoutMs}) {
   let stream,child,finishInput,wakeInput,externalCleanup,externalTools,canceled=false,accepting=true,failure='';
   const queued=[],inFlight=new Map();
   const abortController=new AbortController(),pending=new Map();
@@ -47,9 +102,10 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   const state={model:initialContext?.model,windowTokens:initialContext&&Object.hasOwn(initialContext,'modelWindowTokens')?initialContext.modelWindowTokens:initialContext?.windowTokens};
   const initialId=randomUUID();
   let initialPending=true,modelActivity=false,previousTaskNotice=false,unrelatedResults=0;
-  // After this request's own result, `waiting` keeps the native process for
-  // background agents that report back in follow-up native turns.
-  const background=new Map();
+  // Keep task membership separate from the Bash call metadata. The snapshot
+  // may arrive on either side of the edge and has no tool_use_id.
+  const background=new Map(),bashCalls=new Map(),bashTaskCalls=new Map();
+  let bashWaitTimer=null,bashWaitExpired=false,waitedForBash=false;
   let backgroundLevel=false,waiting=false,turnActive=true,settled=false,settleTimer=null,phase='answering',separate=false,lost='';
   const userContent=(text,images)=>{
     const content=images.length?[{type:'text',text},...images.map(image=>({type:'image',source:{type:'base64',media_type:image.mime,data:image.data}}))]:text;
@@ -73,23 +129,45 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     item.delivered=true;if(!item.internal)emit({type:'input-consumed',id});
   }
   function trackBackground(message){
-    if(message.type!=='system'||message.parent_tool_use_id)return;
+    if(message.parent_tool_use_id)return;
+    if(message.type==='user'&&!message.isReplay&&message.tool_use_result?.backgroundTaskId&&!message.tool_use_result.backgroundEndsWithFinalResponse){
+      const results=Array.isArray(message.message?.content)?message.message.content.filter(block=>block.type==='tool_result'):[];
+      if(results.length!==1||results[0].is_error)return;
+      const {backgroundTaskId}=message.tool_use_result,{tool_use_id}=results[0];
+      if(!bashCalls.has(tool_use_id))return;
+      bashTaskCalls.set(backgroundTaskId,tool_use_id);
+      if(!backgroundLevel&&!ENDED_TASKS.has(state.tasks?.[backgroundTaskId]?.status)&&!state.tasks?.[backgroundTaskId]?.hidden)
+        background.set(backgroundTaskId,{type:'local_bash',description:background.get(backgroundTaskId)?.description||bashCalls.get(tool_use_id).description});
+      return;
+    }
+    if(message.type!=='system')return;
     if(message.subtype==='background_tasks_changed'&&Array.isArray(message.tasks)){
       // Level signal with replace semantics; a missed edge cannot wedge it.
       backgroundLevel=true;background.clear();
       for(const task of message.tasks)if(!task.ambient)background.set(task.task_id,{type:task.task_type,description:task.description});
       return;
     }
+    if(message.subtype==='task_started'&&message.task_type==='local_bash'&&message.tool_use_id&&!message.owned_by_subagent)
+      bashTaskCalls.set(message.task_id,message.tool_use_id);
     if(backgroundLevel)return;
     // Older CLIs only send the task edges.
     const task=state.tasks?.[message.task_id];
     if(message.subtype==='task_started'&&message.is_backgrounded&&!message.owned_by_subagent&&!message.ambient&&!message.skip_transcript)
       background.set(message.task_id,{type:message.task_type,description:message.description});
     if(message.subtype==='task_updated'&&message.patch?.is_backgrounded&&task&&!task.hidden)background.set(message.task_id,{type:task.taskType,description:task.task});
-    if(message.subtype==='task_notification'||message.subtype==='task_updated'&&['completed','failed','killed'].includes(message.patch?.status))background.delete(message.task_id);
+    if(message.subtype==='task_notification'||message.subtype==='task_updated'&&ENDED_TASKS.has(message.patch?.status))background.delete(message.task_id);
   }
-  const holding=()=>[...background.values()].some(task=>HOLDING_TASKS.has(task.type));
+  const holdingBash=()=>!bashWaitExpired&&[...background].some(([id,task])=>
+    task.type==='local_bash'&&bashCalls.get(bashTaskCalls.get(id))?.finite);
+  const holding=()=>holdingBash()||[...background.values()].some(task=>HOLDING_TASKS.has(task.type));
   function watch(){
+    const waitingForBash=waiting&&holdingBash();
+    if(waitingForBash&&!bashWaitTimer){
+      waitedForBash=true;
+      bashWaitTimer=setTimeout(()=>{bashWaitExpired=true;watch();},backgroundBashWaitMs);
+      bashWaitTimer.unref?.();
+    }
+    if(!waitingForBash&&bashWaitTimer){clearTimeout(bashWaitTimer);bashWaitTimer=null;}
     const idle=waiting&&!turnActive&&!inFlight.size&&!holding();
     // The CLI starts its follow-up turn as the task settles. Without one, the
     // request is complete: finish rather than wait on a turn that never comes.
@@ -112,8 +190,8 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     const shells=[...background.values()].every(item=>item.type==='local_bash');
     emit({type:'notice',text:canceled
       ?`已停止等待后台任务；这些任务随本轮一起停止，结果不会再返回：${list}。`
-      :`${exit}本轮结束时仍在运行的后台${shells?'命令':'任务'}已随本轮停止：${list}。`+
-        (shells?'星港在每轮结束时关闭 Claude Code（与 claude -p 相同），需要持续运行的服务请在终端里单独启动。':'')});
+      :`${exit}${bashWaitExpired?'等待后台命令已达时间上限。':''}本轮结束时仍在运行的后台${shells?'命令':'任务'}已随本轮停止：${list}。`+
+        (shells?'星港在每轮结束时关闭 Claude Code，需要持续运行的服务请在终端里单独启动。':'')});
     background.clear();
   }
   function resolveRequest(id,result){
@@ -148,7 +226,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   };
   setControl({stop,inputMode:'steer',canSend:()=>accepting&&!canceled,steer:async(text,{id,images=[]})=>{
     if(!accepting||canceled)throw new Error('当前任务已结束；输入已保留，请重新发送。');
-    const item={id,text,content:userContent(text,images),delivered:false};inFlight.set(id,item);queued.push(item);wakeInput?.();return {delivery:'queued'};
+    const item={id,text,content:userContent(text,images),delivered:false};inFlight.set(id,item);queued.push(item);wakeInput?.();watch();return {delivery:'queued'};
   },answer:async(id,answer)=>{
     const request=pending.get(String(id));if(!request)throw new Error('该请求已失效');
     if(!['accept','decline','skip'].includes(answer.decision)||answer.decision==='skip'&&!request.questions)throw new Error('无效的审批选项');
@@ -241,6 +319,10 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       }
       for(const event of parseEvent('claude',message,state)){
         if(event.type==='session')state.sessionId=event.id;
+        if(event.type==='tool'&&!event.scope&&typeof event.input?.command==='string'&&['assistant','stream_event'].includes(message.type)){
+          const name=event.name||(message.type==='stream_event'?state.streams.root?.blocks?.[message.event.index]?.name:null);
+          if(name==='Bash')bashCalls.set(event.id,{finite:finiteBackgroundBash(event.input),description:event.input.description});
+        }
         // A continuation turn streams after the previous result's text.
         if(event.type==='delta'&&separate){separate=false;emit({type:'delta',text:'\n\n'});}
         if(event.type==='error')failure=event.message;else emit(event);
@@ -249,6 +331,10 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       trackBackground(message);
       if(state.terminal){
         initialPending=false;
+        // A Bash completion can race a user's guidance turn. Its result can
+        // arrive before the native notification gets a turn of its own.
+        const guidanceBeforeBashReport=waiting&&waitedForBash&&!bashWaitExpired&&
+          (ownsResult||!receiptIds.length&&[...inFlight.values()].some(item=>item.delivered));
         if(Array.isArray(message.user_message_uuids)){
           for(const id of message.user_message_uuids){confirmInput(id);inFlight.delete(id);}
           // The native UUID list is capped at 64; folded-input echoes remain
@@ -258,7 +344,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
           // Older CLIs echo folded messages but omit the full result UUID list.
           for(const [id,item]of inFlight)if(item.delivered||id===message.user_message_uuid||item.internal&&item.sent&&modelActivity&&!receiptIds.length){confirmInput(id);inFlight.delete(id);}
         }
-        if(!failure&&!inFlight.size&&!holding()&&!canceled){
+        if(!failure&&!inFlight.size&&!holding()&&!guidanceBeforeBashReport&&!canceled){
           const followUp=companionWaitFollowUp(contextTools,emit);
           if(followUp){
             const item={id:randomUUID(),content:followUp.prompt,internal:true};
@@ -266,7 +352,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
             waiting=false;
           }
         }
-        if(failure||!inFlight.size&&!holding()){accepting=false;finishInput();break;}
+        if(failure||!inFlight.size&&!holding()&&!guidanceBeforeBashReport){accepting=false;finishInput();break;}
         if(!inFlight.size)waiting=true;
         state.terminal=false;
         modelActivity=false;separate=true;
@@ -287,6 +373,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   finally{
     retry.clear();
     clearTimeout(settleTimer);
+    clearTimeout(bashWaitTimer);
     abortController.abort();
     accepting=false;signal?.removeEventListener('abort',stop);finishInput();
     for(const [id,request] of pending)resolveRequest(id,request.deny('本次执行已结束，权限请求失效。'));

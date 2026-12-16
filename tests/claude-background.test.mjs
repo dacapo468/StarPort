@@ -9,8 +9,11 @@ const usage = { input_tokens: 5, output_tokens: 10, cache_read_input_tokens: 0, 
 const init = { type: 'system', subtype: 'init', session_id: 'session', model: 'test' };
 const agent = { task_id: 'agent-1', task_type: 'local_agent', description: 'Find workflow UI' };
 const shell = { task_id: 'shell-1', task_type: 'local_bash', description: 'npm run dev' };
+const build = { task_id: 'build-1', task_type: 'local_bash', description: 'Compile the project' };
 const started = task => ({ type: 'system', subtype: 'task_started', ...task, tool_use_id: 'call-' + task.task_id,
   subagent_type: task.task_type === 'local_agent' ? 'Explore' : undefined, is_backgrounded: true });
+const bash = (task, command, input = {}) => ({ type: 'assistant', message: { content: [{ type: 'tool_use',
+  id: 'call-' + task.task_id, name: 'Bash', input: { command, description: task.description, run_in_background: true, ...input } }] } });
 const level = (...tasks) => ({ type: 'system', subtype: 'background_tasks_changed', tasks });
 const done = task => ({ type: 'system', subtype: 'task_notification', task_id: task.task_id, status: 'completed', summary: 'done' });
 const text = value => ({ type: 'assistant', message: { id: 'm-' + value.length, content: [{ type: 'text', text: value }] } });
@@ -54,11 +57,11 @@ test('without the level signal, task edges still hold the turn for a background 
   assert.equal(answers(events).at(-1), '查到了。');
 });
 
-test('background shells end with the turn, as under claude -p, and the reply says so', async () => {
+test('a background service ends with the reply and displays a notice', async () => {
   const events = [];
   const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
     const first = (await prompt[Symbol.asyncIterator]().next()).value;
-    yield started(shell); yield level(shell);
+    yield bash(shell, 'npm run dev'); yield started(shell); yield level(shell);
     yield result('开发服务器已启动。', { user_message_uuids: [first.uuid] });
     assert.fail('a background shell must not hold the turn');
   } });
@@ -66,7 +69,119 @@ test('background shells end with the turn, as under claude -p, and the reply say
   assert.equal(taskStatus(events, shell.task_id), 'interrupted');
   const notice = events.find(e => e.type === 'notice')?.text || '';
   assert.match(notice, /后台命令已随本轮停止：npm run dev/);
-  assert.match(notice, /claude -p/);
+  assert.match(notice, /需要持续运行的服务请在终端里单独启动/);
+});
+
+test('finite Bash tasks keep the reply open independently when a service is also running', async () => {
+  const events = [];
+  const pack = { ...build, task_id: 'pack-1', description: 'Package the release' };
+  const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
+    const first = (await prompt[Symbol.asyncIterator]().next()).value;
+    yield bash(shell, 'npm run dev'); yield started(shell);
+    yield bash(build, 'pnpm run build'); yield started(build);
+    yield level(shell, build, pack);
+    // Task edges and full inputs may also follow the snapshot.
+    yield started(pack); yield bash(pack, 'npm run package');
+    yield result('正在构建和打包。', { user_message_uuids: [first.uuid] });
+    assert.equal(events.filter(e => e.type === 'phase').at(-1).phase, 'background');
+    yield done(build); yield level(shell, pack);
+    yield text('构建成功。'); yield result('构建成功。');
+    assert.equal(events.filter(e => e.type === 'phase').at(-1).phase, 'background');
+    yield { ...done(pack), status: 'failed', summary: 'Packaging exited with code 1' }; yield level(shell);
+    yield text('打包失败。'); yield result('打包失败。');
+  } });
+  await runClaude({ ...base, makeQuery, emit: e => events.push(e) });
+  assert.deepEqual(answers(events), ['正在构建和打包。', '构建成功。', '打包失败。']);
+  assert.equal(taskStatus(events, build.task_id), 'complete');
+  assert.equal(taskStatus(events, pack.task_id), 'error');
+  assert.equal(taskStatus(events, shell.task_id), 'interrupted');
+});
+
+test('old CLI edges and a structured Bash tool result link a task to streamed input', async () => {
+  const events = [];
+  const id = 'call-' + build.task_id;
+  const partial = event => ({ type: 'stream_event', event: { index: 0, ...event } });
+  const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
+    const first = (await prompt[Symbol.asyncIterator]().next()).value;
+    yield partial({ type: 'content_block_start', content_block: { type: 'tool_use', id, name: 'Bash', input: {} } });
+    for (const partial_json of ['{"command":"npx vitest run",', '"run_in_background":true}']) {
+      yield partial({ type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json } });
+    }
+    yield partial({ type: 'content_block_stop' });
+    yield { ...started(build), tool_use_id: undefined, is_backgrounded: false };
+    yield { type: 'system', subtype: 'task_updated', task_id: build.task_id, patch: { is_backgrounded: true } };
+    yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'Running in background' }] },
+      tool_use_result: { backgroundTaskId: build.task_id, stdout: '', stderr: '', interrupted: false } };
+    yield result('正在测试。', { user_message_uuids: [first.uuid] });
+    yield { type: 'system', subtype: 'task_updated', task_id: build.task_id, patch: { status: 'completed' } };
+    yield text('测试通过。'); yield result('测试通过。');
+  } });
+  await runClaude({ ...base, makeQuery, emit: e => events.push(e) });
+  assert.deepEqual(answers(events), ['正在测试。', '测试通过。']);
+  assert.equal(taskStatus(events, build.task_id), 'complete');
+});
+
+test('watch, unknown commands, and foreground inputs never hold the reply based on their description', async () => {
+  for (const [command, input] of [
+    ['npm test -- --watchAll', {}], ['npm run build:watch', {}], ['npm test && npm run dev', {}],
+    ['echo "npm test" | cat', {}], ['custom-check.exe', {}], ['npm test', { run_in_background: false }],
+  ]) {
+    const events = [];
+    const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
+      const first = (await prompt[Symbol.asyncIterator]().next()).value;
+      yield bash(build, command, input); yield started(build); yield level(build);
+      yield result('命令已启动。', { user_message_uuids: [first.uuid] });
+      assert.fail(`the CLI must stop after reporting ${command}`);
+    } });
+    await runClaude({ ...base, makeQuery, emit: e => events.push(e) });
+    assert.equal(taskStatus(events, build.task_id), 'interrupted');
+  }
+});
+
+test('guidance can be delivered while waiting for Bash and Stop still ends the wait', async () => {
+  let control, release;
+  const events = [], wait = new Promise(resolve => { release = resolve; });
+  const makeQuery = ({ prompt }) => ({ close() { release(); }, async *[Symbol.asyncIterator]() {
+    const input = prompt[Symbol.asyncIterator]();
+    const first = (await input.next()).value;
+    yield bash(build, 'node --test'); yield started(build);
+    yield result('正在测试。', { user_message_uuids: [first.uuid] });
+    const guidance = (await input.next()).value;
+    yield text('收到。'); yield result('收到。', { user_message_uuids: [guidance.uuid] });
+    await wait;
+  } });
+  const running = runClaude({ ...base, makeQuery, setControl: value => { control = value; }, emit: e => events.push(e) });
+  await tick(); await tick();
+  await control.steer('汇报失败的测试', { id: 'guide-bash' });
+  await tick();
+  assert.ok(events.some(e => e.type === 'input-consumed' && e.id === 'guide-bash'));
+  assert.equal(control.canSend(), true);
+  await control.stop();
+  await running;
+  assert.deepEqual(answers(events), ['正在测试。', '收到。']);
+  assert.equal(taskStatus(events, build.task_id), 'interrupted');
+  assert.match(events.find(e => e.type === 'notice').text, /已停止等待后台任务/);
+});
+
+test('a guidance result cannot close the CLI just as its last Bash task completes', async () => {
+  let control;
+  const events = [];
+  const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
+    const input = prompt[Symbol.asyncIterator]();
+    const first = (await input.next()).value;
+    yield bash(build, 'npm test'); yield started(build); yield level(build);
+    yield result('正在测试。', { user_message_uuids: [first.uuid] });
+    const guidance = (await input.next()).value;
+    yield text('收到。');
+    yield done(build); yield level();
+    yield result('收到。', { user_message_uuids: [guidance.uuid] });
+    yield text('测试通过。'); yield result('测试通过。');
+  } });
+  const running = runClaude({ ...base, makeQuery, setControl: value => { control = value; }, emit: e => events.push(e) });
+  await tick(); await tick();
+  await control.steer('只给摘要', { id: 'guide-bash-end' });
+  await running;
+  assert.deepEqual(answers(events), ['正在测试。', '收到。', '测试通过。']);
 });
 
 test('Stop while waiting ends the wait, keeps the reply and marks the agent stopped', async () => {
@@ -154,5 +269,25 @@ for (const mode of ['follow-up', 'silent']) {
     assert.deepEqual(answers(events), ['Looking it up; I will reply when it finishes.',
       ...(mode === 'follow-up' ? ['Here is the step-by-step tutorial.'] : [])]);
     assert.equal(taskStatus(events, agent.task_id), 'complete');
+  });
+}
+
+for (const mode of ['success', 'failed', 'silent', 'stuck']) {
+  test(`actual SDK transport handles a full test suite in the background (${mode})`, async () => {
+    const events = [];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      await runClaude({ ...base, backgroundSettleMs: 100, backgroundBashWaitMs: mode === 'stuck' ? 50 : 5000,
+        runtime: { command: process.execPath, prefixArgs: [fileURLToPath(new URL('./fixtures/claude-background-agent.mjs', import.meta.url)), 'bash-' + mode] },
+        signal: controller.signal, emit: e => events.push(e),
+        sdkOptions: { persistSession: false, settingSources: [], env: { CLAUDECODE: undefined } } });
+    } finally { clearTimeout(timer); }
+    assert.equal(controller.signal.aborted, false);
+    assert.deepEqual(answers(events), ['Running the full test suite.',
+      ...({ success: ['All tests passed.'], failed: ['The test suite failed.'] }[mode] || [])]);
+    assert.equal(taskStatus(events, 'tests-1'), { success: 'complete', failed: 'error', silent: 'complete', stuck: 'interrupted' }[mode]);
+    if (mode === 'stuck') assert.match(events.find(e => e.type === 'notice').text, /时间上限/);
+    else assert.ok(!events.some(e => e.type === 'notice'));
   });
 }

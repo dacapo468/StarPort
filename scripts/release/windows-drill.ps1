@@ -13,7 +13,10 @@ if ($Port -le 3211 -or $Port -ge 65534) { throw 'Use an isolated port above 3211
 
 $release = if ($ReleaseDirectory) { (Resolve-Path $ReleaseDirectory).Path } else { Join-Path $Repository 'output\release' }
 $drill = Join-Path $release ('windows-drill-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff'))
-$installation = Join-Path $drill 'install'
+$installation = Join-Path $drill 'StarPort install'
+$dirOverride = Join-Path $drill 'DIR override'
+$infOverride = Join-Path $drill 'INF override'
+$overrideInf = Join-Path $drill 'redirect.inf'
 $data = Join-Path $drill 'data'
 $fixture = Join-Path $drill 'fixture.json'
 $workspace = Join-Path $drill 'synthetic-project'
@@ -24,7 +27,8 @@ $control = Join-Path $installation 'scripts\package-control.mjs'
 $hostExe = Join-Path $installation 'StarPort.exe'
 $group = 'StarPort release drill'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) "$group\StarPort.lnk"
-$registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{2210CAA7-3F6C-44F9-94EA-51E20F566D72}_is1'
+$appId = '{2210CAA7-3F6C-44F9-94EA-51E20F566D72}'
+$registry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${appId}_is1"
 $version1 = if ($CandidateVersion) { $CandidateVersion } else { '0.3.0-rc.1' }
 $version2 = '0.3.0-rc.2'
 $operation = 0
@@ -43,24 +47,83 @@ function Run-Node {
     & $node @args
     if ($LASTEXITCODE -ne 0) { throw "Bundled Node command exited $LASTEXITCODE." }
 }
-function Run-Installer($file, [string[]]$options) {
+function Run-Installer($file, [string[]]$options, $silent = '/VERYSILENT', $expectedFailure) {
     $script:operation++
     $log = Join-Path $drill "inno-$script:operation.log"
-    $command = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="{0}"' -f $log)) + $options
+    $command = @($silent, '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="{0}"' -f $log)) + $options
     $process = Start-Process -FilePath $file -ArgumentList $command -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "Installer exited $($process.ExitCode). See $log" }
+    if ($expectedFailure) {
+        if (!$process.ExitCode -or !(Select-String -LiteralPath $log -SimpleMatch $expectedFailure -Quiet)) {
+            throw "Expected installer failure $expectedFailure. See $log"
+        }
+    } elseif ($process.ExitCode -ne 0) {
+        throw "Installer exited $($process.ExitCode). See $log"
+    }
 }
-function Install-StarPort($version) {
+function Get-RegisteredUninstaller($entry) {
+    if ($entry.'Inno Setup: App Path' -ne $installation -or
+        ([string]$entry.InstallLocation).TrimEnd('\') -ne $installation) {
+        throw 'Uninstall registration does not point to the drill installation.'
+    }
+    $command = [regex]::Match([string]$entry.UninstallString, '^"([^"]+)"$')
+    if (!$command.Success) { throw 'Unexpected UninstallString format.' }
+    $uninstaller = $command.Groups[1].Value
+    if ((Split-Path -Parent $uninstaller) -ne $installation -or
+        (Split-Path -Leaf $uninstaller) -notmatch '^unins\d{3}\.exe$' -or
+        $entry.QuietUninstallString -ne ('"{0}" /SILENT' -f $uninstaller) -or
+        !(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or
+        !(Test-Path -LiteralPath ([IO.Path]::ChangeExtension($uninstaller, '.dat')) -PathType Leaf)) {
+        throw 'Uninstall commands do not point to the installed Inno uninstaller.'
+    }
+    $uninstaller
+}
+function Require-NoSecondInstallation {
+    foreach ($path in @($dirOverride, $infOverride)) {
+        if (Test-Path -LiteralPath $path) { throw "Installer created a second location at $path." }
+    }
+}
+function Install-StarPort($version, [string[]]$destination, $silent = '/VERYSILENT') {
     $file = Join-Path $release "dist\StarPort-$version-win-x64-setup.exe"
-    Run-Installer $file @('/CURRENTUSER', ('/DIR="{0}"' -f $installation), ('/GROUP="{0}"' -f $group), '/TASKS=""', '/LANG=zh')
-    if (-not (Test-Path $node)) { throw 'Installer did not install bundled Node.' }
+    $options = @('/CURRENTUSER', ('/GROUP="{0}"' -f $group), '/TASKS=""', '/LANG=zh') + $destination
+    Run-Installer $file $options $silent
+    $entry = Get-ItemProperty -LiteralPath $registry
+    if ($entry.DisplayName -cne 'StarPort' -or $entry.DisplayVersion -cne $version) {
+        throw "Wrong uninstall registration name or version: '$($entry.DisplayName)', '$($entry.DisplayVersion)'."
+    }
+    $null = Get-RegisteredUninstaller $entry
+    if (!(Test-Path -LiteralPath $node -PathType Leaf) -or !(Test-Path -LiteralPath $hostExe -PathType Leaf)) {
+        throw 'Expected StarPort.exe and bundled Node in the registered location.'
+    }
+    $marker = Get-Content -LiteralPath (Join-Path $installation 'starport-release.json') -Raw | ConvertFrom-Json
+    if ($marker.version -cne $version) { throw "Installed payload version is '$($marker.version)', expected '$version'." }
     if (-not (Test-Path $menu)) { throw 'Installer did not register the Start menu shortcut.' }
+    Require-NoSecondInstallation
+    Write-Host "Verified uninstall entry for StarPort $version at $installation."
+}
+function Test-InstallerGuards($version) {
+    $file = Join-Path $release "dist\StarPort-$version-win-x64-setup.exe"
+    $options = @('/LANG=en', ('/DIR="{0}"' -f $dirOverride))
+    $mutex = [Threading.Mutex]::new($false, "Global\StarPort.Setup.$appId")
+    try {
+        Run-Installer $file $options -expectedFailure 'InstallInProgress'
+    } finally {
+        $mutex.Dispose()
+    }
+    $value = 'Inno Setup: App Path'
+    $old = Get-ItemPropertyValue -LiteralPath $registry -Name $value
+    try {
+        Set-ItemProperty -LiteralPath $registry -Name $value -Value $dirOverride
+        Run-Installer $file $options -expectedFailure 'InvalidInstallation'
+    } finally {
+        Set-ItemProperty -LiteralPath $registry -Name $value -Value $old
+    }
+    Require-NoSecondInstallation
 }
 function Uninstall-StarPort([switch]$Purge) {
-    $uninstaller = Get-ChildItem -LiteralPath $installation -Filter 'unins*.exe' | Select-Object -First 1
-    if (-not $uninstaller) { throw 'Expected an Inno uninstaller.' }
-    $options = if ($Purge) { @('/PURGE') } else { @() }
-    Run-Installer $uninstaller.FullName $options
+    $uninstaller = Get-RegisteredUninstaller (Get-ItemProperty -LiteralPath $registry)
+    $options = @()
+    if ($Purge) { $options += '/PURGE' }
+    Run-Installer $uninstaller $options
     for ($attempt=0; $attempt -lt 100 -and (Test-Path $node); $attempt++) { Start-Sleep -Milliseconds 100 }
     if (Test-Path $node) { throw 'Uninstall left the bundled Node executable.' }
     if (Test-Path $menu) { throw 'Uninstall left the Start menu shortcut.' }
@@ -119,7 +182,16 @@ try {
         if (Get-Command $command -ErrorAction SilentlyContinue) { throw "$command is still on PATH." }
     }
 
-    Install-StarPort $version1
+    $firstDestination = @(('/DIR="{0}"' -f $installation))
+    $dirAttempt = @(('/DIR="{0}"' -f $dirOverride))
+    Set-Content -LiteralPath $overrideInf -Encoding Unicode -Value @('[Setup]', "Dir=$infOverride")
+    $infAttempt = @(('/LOADINF="{0}"' -f $overrideInf))
+    Install-StarPort $version1 $firstDestination
+    Test-InstallerGuards $version1
+    if ($CandidateVersion) {
+        Install-StarPort $version1 $dirAttempt
+        Install-StarPort $version1 $infAttempt '/SILENT'
+    }
     if ($CandidateVersion) {
         $arguments = @((Join-Path $Repository 'scripts\release\public-snapshot.py'),
             '--inventory', (Join-Path $release 'windows-installed-files.json'))
@@ -149,7 +221,8 @@ try {
     Smoke claude-failure $version1
 
     Set-Content -LiteralPath (Join-Path $data 'package-schema.json') -Encoding ascii -Value '{"schema":0}'
-    Install-StarPort $version2
+    Install-StarPort $version2 $dirAttempt
+    Install-StarPort $version2 $infAttempt '/SILENT'
     if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { throw 'Upgrade left the old server running.' }
     Run-Node $launcher --no-open
     Smoke quiet $version2
@@ -178,7 +251,7 @@ try {
 
     Uninstall-StarPort
     if (-not (Test-Path (Join-Path $data 'hub.sqlite'))) { throw 'Uninstall deleted user data.' }
-    Install-StarPort $version2
+    Install-StarPort $version2 $firstDestination
     Run-Node $launcher --no-open
     Smoke quiet $version2
     Smoke verify $version2
@@ -194,8 +267,8 @@ try {
     Write-Host "Windows drill passed. Evidence: $drill"
 } finally {
     Release-ReadOnlyAcl
-    if (Test-Path $node) {
-        try { Run-Node $control stop; Uninstall-StarPort } catch { Write-Warning "Cleanup needs attention: $_" }
+    if (Test-Path -LiteralPath $registry) {
+        try { Uninstall-StarPort } catch { Write-Warning "Cleanup needs attention: $_" }
     }
     $env:PATH = $savedPath
     $env:HARNESS_HUB_PORT = $savedPort

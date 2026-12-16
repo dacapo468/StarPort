@@ -25,7 +25,7 @@ import { redact } from './process.mjs';
 import { selectedEffort, validateEffort } from './effort.mjs';
 import { contextBinding, emptyContext, sessionFingerprint, legacySessionFingerprint, effectiveContext } from './context.mjs';
 import { validateInput, validateReply } from './interactions.mjs';
-import { contextToolHost,contextCommandBridge,usesContextBridge,contextToolInstructions,callInstructions,HISTORY_READ_TOOLS,MEMORY_READ_TOOLS,MEMORY_PROPOSE_TOOLS,CALL_TOOLS,KNOWLEDGE_TOOLS } from './context-tools.mjs';
+import { contextToolHost,contextCommandBridge,usesContextBridge,contextToolInstructions,callInstructions,HISTORY_READ_TOOLS,MEMORY_READ_TOOLS,MEMORY_PROPOSE_TOOLS,CALL_TOOLS,COLLABORATION_TOOLS,KNOWLEDGE_TOOLS } from './context-tools.mjs';
 import { insideFolder } from './knowledge.mjs';
 import { PromptParts } from './prompt-parts.mjs';
 import { isMemoryEvidence, MODEL_MEMORY_BOUNDARY, stripMemoryProposals } from './memory.mjs';
@@ -41,7 +41,7 @@ const attachmentIds=row=>(row.details.attachments||[]).map(item=>item.id);
 const callSuffix=grant=>{
   if(!grant)return '';
   const roster=createHash('sha256').update(JSON.stringify(grant.callees)).digest('hex').slice(0,16);
-  return ':companion-call-v2='+roster+':calls='+grant.callees.map(c=>c.id).sort().join(',');
+  return ':companion-call-v2='+roster+(grant.canRunCollaboration?':collaboration':'')+':calls='+grant.callees.map(c=>c.id).sort().join(',');
 };
 // Codex keeps the tools a thread started with, so whether it may save to knowledge is part of its session.
 const knowledgeSuffix=(provider,targets)=>provider==='codex'&&targets.length?':knowledge-save':'';
@@ -209,9 +209,11 @@ export class Runner {
     const options=validateOptions(chat.provider,chat.options[chat.provider]);
     // The meter is redrawn on every push of a running reply; a resolution a few seconds old serves it.
     const binding=contextBinding(chat,options),runtime=(this.registry.cachedResolve||this.registry.resolve).call(this.registry,chat.provider,chat.workspace);
-    const suffix=nativeSessionSuffix(chat.provider)+(chat.options?.desk?'':knowledgeSuffix(chat.provider,chat.provider==='codex'?this.store.knowledge.writeTargets(chat):[])+callSuffix(this.companionCalls?.grant(chat)||null));
     const active=this.active.get(chatId),session=this.store.session(chatId,chat.provider);
     const cursorMessage=session?this.store.messageById(chatId,session.cursor):null;
+    const requestId=cursorMessage?.details?.userMessageId||session?.cursor;
+    const request=requestId?this.store.messageById(chatId,requestId):null;
+    const suffix=nativeSessionSuffix(chat.provider)+(chat.options?.desk?'':knowledgeSuffix(chat.provider,chat.provider==='codex'?this.store.knowledge.writeTargets(chat):[])+callSuffix(this.companionCalls?.grant(chat,{requestText:request?.role==='user'?request.content:''})||null));
     const priorEpoch=cursorMessage?.details?.memory?.epoch??this.store.lastAssistant(chatId)?.details?.memory?.epoch;
     const current=value=>this.compatibleFingerprint(value,runtime,chat,options,suffix,priorEpoch);
     const message=active?.message||(current(session?.fingerprint)?cursorMessage:null);
@@ -272,6 +274,8 @@ export class Runner {
     const options=validateOptions(provider,chat.options[provider]);
     const desk=metadata.desk||chat.options?.desk;
     if(desk)return {options,desk};
+    if(provider==='antigravity'&&chat.options[provider]?.sandbox==null)
+      options.sandbox=this.preferences.all()[provider].sandbox;
     if(providerDefinition(provider).fastMode&&!Object.hasOwn(options,'fastMode')){
       const fastMode=this.preferences.all()[provider]?.fastMode;
       if(typeof fastMode==='boolean')options.fastMode=fastMode;
@@ -465,10 +469,14 @@ export class Runner {
       // Desk turns are Starport's own machinery. The active turn grants the companion memory reading
       // and/or proposals; history tools stay off. Memory is scoped to, and evidence comes from,
       // the conversation the desk works for, never the assembled desk prompt.
-      // callChain includes every caller, including repeated calls to the same companion.
       // An isolated collaboration desk can only use the live run's delegated edges.
-      const availableGrant=(metadata.disableCompanionCalls&&!metadata.dispatchStep)||(metadata.bare&&!chat.options?.desk?.collabRunId)||metadata.disableContextTools||metadata.seat==='blind'?null:
-        this.companionCalls?.grant(chat,{chain:metadata.callChain||[],companionId:replyAuthor?.id??null,options})||null;
+      const sourceUserId=metadata.dispatchStep?.userMessageId||metadata.callUserMessageId||metadata.nativeRecovery?.userId;
+      const sourceChatId=chat.options?.desk?.parentChatId||chat.id;
+      const sourceUser=sourceUserId?this.store.messageById(sourceChatId,sourceUserId):null;
+      const requestText=sourceUser?.role==='user'?sourceUser.content:
+        !sourceUserId&&!chat.options?.desk?text:'';
+      const availableGrant=(metadata.disableCompanionCalls&&!metadata.dispatchStep)||(metadata.bare&&!chat.options?.desk?.collabRunId)||metadata.disableContextTools||metadata.seat==='blind'||metadata.systemTurn||metadata.background?null:
+        this.companionCalls?.grant(chat,{companionId:replyAuthor?.id??null,options,requestText,userMessageId:sourceUser?.id})||null;
       const grant=metadata.disableCompanionCalls?null:availableGrant;
       if(grant?.collabRoot)text+='\n\n'+callInstructions(chat.provider,grant.callees,{collab:true});
       // Knowledge folders this turn may save into, when the user asks for it (knowledge.mjs).
@@ -484,7 +492,7 @@ export class Runner {
         ...allowContext&&metadata.historyRead===true?HISTORY_READ_TOOLS:[],
         ...allowContext&&metadata.memory?.read?MEMORY_READ_TOOLS:[],
         ...allowContext&&metadata.memory?.propose?MEMORY_PROPOSE_TOOLS:[],
-        ...grant?CALL_TOOLS:[],...knowledgeTargets.length?KNOWLEDGE_TOOLS:[]
+        ...grant?CALL_TOOLS:[],...grant?.canRunCollaboration?COLLABORATION_TOOLS:[],...knowledgeTargets.length?KNOWLEDGE_TOOLS:[]
       ]):null;
       const noContextTools=metadata.disableContextTools||(deskTools?deskTools.size===0:!allowContext);
       const memoryProjectId=memoryChat?.project_id||null;
@@ -538,6 +546,7 @@ export class Runner {
       run.companionId=companionId;
       run.gearId=gear?.id;
       if(grant)grant.workId ||= run.workId;
+      if(grant&&!desk)grant.userMessageId ||= user.id;
       if(!metadata.nativeRecovery){
         Object.assign(user.details,{workId:run.workId,companionId});
         if(!pendingUser)this.store.saveMessage(user);
@@ -569,7 +578,7 @@ export class Runner {
         priorKnowledge=resumed?sessionTurns.at(-1)?.details?.knowledge||{}:null;
         const knowledgePrompt=this.store.knowledge.sessionPrompt(knowledge.folders,priorKnowledge,{save:knowledgeSave});
         const pluginPrompt=metadata.bare||chat.provider==='ollama'?'':await this.prompts.text({chat,resumed,desk:!!metadata.desk});
-        toolInstructions=noContextTools?'':contextToolInstructions(chat.provider,deskTools,{parentChatId:memoryChat?.id,exam:!!proposeExam,callees:grant?.collabRoot?null:grant?.callees,knowledge:knowledgeSave,compact:resumed,proposeBlocked});
+        toolInstructions=noContextTools?'':contextToolInstructions(chat.provider,deskTools,{parentChatId:memoryChat?.id,exam:!!proposeExam,callees:grant?.collabRoot?null:grant?.callees,collaboration:grant?.canRunCollaboration,mode:grant?.mode,knowledge:knowledgeSave,compact:resumed,proposeBlocked});
         preamble=capturePrompt+evidencePrompt+instructionPrompt+knowledgePrompt+pluginPrompt+memoryChanges.text+recall.text+toolInstructions;
       };
       const inputCap=INPUT_BYTE_LIMITS[chat.provider];
@@ -661,6 +670,7 @@ export class Runner {
       const contextTools=noContextTools?null:contextToolHost({store:this.store,chat:memoryChat,isDesk:!!metadata.desk,excludeMessageId:metadata.desk?null:user.id,provider:chat.provider,messages:metadata.desk?memoryUsers:receivedUsers,tools:deskTools,proposeBlocked,exam:proposeExam,
         calls:grant?this.companionCalls.session(grant):null,
         reservedCallees:chat.provider==='codex'&&availableGrant&&!grant?availableGrant.callees:null,
+        reserveCollaboration:chat.provider==='codex'&&availableGrant&&!grant&&availableGrant.canRunCollaboration,
         // What the user said this turn must ask for a save: their own message and anything they
         // added while it ran; at a desk, the conversation message it works on.
         knowledge:knowledgeSave?{targets:knowledgeTargets,workspace:chat.workspace,requestText:()=>metadata.desk?parentUsers().at(-1)?.content||''
@@ -859,7 +869,7 @@ export class Runner {
           }catch(error){error.beforeLaunch=true;throw error;}
         }
         run.controller.signal.throwIfAborted();
-        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),nativeAcp,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
+        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
         signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
       })
         .then(async()=>{
@@ -1116,6 +1126,11 @@ export class Runner {
   }
   publishQueueAction(chatId,row){
     this.broadcast('message',{...this.packet(chatId),queueActionClientId:row.client_id});
+  }
+  moveQueued(chatId,data){
+    const result=this.store.queue.move(chatId,data);
+    if(result.queueVersion!==data.queueVersion)this.broadcast('message',this.packet(chatId));
+    return result;
   }
   editQueued(chatId,id,data){
     const existingRow=this.store.queue.get(chatId,id);

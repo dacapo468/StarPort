@@ -1,0 +1,105 @@
+#settings-model-manager {
+  gap: 0;
+}
+
+#settings-model-manager > section {
+  display: grid;
+  gap: 10px;
+  padding: 14px 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--divider-subtle);
+}
+
+#settings-model-manager > section:first-of-type {
+  padding-top: 0;
+}
+
+#settings-model-manager > section:last-child {
+  border-bottom: 0;
+}
+
+.model-manager-bar,
+.model-manager-row,
+.model-manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.model-manager-bar,
+.model-manager-row {
+  justify-content: space-between;
+}
+
+.model-manager-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#settings-model-manager h3,
+#settings-model-manager p {
+  margin: 0;
+}
+
+#settings-model-manager h3 {
+  font-size: 14px;
+}
+
+.model-manager-list,
+.model-manager-values,
+.model-manager-layers {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.model-manager-list > .model-manager-row + .model-manager-row {
+  padding-top: 6px;
+  border-top: 1px solid var(--divider-subtle);
+}
+
+.model-manager-values {
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+}
+
+.model-manager-values > div {
+  min-width: 0;
+}
+
+.model-manager-values dt {
+  font-size: 12px;
+}
+
+.model-manager-values dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+#settings-model-manager label {
+  flex: 1 1 190px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+#settings-model-manager input {
+  width: 100%;
+  min-width: 0;
+}
+
+.model-manager-layers {
+  margin: 4px 0;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--divider-subtle);
+}
+
+.model-manager-layers progress {
+  width: clamp(64px, 20vw, 165px);
+  accent-color: var(--accent);
+}
+
+#settings-model-manager button {
+  min-height: 36px;
+}

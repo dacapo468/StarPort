@@ -12,9 +12,9 @@ function describe(request){
 }
 
 // `bare` leaves out the user's standing preferences and project instructions (exam seats).
-// `callChain` is who called whom to reach this desk, when a companion was called mid-task.
+// `callUserMessageId` is the source user message for a direct mention desk.
 // `seat` names a collaboration seat with a restriction of its own ('blind': no Starport tool).
-export async function runUnattended({runner,store,clockFactory},run,deskId,prompt,{attachments=[],minutes=0,idleStopMinutes=0,memory=null,historyRead=false,bare=false,callChain=[],disableCompanionCalls=false,seat=null,requireCompanionTools=false,userCompanionTurn=false,includeFailureTrace=true,onNote=()=>{},onRuntime=()=>{},onCheckpoint=()=>{}}={}){
+export async function runUnattended({runner,store,clockFactory},run,deskId,prompt,{attachments=[],minutes=0,idleStopMinutes=0,memory=null,historyRead=false,bare=false,callUserMessageId=null,disableCompanionCalls=false,seat=null,requireCompanionTools=false,userCompanionTurn=false,includeFailureTrace=true,onNote=()=>{},onRuntime=()=>{},onCheckpoint=()=>{}}={}){
   let started,watch,timer,monitorError,stopTask,stopError,stopRequested=false,checkpointSaved=false;
   function stopDesk(){
     stopRequested=true;
@@ -36,7 +36,7 @@ export async function runUnattended({runner,store,clockFactory},run,deskId,promp
   };
   run.desks.add(deskId);
   try{
-    started=await runner.start(deskId,prompt,attachments,{desk:true,fallbackAnswered,historyRead,...bare?{bare:true}:{},memory,callChain,disableCompanionCalls,requireCompanionTools,userCompanionTurn,...(seat?{seat}:{})});
+    started=await runner.start(deskId,prompt,attachments,{desk:true,fallbackAnswered,historyRead,...bare?{bare:true}:{},memory,callUserMessageId,disableCompanionCalls,requireCompanionTools,userCompanionTurn,...(seat?{seat}:{})});
     // Notices already present are Starport's own (context trimming); the tool's arrive later.
     const preset=started.assistant.details?.notices?.length||0;
     // Each time the tool was asked to carry on after stopping mid-turn, the card says so too.

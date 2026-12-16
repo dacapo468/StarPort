@@ -491,7 +491,7 @@ test('ordinary and collaboration calls record each companion only once per root 
   } });
   worker = f.workflows.createCompanion({ name: '委派工位' }).id;
   f.workflows.addMember(f.room.id, worker);
-  const ordinary = await f.hub.runner.start(f.chat.id, '先走普通委派', [], { companionId: f.id });
+  const ordinary = await f.hub.runner.start(f.chat.id, '请调用伙伴，先走普通委派', [], { companionId: f.id });
   await ordinary.done;
   assert.equal(f.store.lastAssistant(f.chat.id).details.workflowRun?.kind ?? 'call', 'call');
   assert.equal(f.bond.summary(worker).coWorkCount, 1);

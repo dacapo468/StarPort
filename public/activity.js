@@ -72,7 +72,12 @@
         agents.map(agent=>agentSig(agent,message))]),()=>agentTree(view,agents)));
     }
     if(afterProcess)nodes.push(afterProcess);
-    if(showAnswer&&answer.text)nodes.push(keyed(view.parts,parts,'answer',answer.text,()=>el('div',{class:'native-final-answer'},[markdown(answer.text)])));
+    if(showAnswer&&answer.text)nodes.push(keyed(view.parts,parts,'answer',answer.text,()=>{
+      const previous=view.parts.get('answer'),body=markdown(answer.text);
+      if(previous&&answer.text.startsWith(previous.sig)&&
+        globalThis.StarportCodeCopy?.updateMarkdown?.(previous.node.firstElementChild,body))return previous.node;
+      return el('div',{class:'native-final-answer'},[body]);
+    }));
     view.parts=parts;place(view.root,nodes);
   }
   function disclosure(view,key,attrs,summary,populate,open=false){

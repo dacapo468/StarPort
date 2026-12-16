@@ -451,7 +451,7 @@ for(const outcome of ['background','child-failed','watching','stopped']){
     const lead=workflows.createCompanion({name:'发起',provider:'claude',callTargets:[worker.id]});
     const chat=store.newChat({title:'搭档回归',provider:'claude',workspace:f.dataDir});
     await page.report({focused:true,visible:true,chatId:outcome==='watching'?chat.id:f.other.id});
-    const turn=await runner.start(chat.id,'检查搭档调用',[],{companionId:lead.id});
+    const turn=await runner.start(chat.id,'请调用伙伴检查搭档调用',[],{companionId:lead.id});
     if(outcome==='stopped')await stopChildStarted.promise;
     else await Promise.race([callsSettled.promise,turn.done]);
     const readStatus=async()=> (await f.api('/live?chatId='+chat.id)).data;

@@ -274,9 +274,18 @@ function readTrace(msg) {
     .finally(() => renderMessages());
 }
 
-function activityOptions(msg, afterProcess) {
-  return { el, t, markdown, chatId: state.chat?.id || '', autoOpen: false, collapseButton: true,
+function activityOptions(msg, afterProcess, assignment) {
+  const options = { el, t, markdown, chatId: state.chat?.id || '', autoOpen: false, collapseButton: true,
     nativeTree: true, afterProcess, ...traceOptions(msg) };
+  // A saved turn with no tool log still needs a disclosure for its assignment.
+  if (assignment && !options.lead && !options.pending && msg.status !== 'running' &&
+      !StarportActivityModel.entries(msg).some(entry => entry.type !== 'agent')) options.lead = () => [];
+  return options;
+}
+
+function renderMessageActivity(msg, afterProcess, assignment) {
+  const node = StarportActivity.render(msg, activityOptions(msg, afterProcess, assignment));
+  return assignment ? StarportWorkflows.showAssignment(node, assignment, markdown) : node;
 }
 
 function traceOptions(msg) {
@@ -307,6 +316,38 @@ let olderMessageRequest;
 let cancelHistoryAnchor;
 let cancelBottomStick;
 let conversationBottomReleased = false;
+let conversationCollapsePosition;
+
+function collapseAtHeading(heading, close, anchor = heading) {
+  const box = heading.closest('#conversation');
+  if (!box) {
+    close();
+    heading.focus({ preventScroll: true });
+    return;
+  }
+  const bounds = box.getBoundingClientRect();
+  const offset = anchor.getBoundingClientRect().top - bounds.top;
+  const visible = offset >= 0 && offset + anchor.offsetHeight <= box.clientHeight;
+  cancelHistoryAnchor?.();
+  cancelStickToBottom();
+  close();
+  heading.focus({ preventScroll: true });
+  box.scrollTo({
+    top: box.scrollTop + anchor.getBoundingClientRect().top - bounds.top - (visible ? offset : 8),
+    behavior: 'instant'
+  });
+  historyScrollTop = box.scrollTop;
+  conversationCollapsePosition = { chatId: state.chat?.id, top: box.scrollTop };
+}
+
+// Keep the activity view's own close handler, which records its disclosure state.
+$('#conversation')?.addEventListener('click', event => {
+  const button = event.target.closest('.workflow-collapse');
+  const heading = button?.closest('.native-workflow')?.querySelector(':scope > summary');
+  if (!heading || !button.onclick) return;
+  event.stopImmediatePropagation();
+  collapseAtHeading(heading, () => button.onclick(event));
+}, true);
 
 function setupScrollToBottom() {
   const box = $('#conversation');
@@ -367,6 +408,7 @@ function cancelStickToBottom() {
 
 function isConversationAtBottom(box) {
   const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+  if (conversationCollapsePosition && conversationCollapsePosition.chatId === state.chat?.id) return false;
   return distance <= 1.5 || (!conversationBottomReleased && distance < 110);
 }
 
@@ -375,6 +417,7 @@ function stickConversationToBottom() {
   cancelHistoryAnchor?.();
   cancelStickToBottom();
   conversationBottomReleased = false;
+  conversationCollapsePosition = undefined;
   cancelBottomStick = StarportLive.stickToBottom(container, {
     targets: [container, $('#messages'), $('#approvals'), $('#questions'), $('#run-status')].filter(Boolean),
     onScroll: top => { historyScrollTop = top; },
@@ -471,6 +514,8 @@ $('#conversation')?.addEventListener('scroll', ({ currentTarget: box }) => {
   lastConversationScrollTop = top;
   if (historyScrollTop !== undefined && Math.abs(top - historyScrollTop) <= 1) return;
   historyScrollTop = undefined;
+  if (conversationCollapsePosition && Math.abs(top - conversationCollapsePosition.top) > 1)
+    conversationCollapsePosition = undefined;
   const dist = box.scrollHeight - top - box.clientHeight;
   if (dist <= 1.5 || (top > previousTop && dist <= 28)) conversationBottomReleased = false;
   else if (top < previousTop) conversationBottomReleased = true;
@@ -734,20 +779,34 @@ function failedMessageRow(msg, author, error) {
   ]);
 }
 
-function mentionTurnContent(reply) {
+const mentionAssignments = new WeakMap();
+
+function mentionTurnContent(reply, assignment) {
   const current = state.messages.find(row => row.id === reply.id) || reply;
-  return el('div', { class: 'wf-attended-reply' }, [messageRow(current, null, { inline: true })]);
+  const node = el('div', { class: 'wf-attended-reply' }, [messageRow(current, null, { inline: true, assignment })]);
+  if (assignment) mentionAssignments.set(node, assignment);
+  return node;
 }
 
 function updateMentionTurn(card, reply) {
   const row = card.querySelector('.wf-attended-reply > .message');
   if (!row) return;
+  const assignment = mentionAssignments.get(row.parentElement);
+  const preview = row.parentElement.parentElement.querySelector('.wf-attended-preview');
+  if (preview) preview.hidden = !!StarportWorkflows.splitDuty(StarportActivityModel.answer(reply).text).duty;
   const process = row.querySelector(':scope > .native-activity');
-  if (StarportActivity.update(process, reply, activityOptions(reply))) syncReplyCopy(row);
-  else row.replaceWith(messageRow(reply, null, { inline: true }));
+  if (StarportActivity.update(process, reply, activityOptions(reply, undefined, assignment))) {
+    if (assignment) StarportWorkflows.showAssignment(process, assignment, markdown);
+    syncReplyCopy(row);
+  } else {
+    StarportActivity.remember(row);
+    const next = messageRow(reply, null, { inline: true, assignment });
+    row.replaceWith(next);
+    StarportActivity.restoreFocus(next);
+  }
 }
 
-function messageRow(msg, author, { inline = false } = {}) {
+function messageRow(msg, author, { inline = false, assignment } = {}) {
   // A workflow or @companion run is a card the server keeps current, not a model reply.
   const workflows = msg.details?.workflowRun ? globalThis.StarportWorkflows : null;
   // Show the task assigned to the current companion.
@@ -779,7 +838,7 @@ function messageRow(msg, author, { inline = false } = {}) {
         ? el('div', { class: 'message-body', text: userText })
         : workflows
           ? workflows.renderCard(msg)
-          : StarportActivity.render(msg, activityOptions(msg, callCard?.directCallList(msg, author)))
+          : renderMessageActivity(msg, callCard?.directCallList(msg, author), assignment)
     ]
   );
   if (msg.details?.attachments?.length && !dispatchStep && messageEdit?.id !== msg.id) {
@@ -1139,16 +1198,16 @@ function describeQueueTarget(row) {
     const id = collabId || mount?.collabId;
     const template = id && W?.collaboration?.(id);
     const name = W?.collabName?.(template) || t('协作');
-    if (snapshot) {
-      const lines = snapshot.seats.map(seat => {
-        const role = i18n.language === 'en' ? seat.roleNameEn || seat.roleName : seat.roleName;
-        return { label: role.split(' · ')[0] + ' ' + seat.companionName,
-          detail: [role, seat.companionName, seat.gearName, seat.capacity == null ? null : '×' + seat.capacity].filter(Boolean).join(' · ') };
-      });
-      const people = [...new Map(snapshot.seats.map(({companionId,companionName,avatar,avatarImage}) =>
-        [companionId,{id:companionId,name:companionName,avatar,avatarImage}])).values()];
-      return { label: name, seats: lines.map(line => line.label).join(' · '), people,
-        title: [name,...lines.map(line => line.detail),row.details.error].filter(Boolean).join('\n') };
+    if (Array.isArray(snapshot?.seats)) {
+      const seats = snapshot.seats.map(seat => ({
+        role: (i18n.language === 'en' ? seat.roleNameEn || seat.roleName : seat.roleName) || '',
+        person: { id: seat.companionId, name: seat.companionName, avatar: seat.avatar, avatarImage: seat.avatarImage },
+        gear: seat.gearName,
+        capacity: seat.capacity
+      }));
+      return { label: name, seats, title: [name, ...seats.map(({ role, person, gear, capacity }) =>
+        [role, person.name, gear, capacity == null ? '' : '×' + capacity].filter(Boolean).join(' · ')),
+        row.details.error].filter(Boolean).join('\n') };
     }
     const chatId = state.chat?.id;
     if (W?.status !== 'ready' || !W.collabTarget) return { label: name };
@@ -1162,9 +1221,13 @@ function describeQueueTarget(row) {
       if (target.active === false && (mountId || !state.chat?.project_bound)) issue = t('已暂停');
       else issue = target.blockers?.[0];
     } else if (!issue) issue = t('协作挂载不存在');
-    const people = target ? W.collabParticipants(target).people.map(({ id, name, avatar, avatarImage }) =>
-      ({ id, name, avatar, avatarImage })) : [];
-    return { label: issue ? name + ' · ' + issue : name, people };
+    const seats = target ? W.collabParticipants(target).seats.filter(seat => seat.person)
+      .map(({ roleLabel, person, gear }) => ({
+        role: roleLabel, gear, person: { id: person.id, name: person.name, avatar: person.avatar, avatarImage: person.avatarImage }
+      })) : [];
+    return { label: issue ? name + ' · ' + issue : name, seats,
+      title: [name, ...seats.map(({ role, person, gear }) => [role, person.name, gear].filter(Boolean).join(' · ')), issue]
+        .filter(Boolean).join('\n') };
   }
   if (row?.details?.workflow) {
     const mount = W?.mount?.(row.details.workflow.mountId);
@@ -1217,6 +1280,7 @@ function queueTargetChoices() {
     workflows,
     companions,
     providers,
+    workspace: modelWorkspace(),
     getModels: pid => globalThis.StarportModelCatalog?.peek?.(pid) || null,
     fetchModels: pid => globalThis.StarportModelCatalog?.fetch?.(pid) || Promise.resolve(null),
     watchModels: (pid, update, active) => globalThis.StarportProviderCatalog?.watch(
@@ -1302,6 +1366,17 @@ function renderRun() {
     describeTarget: describeQueueTarget,
     targetChoices: queueTargetChoices,
     onError: error => toast(error.message),
+    move: async (chatId, payload) => {
+      try {
+        const data = await api('/chats/' + chatId + '/queue', 'PATCH', payload);
+        if (state.chat?.id === chatId) {
+          liveSync?.receive({ chatId, ...data });
+          renderRun();
+        }
+      } finally {
+        liveSync?.reconcile();
+      }
+    },
     action: async (type, row, payload) => {
       const chatId = row.chat_id;
       const base = '/chats/' + chatId + '/queue/' + row.id;

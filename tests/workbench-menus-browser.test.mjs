@@ -84,7 +84,14 @@ test('workbench menus in isolated Edge', { skip: !existsSync(edge), timeout: 120
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `
     Object.defineProperty(navigator, 'clipboard', { value: {
       writeText: async text => { window.copied = text; },
-      write: async items => { window.copiedImage = (await items[0].getType('image/png')).size; }
+      write: async ([item]) => {
+        if (item.types.includes('image/png')) {
+          window.copiedImage = (await item.getType('image/png')).size;
+          return;
+        }
+        window.copiedHtml = await (await item.getType('text/html')).text();
+        window.copied = await (await item.getType('text/plain')).text();
+      }
     } });
   ` });
   await call('Page.navigate', { url: 'http://127.0.0.1:' + port });
@@ -205,7 +212,10 @@ test('workbench menus in isolated Edge', { skip: !existsSync(edge), timeout: 120
     await shot('sea-message');
     await choose(messageMenu, '复制');
     await wait(`window.copied?.includes("selected phrase")`);
-    const attachmentIds = await evaluate('JSON.parse(localStorage.getItem("starport-message-clipboard")).attachments.map(row => row.id)');
+    await wait('localStorage.getItem("starport-message-clipboard") !== null');
+    const entry = await evaluate('JSON.parse(localStorage.getItem("starport-message-clipboard"))');
+    assert.ok((await evaluate('window.copiedHtml')).includes('data-starport-copy="' + entry.id + '"'));
+    const attachmentIds = entry.attachments.map(row => row.id);
     assert.deepEqual(attachmentIds, [folderAttachment.id, imageAttachment.id, fileAttachment.id]);
     await rightClick(userRow + ' .message-body');
     await choose(messageMenu, '编辑');

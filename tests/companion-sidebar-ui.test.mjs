@@ -11,8 +11,9 @@ const claude = { id: 'claude', name: 'Claude', provider: 'claude',
 const gemini = { id: 'gemini', name: 'Gemini', provider: 'antigravity' };
 const codex = { id: 'codex', name: 'Codex', provider: 'codex' };
 
-test('sidebar work clocks use the same status for every global partner', () => {
-  const { room, context, W } = sidebarFixture();
+test('sidebar work clocks format the selected conversation’s partner status', () => {
+  const { room, state, context, W } = sidebarFixture();
+  state.chat = { id: 'active' };
   const workflows = readFileSync(new URL('../public/workflows.js', import.meta.url), 'utf8');
   const i18n = readFileSync(new URL('../public/i18n.js', import.meta.url), 'utf8');
   runInNewContext(i18n, context);
@@ -29,7 +30,9 @@ test('sidebar work clocks use the same status for every global partner', () => {
     ${workflows.slice(workflows.indexOf('  const compactClocks'), workflows.indexOf('  // --- conversations'))}
     ({ liveSince, tick });`, context);
   W.liveSince = elapsed.liveSince;
-  W.companionWork = () => ({ started: from });
+  const runs = [];
+  W.runningForChat = chatId => { assert.equal(chatId, state.chat.id); return runs; };
+  W.companionWork = (_id, work) => { assert.equal(work, runs); return { started: from }; };
   const render = (c, outsideRoom) => room.sidebarCompanionRow(c, { activeId: c.id, mentionedIds: new Set(), outsideRoom });
   const longName = { ...claude, name: 'A companion with a long name' };
   const inside = render(longName, false);

@@ -85,25 +85,9 @@ export function councilRanking(labels,reviews){
     .sort((a,b)=>a.average-b.average||a.label.localeCompare(b.label)):[];
 }
 
-export async function runCollaboration(workflows,chatId,{text:request='',attachments=[],mountId,collabId,expectedConfig,queued=null,workId=null,receipt}={},edit){
-  if(request!=null&&(typeof request!=='string'||request.length>100000))throw fail('本次要求最多 100000 字符');
-  request=(request||'').trim();
-  const attached=await workflows.resolveRunAttachments(attachments);
-  if(!request&&!attached.ids.length)throw fail('请输入消息或添加附件');
-  const syntheticRequest=!request;
-  if(syntheticRequest)request='请查看这些附件。';
-
+export function prepareCollaboration(workflows,chatId,{mountId,collabId,expectedConfig,frozen,modelGrant}={}){
   const records=workflows.collaborationStore;
-  if(queued){
-    const current=workflows.store.queue.get(chatId,queued.id);
-    const target=current?.details.collab;
-    if(queued.chat_id!==chatId||current?.state!=='dispatching'||current.revision!==queued.revision||
-      !target||target.mountId!==mountId||target.collabId!==collabId)
-      throw fail('排队消息已改变',409);
-    queued=current;
-  }
-  const frozen=queued?.details.collab.snapshot;
-  let {chat,mount}=frozen?records.checkedSnapshotMount(chatId,queued.details.collab):
+  const {chat,mount}=frozen?records.checkedSnapshotMount(chatId,frozen):
     records.checkedRunMount(chatId,{mountId,collabId,expectedConfig});
   if(mount.id&&workflows.running(mount.id))throw fail('协作正在运行，请先停止',409);
   const template=records.requireTemplate(mount.collabId);
@@ -125,12 +109,41 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
   if(template.engine==='swarm'&&!swarmWorkers.length)throw fail('请至少安排一个行动席',409);
   if(template.engine==='council'&&(!host||panelists.length<2))throw fail('请安排主持人和至少两个观点席',409);
   if(template.engine==='review'&&!reviewers.length)throw fail('请安排至少一个复核方',409);
+  if(modelGrant){
+    for(const seat of seats.values())workflows.assertModelCollabSeat(modelGrant,seat);
+  }
+  return {chat,mount,template,policy,seats,lead,host,author,panelists,reviewers};
+}
+
+// modelGrant is internal capability data from the tool session. API and queue inputs never supply it.
+export async function runCollaboration(workflows,chatId,{text:request='',attachments=[],mountId,collabId,expectedConfig,queued=null,workId=null,receipt}={},edit,modelGrant){
+  if(request!=null&&(typeof request!=='string'||request.length>100000))throw fail('本次要求最多 100000 字符');
+  request=(request||'').trim();
+  const attached=await workflows.resolveRunAttachments(attachments);
+  if(!request&&!attached.ids.length)throw fail('请输入消息或添加附件');
+  const syntheticRequest=!request;
+  if(syntheticRequest)request='请查看这些附件。';
+
+  const records=workflows.collaborationStore;
+  if(queued){
+    const current=workflows.store.queue.get(chatId,queued.id);
+    const target=current?.details.collab;
+    if(queued.chat_id!==chatId||current?.state!=='dispatching'||current.revision!==queued.revision||
+      !target||target.mountId!==mountId||target.collabId!==collabId)
+      throw fail('排队消息已改变',409);
+    queued=current;
+  }
+  modelGrant?.assertActive();
+  const frozen=queued?.details.collab.snapshot?queued.details.collab:null;
+  const selection=prepareCollaboration(workflows,chatId,{mountId,collabId,expectedConfig,frozen,modelGrant});
+  let {chat,mount}=selection;
+  const {template,policy,seats,lead,host,author,panelists,reviewers}=selection;
 
   const history=progressSince(edit?.prior??workflows.store.messages(chat.id),null);
   // A draft queued earlier keeps one receipt: the queued row becomes the user message it waited as.
   workId ||= queued?.details?.workId || (queued?'queue:'+queued.chat_id+':'+(queued.client_id||queued.id):null);
   const run=withTx(workflows.db,()=>{
-    if(!mount.id)mount=records.materializeRunMount(mount);
+    if(!mount.id&&!modelGrant)mount=records.materializeRunMount(mount);
     const dispatch={collabId:template.id,collabMountId:mount.id,...syntheticRequest?{syntheticRequest}:{}};
     const makeUser=workId=>{
       const user=queued?workflows.store.queue.consume(queued,{...attached.details,dispatch})
@@ -139,14 +152,16 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
       return user;
     };
     return workflows.createRun(chat,{kind:'collab',workId,title:`协作「${template.name}」`,mountId:mount.id,collabMountId:mount.id,
-      collabId:template.id,collabName:template.name,collabEngine:template.engine,trigger:'collab'},{makeUser,receipt,deferPublish:true,edit,targets:{mountId:mount.id,collabId:template.id,
+      collabId:template.id,collabName:template.name,collabEngine:template.engine,trigger:modelGrant?'call':'collab',
+      ...modelGrant?{caller:{id:modelGrant.callerId,name:modelGrant.callerName},userMessageId:modelGrant.userMessageId}:{}
+    },{makeUser:modelGrant?undefined:makeUser,receipt,deferPublish:true,edit,targets:{mountId:mount.id,collabId:template.id,
         seats:[...seats].map(([roleId,{companionId}])=>({roleId,companionId}))}});
   });
   run.seatSummary=records.seatSnapshot(mount,chat);
   run.seatVersion=records.seatVersion(run.seatSummary);
   for(const {companionId} of seats.values())run.companions.add(companionId);
   workflows.publishRun(run,{truncated:!!edit});
-  const session={template,policy,seats,request,history,userMessageId:run.user.id,attachmentIds:attached.ids,children:new Set(),seatDesks:new Map(),companionHealth:new Map(),abandonedOnExit:[],callCount:0,callSeq:new Map(),closing:false};
+  const session={template,policy,seats,request,history,userMessageId:run.user?.id||modelGrant?.userMessageId,modelGrant,attachmentIds:attached.ids,children:new Set(),seatDesks:new Map(),companionHealth:new Map(),abandonedOnExit:[],callCount:0,callSeq:new Map(),closing:false};
   run.collab=session;
   const card=run.card.details.workflowRun;
   const markFailure=(status,reason)=>{card.status=status;card.failureReason=reason;};
@@ -198,7 +213,7 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
       const entries=[...session.companionHealth.values()];
       const exhausted=entries.filter(health=>health.disabled);
       const abandoned=entries.filter(health=>!health.disabled&&health.consecutiveFailures>0);
-      const budgetExhausted=session.callCount>=policy.maxCalls,hadFailure=entries.some(health=>health.failures>0);
+      const budgetExhausted=session.callCount>=BigInt(policy.maxCalls),hadFailure=entries.some(health=>health.failures>0);
       const names=partners=>partners.map(({name})=>`「${name}」`).join('、');
       const limit=COLLAB_CONSECUTIVE_FAILURE_LIMIT;
       if(session.delegationCollected){
@@ -224,7 +239,7 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
       let peerReport='';
       let order=2;
       if(policy.peerReview&&successes.length>=2){
-        if(steps.length+panelists.length+1<=policy.maxCalls){
+        if(steps.length+panelists.length+1<=BigInt(policy.maxCalls)){
           const anonymize=councilAnonymizer(seats,successes);
           const drafts=anonymousDrafts(successes);
           const peerEvidence=drafts.map(({label,draft})=>`### 回答 ${label}\n${clip(anonymize(draft.output),6000)}`).join('\n\n');
@@ -275,5 +290,5 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
       }
     }
   });
-  return run.response;
+  return modelGrant?run:run.response;
 }

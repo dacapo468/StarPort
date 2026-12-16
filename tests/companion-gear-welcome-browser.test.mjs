@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { createHub } from '../src/server.mjs';
 import { PROVIDERS } from '../src/providers.mjs';
 import { Store } from '../src/storage.mjs';
 import { edge, startEdge, until } from './edge-session.mjs';
 
-test('Edge verifies the companion welcome, chat gear inheritance and composer', { skip: !existsSync(edge), timeout: 60000 }, async t => {
+test('Edge verifies the companion welcome, chat gear inheritance and composer', { skip: !existsSync(edge), timeout: 90000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'starport-welcome-edge-'));
   const output = join(dir, 'screenshots');
   await mkdir(output, { recursive: true });
@@ -32,6 +32,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     }
   });
   const origin = 'http://127.0.0.1:' + await hub.listen();
+  assert.notEqual(new URL(origin).port, '3210');
   assert.deepEqual((await hub.plugins.queue).failed, []);
   const request = async (path, method = 'GET', body) => {
     const res = await fetch(origin + '/api/' + path, {
@@ -98,6 +99,44 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const assertText = (selector, text) => wait(textOf(selector) + ' === ' + q(text));
   const pendingLabel = '.welcome-companion-card.pending .welcome-companion-waiting';
   const createCompanion = '.welcome-connection-links > .room-text-action';
+  const connectTool = '.welcome-connection-guide .primary-button';
+  const defaultOrder = workflows.workbenchOrder();
+  assert.equal(defaultOrder.length, 9);
+  const assertCards = async (order, ready, label) => {
+    const cards = await evaluate(`[...document.querySelectorAll('.welcome-companion-grid > .welcome-companion-card')]
+      .map(card => [card.dataset.companionId, card.classList.contains('pending'),
+        card.querySelector('.welcome-companion-waiting')?.textContent ?? null,
+        !!card.querySelector('.welcome-companion-gear')])`);
+    assert.deepEqual(cards, order.map(id => [id, !ready.includes(id), ready.includes(id) ? null : label, ready.includes(id)]));
+    assert.equal(await count('#welcome-providers details'), 0);
+    assert.equal(await count('.welcome-companion-grid'), 1);
+  };
+  const assertGrid = async (width, height) => {
+    await viewport(width, height);
+    await paint();
+    const metrics = await evaluate(`(() => {
+      const grid = document.querySelector('.welcome-companion-grid');
+      const cards = [...grid.children].map(card => card.getBoundingClientRect());
+      return {
+        columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        rows: new Set(cards.map(card => card.top)).size,
+        cardHeights: new Set(cards.map(card => card.height)).size,
+        fits: document.documentElement.scrollWidth <= innerWidth && cards.every(card => card.left >= 0 && card.right <= innerWidth),
+        labelsFit: [...grid.querySelectorAll(${q(pendingLabel)})].every(label => label.scrollWidth <= label.clientWidth)
+      };
+    })()`);
+    const columns = width === 390 ? 2 : 3;
+    assert.deepEqual(metrics, { columns, rows: Math.ceil(defaultOrder.length / columns), cardHeights: 1,
+      fits: true, labelsFit: true }, width + '×' + height);
+  };
+  const reviewDir = process.env.STARPORT_WELCOME_REVIEW_DIR;
+  const reviewShot = async name => {
+    if (!reviewDir) return;
+    await settleTheme();
+    const file = resolve(reviewDir, name + '.png');
+    await screenshot(file);
+    t.diagnostic(file);
+  };
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `
     if (window === top) {
       const original = console.error;
@@ -112,12 +151,31 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await viewport(1440, 950);
   await call('Page.navigate', { url: origin });
   await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector(".welcome-connection-guide")');
-  await evaluate('applyLanguage("zh"); StarportTheme.set("port");');
-  assert.ok(await count('.welcome-companion-card.pending') >= 4);
-  assert.equal(await count('.welcome-connection-guide .primary-button'), 1);
+  await wait('!!document.querySelector(".first-theme-dialog[open]")');
+  await click('.first-theme-dialog [data-theme-choice="port"]');
+  await wait('!document.querySelector(".first-theme-dialog[open]")');
+  await evaluate('applyLanguage("zh")');
+  assert.equal(await count(connectTool), 1);
   assert.equal(await count(createCompanion), 0);
-  assert.ok(await evaluate(`[...document.querySelectorAll(${q(pendingLabel)})]
-    .every(label => label.textContent === '请选择模型')`));
+  await assertCards(defaultOrder, [], '请选择模型');
+  await evaluate('applyLanguage("en"); StarportTheme.set("sea")');
+  for (const width of [390, 600, 1280, 1281, 1282, 1440, 1920]) await assertGrid(width, 850);
+  await assertGrid(390, 850);
+  await settleTheme();
+  if (reviewDir) await mkdir(reviewDir, { recursive: true });
+  await reviewShot('sea-en-390x850-zero-ready');
+  const buttonBounds = await evaluate(`(() => {
+    const button = document.querySelector(${q(connectTool)});
+    const r = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.bottom - 2);
+    return { top: r.top, bottom: r.bottom, welcomeBottom: document.querySelector('#welcome').getBoundingClientRect().bottom,
+      hit: hit?.id || hit?.className, hittable: button.contains(hit) };
+  })()`);
+  assert.ok(buttonBounds.top >= 0 && buttonBounds.bottom <= buttonBounds.welcomeBottom && buttonBounds.hittable,
+    JSON.stringify(buttonBounds));
+  await assertCards(defaultOrder, [], 'Select a model');
+  await viewport(1440, 950);
+  await evaluate('applyLanguage("zh"); StarportTheme.set("port")');
   await picture('welcome-empty-spaceport.png');
   await click(card(first.id) + ' .welcome-companion-pick');
   await wait('!!document.querySelector("#agent-desk-dialog[open]")');
@@ -129,8 +187,30 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await evaluate('refreshList()');
   await wait(pill('.composer-provider-name') + '?.textContent === "ChatGPT"');
   assert.equal(await count('.welcome-connection-guide'), 0);
+  assert.equal(await count(createCompanion), 1);
+  await assertCards(defaultOrder, [first.id], '请选择模型');
   assert.equal(workflows.companion(first.id).gears.length, 1);
   assert.deepEqual(store.setting('world.activatedCompanions', []), []);
+  await evaluate('applyLanguage("en"); StarportTheme.set("sea")');
+  for (const width of [390, 600, 1280, 1281, 1282, 1440, 1920]) await assertGrid(width, 850);
+  await assertCards(defaultOrder, [first.id], 'Select a model');
+  if (reviewDir) {
+    await assertGrid(390, 850);
+    await reviewShot('sea-en-390x850-one-ready');
+    await assertGrid(1280, 688);
+    await wait('document.querySelector("#companion-portrait-img")?.naturalWidth > 0');
+    await reviewShot('sea-en-1280x688');
+    await evaluate('applyLanguage("zh")');
+    for (const theme of ['sea', 'port', 'deep-space', 'light']) {
+      await evaluate('StarportTheme.set(' + q(theme) + ')');
+      await reviewShot(theme + '-zh-1280x688');
+    }
+    await assertGrid(1440, 900);
+    await evaluate('StarportTheme.set("sea")');
+    await reviewShot('sea-zh-1440x900');
+  }
+  await viewport(1440, 950);
+  await evaluate('applyLanguage("zh")');
 
   connected.add('claude');
   await evaluate('refreshList()');
@@ -178,9 +258,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     await request('companions/' + claude.id, 'PATCH', { gears: claude.gears });
     await assertText(card(claude.id) + ' .welcome-companion-gear', 'Claude Code');
   }
-  await click('.welcome-connection-links summary');
-  await assertText('.welcome-connection-links details[open] ' + pendingLabel, '请选择模型');
-  await click('.welcome-connection-links summary');
+  await assertCards(defaultOrder, [first.id, claude.id], '请选择模型');
   await viewport(390, 850);
   await evaluate('applyLanguage("en")');
   await assertPlaceholder('Select a model', 'Create new companion');
@@ -206,9 +284,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const avatar = await evaluate('(() => { const n = ' + pill('.composer-provider-avatar') + '; const r = n.getBoundingClientRect(); return [r.width,r.height,getComputedStyle(n).borderRadius]; })()');
   assert.deepEqual(avatar, [24, 24, '50%']);
   await wait('document.querySelector("#companion-portrait-img")?.naturalWidth > 0');
-  await click('.welcome-connection-links summary');
-  assert.ok(await count('.welcome-connection-links details[open] .welcome-companion-card.pending') >= 1);
-  await click('.welcome-connection-links summary');
+  await assertCards(defaultOrder, [first.id, claude.id], '请选择模型');
   for (const [theme, filename] of [['port', 'spaceport'], ['sea', 'star-sea'], ['deep-space', 'deep-space']]) {
     await evaluate('StarportTheme.set(' + q(theme) + ')');
     await settleTheme();
@@ -308,11 +384,12 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     'Global roster order did not render after reload');
 
   await evaluate('applyLanguage("zh"); newChat()');
-  await click('.welcome-connection-links summary');
   const gemini = 'default_gemini';
-  await click(card(gemini) + ' .welcome-companion-pick');
+  await assertCards(expected, [first.id, claude.id], '请选择模型');
+  await click(card(gemini) + '.pending .welcome-companion-pick');
   await saveGear('Gemini via Codex', 'gpt-5');
   await assertSelection(gemini, 'Gemini via Codex');
+  await assertCards(expected, [first.id, claude.id, gemini], '请选择模型');
   const deepseek = 'default_deepseek';
   await click(row(deepseek));
   await saveGear('DeepSeek via Codex', 'gpt-5');

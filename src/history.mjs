@@ -1,9 +1,15 @@
+import { Worker } from 'node:worker_threads';
 import { connectCodex } from './adapters/codex.mjs';
 import { ClaudeHistory } from './claude-history.mjs';
 import { AntigravityHistory } from './antigravity-history.mjs';
 import { DeepseekHistory } from './deepseek-history.mjs';
 import { parseCodexActivity } from './adapters/codex-events.mjs';
 import { mergeActivity, settleActivity } from './activity.mjs';
+import { projectLogHistory } from './project-log-history.mjs';
+import { databaseHistory } from './database-history.mjs';
+import { protocolHistory } from './protocol-history.mjs';
+import { requireRegisteredProvider } from './custom-acp.mjs';
+import { isCustomAcpProviderId, PROVIDER_IDS } from './provider-ids.mjs';
 
 const iso=(value,fallback)=>Number.isFinite(value)&&value>0?new Date(value*1000).toISOString():fallback;
 export function historySummary(thread) {
@@ -49,10 +55,115 @@ export function convertTurns(turns, fallback) {
   return messages;
 }
 
+function agentLogWorker(options) {
+  let active, sequence = 0;
+  const pending = new Map();
+  function stop(worker, error) {
+    if (active !== worker) return;
+    active = null;
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
+    }
+    pending.clear();
+    return worker.terminate();
+  }
+  function getWorker() {
+    if (active) return active;
+    const worker = new Worker(new URL('./history-worker.mjs', import.meta.url), { workerData: options, execArgv: [] });
+    active = worker;
+    worker.on('message', ({ id, data, error }) => {
+      if (active !== worker || !pending.has(id)) return;
+      const request = pending.get(id);
+      pending.delete(id);
+      clearTimeout(request.timer);
+      if (!pending.size) worker.unref();
+      if (error) request.reject(new Error(error));
+      else request.resolve(data);
+    });
+    worker.on('error', error => { void stop(worker, error); });
+    worker.on('exit', () => { void stop(worker, new Error('历史读取已中断，请重试')); });
+    return worker;
+  }
+  async function run(provider, method, args) {
+    if (pending.size >= 16) throw new Error('历史读取请求过多，请稍后重试');
+    const worker = getWorker(), id = ++sequence;
+    worker.ref();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { void stop(worker, new Error('读取本机历史超时，请重试')); }, 30000);
+      pending.set(id, { timer, resolve, reject });
+      try { worker.postMessage({ id, provider, method, args }); }
+      catch (error) {
+        pending.delete(id);
+        clearTimeout(timer);
+        if (!pending.size) worker.unref();
+        reject(error);
+      }
+    });
+  }
+  return {
+    adapters: Object.fromEntries(['kimi', 'qwen', 'copilot'].map(provider => [provider, {
+      list: options => run(provider, 'list', [options]),
+      read: (id, options) => run(provider, 'read', [id, options]),
+    }])),
+    close: () => active && stop(active, new Error('工具连接已关闭')),
+  };
+}
+
+// These readers filter native IDs in their catalogs. Verify a selected opaque ID
+// against the same exclusion set before reading when Starport owns native sessions.
+function checkListed(adapter, currentExclusions) {
+  const listed = new Set();
+  let snapshot = null;
+  const key = exclude => JSON.stringify([...exclude].sort());
+  return {
+    async list(options) {
+      const result = await adapter.list(options);
+      const current = key(options.exclude);
+      if (snapshot !== current) { snapshot = current; listed.clear(); }
+      for (const row of result.data) {
+        listed.delete(row.id);
+        listed.add(row.id);
+        if (listed.size > 4096) listed.delete(listed.values().next().value);
+      }
+      return result;
+    },
+    async read(id, options) {
+      const verify = exclude => {
+        if (exclude.size && (snapshot !== key(exclude) || !listed.has(id))) {
+          throw new Error('请刷新对话列表并选择一段可导入的对话');
+        }
+      };
+      verify(options.exclude);
+      const result = await adapter.read(id, options);
+      verify(currentExclusions());
+      return result;
+    },
+  };
+}
+
 export class HistoryImporter {
-  // Codex history is read through its app server; the other tools' files are read directly.
-  constructor(store,registry,root,connect=connectCodex,claudeHistory=new ClaudeHistory(),{antigravity=new AntigravityHistory(),deepseek=new DeepseekHistory()}={}){this.store=store;this.registry=registry;this.root=root;this.connect=connect;this.claudeHistory=claudeHistory;this.local={claude:claudeHistory,antigravity,deepseek};this.connections=new Set();this.closing=false;}
-  validateProvider(provider){if(!['codex','claude','antigravity','deepseek'].includes(provider))throw new Error('目前支持从 Codex、Claude Code、Antigravity 和 DeepSeek 导入对话');if(this.closing)throw new Error('工具连接已关闭');}
+  constructor(store,registry,root,connect=connectCodex,claudeHistory=new ClaudeHistory(),{
+    antigravity=new AntigravityHistory(),deepseek=new DeepseekHistory(),agentLogs,projectLogs,databases,protocol,
+  }={}){
+    this.store=store;this.registry=registry;this.root=root;this.connect=connect;this.claudeHistory=claudeHistory;
+    const worker=agentLogWorker(agentLogs);
+    const {mcode,custom}=protocolHistory({...protocol,store,registry,root});
+    this.custom=custom;this.worker=worker;this.connections=new Set();this.closing=false;
+    const catalogOnly={...projectLogHistory(projectLogs),...databaseHistory(databases)};
+    this.local=Object.assign(Object.create(null),{claude:claudeHistory,antigravity,deepseek,mcode},worker.adapters);
+    for(const [provider,adapter] of Object.entries(catalogOnly)){
+      this.local[provider]=checkListed(adapter,()=>this.store.nativeSessionIds(provider));
+    }
+  }
+  validateProvider(provider){
+    if(this.closing)throw new Error('工具连接已关闭');
+    if(isCustomAcpProviderId(provider))requireRegisteredProvider(this.store,provider);
+    else if(!PROVIDER_IDS.includes(provider))throw new Error('未知导入来源。请选择 Codex、Claude Code、Antigravity、DeepSeek 等内置工具，或已添加的自定义 ACP 工具。');
+  }
+  localAdapter(provider){
+    return this.local[provider] ?? (isCustomAcpProviderId(provider) ? this.custom(provider) : null);
+  }
   validateId(id){if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id))throw new Error('对话标识无效');}
   async use(provider,work){
     this.validateProvider(provider);if(this.closing)throw new Error('工具连接已关闭');
@@ -65,10 +176,12 @@ export class HistoryImporter {
   async list(provider,{cursor=null,search='',archived=false,workbench=false}={}){
     this.validateProvider(provider);
     if(typeof search!=='string'||search.length>300||cursor!==null&&(typeof cursor!=='string'||cursor.length>4000)||typeof archived!=='boolean')throw new Error('搜索条件无效');
-    if(this.local[provider]){
-      // Antigravity and DeepSeek sessions that Starport ran for a chat it still has are not offered again.
+    const adapter=this.localAdapter(provider);
+    if(adapter){
+      // Claude's own history source handles Starport sessions differently.
       const exclude=provider==='claude'?undefined:this.store.nativeSessionIds(provider);
-      const result=await this.local[provider].list({cursor,search,archived,exclude});
+      const result=await adapter.list({cursor,search,archived,exclude});
+      this.validateProvider(provider);
       return {...result,data:result.data.map(row=>({...row,importedChatId:this.store.historyImport(provider,row.id,workbench)?.chat_id||null}))};
     }
     return this.use(provider,async rpc=>{
@@ -78,7 +191,15 @@ export class HistoryImporter {
   }
   async read(provider,id,{preview=false}={}){
     this.validateProvider(provider);this.validateId(id);
-    if(this.local[provider])return this.local[provider].read(id,{preview});
+    const adapter=this.localAdapter(provider);
+    if(adapter){
+      const exclude=provider==='claude'?undefined:this.store.nativeSessionIds(provider);
+      if(exclude?.has(id))throw new Error('这段对话已由星港管理');
+      const result=await adapter.read(id,{preview,exclude});
+      this.validateProvider(provider);
+      if(result.id!==id)throw new Error('历史工具返回了不匹配的对话');
+      return result;
+    }
     return this.use(provider,async rpc=>{
       const {thread}=await rpc.request('thread/read',{threadId:id,includeTurns:false});
       if(thread.id!==id)throw new Error('Codex 返回了不匹配的对话');
@@ -143,5 +264,8 @@ export class HistoryImporter {
       return {archived,failed};
     });
   }
-  async close(){this.closing=true;await Promise.allSettled([...this.connections].map(rpc=>rpc.close()));}
+  async close(){
+    this.closing=true;
+    await Promise.allSettled([this.worker.close(),...Array.from(this.connections,rpc=>rpc.close())]);
+  }
 }

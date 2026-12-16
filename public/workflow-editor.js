@@ -4,7 +4,7 @@
 // workflow. Part of StarportWorkflows (workflows.js).
 (() => {
   const Workflows = globalThis.StarportWorkflows;
-  const { el, icon, iconButton, textAction, field, showDialog, closeDialog, confirmDialog, segmented, menu, avatar } =
+  const { el, icon, iconButton, textAction, field, showDialog, closeDialog, confirmDialog, segmented, menu, avatar, isImplicitDefaultGear } =
     globalThis.StarportUI;
   const { tr, call, workflows, chatById, positionsOf, planTable } = Workflows;
 
@@ -277,11 +277,120 @@
     closeDialog();
     globalThis.StarportSettings?.open('workflows');
   }
+
+  const companionCallModes = [
+    ['architecture', '仅限协作架构', '伙伴仅可在你启动的协作架构内相互调用。'],
+    ['explicit', '明确要求时协作', '仅在你明确要求时，伙伴才会调用其他伙伴或启动协作架构。'],
+    ['auto', '自主协作', '伙伴根据任务需要，自主决定是否协作，并选择合适的伙伴、档位与协作架构。']
+  ];
+
+  function companionCallModePicker() {
+    const radios = companionCallModes.map(([value, name, hint]) => {
+      const input = el('input', {
+        type: 'radio', name: 'companion-call-mode', value,
+        'aria-labelledby': 'companion-call-mode-' + value,
+        'aria-describedby': 'companion-call-hint-' + value
+      });
+      return { input, label: el('label', { class: 'room-check workflow-call-mode' }, [
+        input,
+        el('span', {}, [
+          el('span', { id: 'companion-call-mode-' + value, text: tr(name) }),
+          el('span', { id: 'companion-call-hint-' + value, class: 'room-field-hint', text: tr(hint) })
+        ])
+      ]) };
+    });
+    return {
+      node: el('fieldset', { class: 'workflow-call-modes' }, [
+        el('legend', { text: tr('伙伴协作模式') }),
+        ...radios.map(({ label }) => label)
+      ]),
+      value: () => radios.find(({ input }) => input.checked)?.input.value || 'explicit',
+      apply(mode) {
+        const selected = radios.find(({ input }) => input.value === mode) || radios[1];
+        for (const radio of radios) radio.input.checked = radio === selected;
+      }
+    };
+  }
+
+  function companionCallAllowlistPicker(companions) {
+    const allowAll = el('input', { type: 'checkbox' });
+    const rows = companions.filter(companion => companion.gears?.length).map(companion => {
+      const allGears = el('input', {
+        type: 'checkbox', 'aria-label': tr('允许调用 {name} 的所有档位', { name: companion.name })
+      });
+      const gears = companion.gears.map(gear => {
+        const check = el('input', { type: 'checkbox' });
+        return { id: gear.id, check, label: el('label', { class: 'room-check' }, [
+          check, el('span', { text: isImplicitDefaultGear(gear) ? tr('默认档') : gear.name })
+        ]) };
+      });
+      const syncParent = () => {
+        const count = gears.filter(({ check }) => check.checked).length;
+        allGears.checked = count === gears.length;
+        allGears.indeterminate = count > 0 && count < gears.length;
+      };
+      const apply = allowed => {
+        for (const { id, check } of gears) check.checked = allowed === null || allowed.includes(id);
+        syncParent();
+      };
+      allGears.onchange = () => {
+        allowAll.checked = false;
+        apply(allGears.checked ? null : []);
+      };
+      for (const { check } of gears) {
+        check.onchange = () => {
+          allowAll.checked = false;
+          syncParent();
+        };
+      }
+      return {
+        id: companion.id,
+        node: el('div', { class: 'workflow-call-companion' }, [
+          el('label', { class: 'workflow-call-companion-check' }, allGears),
+          el('details', { class: 'sp-disclosure' }, [
+            el('summary', {}, [
+              el('span', { class: 'workflow-call-companion-name' }, [
+                avatar(companion), el('span', { text: companion.name })
+              ])
+            ]),
+            el('div', { class: 'sp-disclosure-body workflow-call-gears' }, gears.map(({ label }) => label))
+          ])
+        ]),
+        apply,
+        selected: () => gears.filter(({ check }) => check.checked).map(({ id }) => id)
+      };
+    });
+    const apply = allowed => {
+      allowAll.checked = allowed == null;
+      for (const row of rows) row.apply(allowAll.checked ? null : allowed[row.id] || []);
+    };
+    allowAll.onchange = () => { if (allowAll.checked) apply(null); };
+    return {
+      node: el('section', { class: 'workflow-settings-section', 'aria-labelledby': 'companion-call-allowlist-title' }, [
+        el('h3', { id: 'companion-call-allowlist-title', text: tr('允许调用的伙伴与档位') }),
+        el('div', { class: 'workflow-call-allowlist-actions' }, [
+          el('label', { class: 'room-check' }, [
+            allowAll, el('span', { text: tr('允许全部（含新增）') })
+          ]),
+          textAction(tr('全部不选'), () => apply({}))
+        ]),
+        ...rows.map(({ node }) => node)
+      ]),
+      value: () => allowAll.checked ? null : Object.fromEntries(
+        rows.map(row => [row.id, row.selected()]).filter(([, selected]) => selected.length)
+      ),
+      apply
+    };
+  }
+
   async function renderSettings(mount = document.getElementById('workflow-settings-content')) {
     if (!mount) return;
+    const actions = document.getElementById('workflow-settings-actions');
+    const done = document.getElementById('settings-done');
     if (!Workflows.data) await Workflows.load();
     const settings = Workflows.data?.settings;
     if (typeof settings?.stepLimitEnabled !== 'boolean') {
+      actions?.replaceChildren();
       mount.replaceChildren(el('p', {
         class: 'room-dialog-note', role: 'status',
         text: tr('不限时更新尚未加载。当前任务结束后会自动更新；更新前仍沿用旧规则，不会为了更新中断任务。')
@@ -289,8 +398,9 @@
       return;
     }
 
-    const statuses = el('p', { class: 'room-field-hint', role: 'status' });
+    const statuses = el('p', { id: 'workflow-settings-status', class: 'room-field-hint', role: 'status' });
     let savedMinutes = settings.stepMinutes ?? 30;
+    let savedLimitEnabled = settings.stepLimitEnabled;
     const minutes = el('input', { type: 'number', min: '3', max: '240', step: '1', value: String(savedMinutes) });
     const limitEnabled = el('input', {
       type: 'checkbox', checked: settings.stepLimitEnabled, 'aria-label': tr('启用单步时限')
@@ -302,55 +412,22 @@
     };
     limitEnabled.onchange = syncLimit;
     syncLimit();
-    const callToggle = el('input', {
-      type: 'checkbox', role: 'switch', checked: settings.companionCallsEnabled !== false
+    const callMode = companionCallModePicker();
+    const callAllowlist = companionCallAllowlistPicker(Workflows.data.companions || []);
+    callMode.apply(settings.companionCallMode);
+    callAllowlist.apply(settings.companionCallAllowlist);
+    let savedMode = callMode.value();
+    let savedAllowlist = JSON.stringify(callAllowlist.value());
+    const save = el('button', {
+      id: 'workflow-settings-save', type: 'submit', form: 'workflow-settings-form',
+      class: 'primary-button', text: tr('保存')
     });
-    const callNotice = el('div', { class: 'room-field-hint', 'aria-live': 'polite' });
-    function drawCallNotice() {
-      const summary = Workflows.data?.companionCallSettings;
-      callNotice.replaceChildren();
-      if (!callToggle.checked || !summary) return;
-      if (!summary.hasTargets) {
-        callNotice.textContent = tr('目前没有可用的伙伴调用');
-      } else if (summary.customIds.length) {
-        const custom = el('details', {}, [
-          el('summary', { text: tr('{count} 位伙伴使用自定义名单', { count: summary.customIds.length }) }),
-          el('div', { class: 'workflow-settings-actions' }, summary.customIds.map(id => {
-            const companion = Workflows.companion(id);
-            return companion && textAction(companion.name, () => {
-              document.getElementById('settings-dialog').close();
-              globalThis.StarportAgentsRoom.openCompanionConfig(companion, {
-                initialTab: 'gears', back: openSettings
-              });
-            });
-          }))
-        ]);
-        callNotice.append(custom);
-      }
-    }
-    callToggle.onchange = async () => {
-      callToggle.disabled = true;
-      statuses.textContent = '';
-      try {
-        const saved = await api('/workflows/settings', 'PUT', { companionCallsEnabled: callToggle.checked });
-        Workflows.data.settings = saved;
-        callToggle.checked = saved.companionCallsEnabled;
-        drawCallNotice();
-      } catch (error) {
-        callToggle.checked = Workflows.data.settings.companionCallsEnabled !== false;
-        statuses.textContent = error.message;
-      } finally {
-        callToggle.disabled = false;
-      }
-    };
-    drawCallNotice();
-    const save = el('button', { type: 'submit', class: 'primary-button', text: tr('保存') });
     const shortcut = (label, action) => el('button', { type: 'button', class: 'secondary-button', text: tr(label), onclick: action });
-    const form = el('form', { class: 'workflow-settings-form' }, [
+    const form = el('form', { id: 'workflow-settings-form', class: 'workflow-settings-form' }, [
       el('section', { class: 'workflow-settings-section' }, [
-        el('label', { class: 'room-check' }, [callToggle, el('span', { text: tr('允许伙伴互相调用') })]),
-        callNotice
+        callMode.node
       ]),
+      callAllowlist.node,
       el('section', { class: 'workflow-settings-section' }, [
         el('h3', { text: tr('通用时限与模板') }),
         el('p', { class: 'room-field-hint', text: tr('单步时限全局生效，适用于点名、协作、工作流与伙伴调用。') }),
@@ -365,24 +442,54 @@
       el('section', { class: 'workflow-settings-section' }, [
         el('h3', { text: tr('临时 @ 点名') }),
         el('p', { class: 'room-field-hint', text: tr('同时 @ 多位收件人时，原话直接发给每位收件人，无需排程模型改写。各自并行独立回复，本轮不开放伙伴互调。需要先后接力或验收时，请用协作模板或工作流。') })
-      ]),
-      el('div', { class: 'workflow-settings-actions' }, [save, statuses])
+      ])
     ]);
+    const readChanges = () => {
+      const stepLimitEnabled = limitEnabled.checked;
+      const stepMinutes = stepLimitEnabled ? Number(minutes.value) : savedMinutes;
+      const companionCallMode = callMode.value();
+      const companionCallAllowlist = callAllowlist.value();
+      const collaborationChanges = {
+        ...(companionCallMode !== savedMode ? { companionCallMode } : {}),
+        ...(JSON.stringify(companionCallAllowlist) !== savedAllowlist ? { companionCallAllowlist } : {})
+      };
+      const dirty = stepLimitEnabled !== savedLimitEnabled || stepMinutes !== savedMinutes ||
+        Object.keys(collaborationChanges).length > 0;
+      return { stepLimitEnabled, stepMinutes, collaborationChanges, dirty };
+    };
+    form.hasPendingChanges = () => save.disabled || readChanges().dirty;
     form.onsubmit = async event => {
       event.preventDefault();
       if (save.disabled) return;
+      const closeWhenSaved = done && event.submitter === done;
+      const { stepLimitEnabled, stepMinutes, collaborationChanges, dirty } = readChanges();
+      if (closeWhenSaved && !dirty) {
+        done.closest('dialog').close();
+        return;
+      }
       save.disabled = true;
       form.inert = true;
       statuses.textContent = '';
       try {
-        const stepMinutes = limitEnabled.checked ? Number(minutes.value) : savedMinutes;
         const saved = await api('/workflows/settings', 'PUT', {
-          stepLimitEnabled: limitEnabled.checked,
-          stepMinutes
+          stepLimitEnabled,
+          stepMinutes,
+          ...collaborationChanges
         });
         Workflows.data.settings = saved;
         savedMinutes = saved.stepMinutes;
+        savedLimitEnabled = saved.stepLimitEnabled;
+        if (Object.keys(collaborationChanges).some(key => !Object.hasOwn(saved, key))) {
+          throw new Error(tr('后台仍是旧版本，暂时无法保存伙伴协作设置。'));
+        }
+        callMode.apply(saved.companionCallMode);
+        callAllowlist.apply(saved.companionCallAllowlist);
+        savedMode = callMode.value();
+        savedAllowlist = JSON.stringify(callAllowlist.value());
         statuses.textContent = tr('已保存多伙伴调度设置');
+        if (closeWhenSaved && form.isConnected && globalThis.StarportSettings?.tab === 'workflows') {
+          done.closest('dialog').close();
+        }
       } catch (error) {
         statuses.textContent = error.message;
       } finally {
@@ -391,6 +498,7 @@
       }
     };
     mount.replaceChildren(form);
+    actions?.replaceChildren(statuses, save);
   }
   // --- the library ---------------------------------------------------------------------------
   const TEMPLATE_FORMAT = 'starport-workflows';

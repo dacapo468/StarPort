@@ -131,7 +131,7 @@ test('Edge saves seats before sending and keeps each queue row and running card 
     });
     assert.deepEqual(queued.details.collab.snapshot.assignments,{erwin:gemini,levi:deepseek});
     await until(()=>records.mount(chat.id,pair.id).assignments.erwin===long,'later seat is saved');
-    await desktop.wait("document.querySelector("+q(label(queued.id))+")?.textContent.includes('Gemini')");
+    await desktop.wait("document.querySelector("+q(label(queued.id))+")?.title.includes('Gemini')");
     await desktop.wait("document.querySelector('.collab-sidebar-hint[title]')?.textContent.includes('Claude · Sol')");
     assert.match(await desktop.evaluate("document.querySelector("+q(label(queued.id))+").title"),/Gemini/);
     assert.deepEqual(running.seatSummary.seats.map(seat=>seat.companionId),[claude,sol]);
@@ -140,7 +140,9 @@ test('Edge saves seats before sending and keeps each queue row and running card 
     const swarmRow=hub.runner.enqueue(chat.id,{text:'蜂群行动席',clientId:'swarm',collab:{mountId:swarm.id}}).queued;
     await desktop.wait('!!document.querySelector('+q(label(swarmRow.id))+')');
     assert.match(await desktop.evaluate('document.querySelector('+q(label(swarmRow.id))+').title'),/×3/);
-    assert.equal(await desktop.evaluate('document.querySelector('+q(label(fourRow.id))+').textContent.split("Long Name").length'),3);
+    const fourSeats=label(fourRow.id)+' + .queue-seats .queue-seat-avatar';
+    assert.equal(await desktop.evaluate('document.querySelectorAll('+q(fourSeats)+').length'),4);
+    assert.equal(await desktop.evaluate('[...document.querySelectorAll('+q(fourSeats)+')].filter(node=>node.title.includes("Long Name")).length'),2);
     for(const theme of ['sea','deep-space','light']){
       await desktop.evaluate('StarportTheme.set('+q(theme)+')');
       assert.equal(await noOverlap(desktop),true);

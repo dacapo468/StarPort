@@ -6,6 +6,7 @@ globalThis.StarportMessageClipboard = (() => {
   const normalize = text => text.replace(/\r\n/g, '\n');
   const image = row => ['image', 'sketch'].includes(row.kind);
   const mobile = () => !!document.querySelector('meta[name="starport-mobile-channel"]');
+  const windowsDesktop = () => !mobile() && /^Win/.test(navigator.platform || '');
   const attachmentOnly = (text, rows) => !!rows.length && (!text.trim() || placeholders.includes(text.trim()));
   let fallbackCopy = false;
   let generation = 0;
@@ -13,7 +14,7 @@ globalThis.StarportMessageClipboard = (() => {
   function read() {
     try {
       const entry = JSON.parse(localStorage.getItem(key));
-      return entry?.version === 1 && Array.isArray(entry.attachments) && entry.attachments.length ? entry : null;
+      return entry?.version === 2 && Array.isArray(entry.attachments) && entry.attachments.length ? entry : null;
     } catch { return null; }
   }
 
@@ -185,21 +186,46 @@ globalThis.StarportMessageClipboard = (() => {
     }, true);
   }
 
-  async function writeText(text) {
-    try {
+  async function writeClipboardText(text, html) {
+    if (html && typeof ClipboardItem === 'function') {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/plain': new Blob([text], {type:'text/plain'}),
+          'text/html': new Blob([html], {type:'text/html'})
+        })]);
+        return 'html';
+      } catch {}
+    }
+    if (!html) try {
       await navigator.clipboard.writeText(text);
-      return true;
+      return 'text';
     } catch {}
     const area = document.createElement('textarea');
     area.value = text;
     area.setAttribute('readonly', '');
     area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    let marked = false;
+    if (html) area.addEventListener('copy', event => {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData('text/plain', text);
+      event.clipboardData.setData('text/html', html);
+      event.preventDefault();
+      marked = true;
+    });
     document.body.append(area);
     area.select();
     fallbackCopy = true;
-    try { return document.execCommand('copy'); }
-    catch { return false; }
+    try { if (document.execCommand('copy')) return marked ? 'html' : 'text'; }
+    catch {}
     finally { fallbackCopy = false; area.remove(); }
+    if (html) {
+      try { await navigator.clipboard.writeText(text); return 'text'; } catch {}
+    }
+    return false;
+  }
+
+  async function writeText(text) {
+    return !!await writeClipboardText(text);
   }
 
   function pngBlob(source) {
@@ -229,11 +255,12 @@ globalThis.StarportMessageClipboard = (() => {
 
   async function copyMessage(text, rows) {
     clear();
+    if (!rows.length) return writeText(text);
     const started = generation;
     const metadata = rows.map(({id, name, kind, mime, path, size, created}) => ({id, name, kind, mime, path, size, created}));
     const only = attachmentOnly(text, metadata);
     const entry = {
-      version: 1, id: globalThis.crypto.randomUUID?.() || Date.now() + '-' + Math.random(),
+      version: 2, id: globalThis.crypto.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2),
       text: only ? '' : text, textNormalized: only ? '' : normalize(text),
       attachments: metadata, attachmentOnly: only, omitTextOnInternalPaste: only,
       nativeMode: null, clipboardSequence: null, imageByteSize: null, createdAt: Date.now()
@@ -244,7 +271,27 @@ globalThis.StarportMessageClipboard = (() => {
       }
       return true;
     };
-    if (!only) return await writeText(text) && remember();
+    const copyText = async (value, useSequence) => {
+      const span = document.createElement('span');
+      span.dataset.starportCopy = entry.id;
+      span.style.whiteSpace = 'pre-wrap';
+      span.textContent = value;
+      const mode = await writeClipboardText(value, span.outerHTML);
+      if (!mode) return false;
+      entry.htmlMarker = mode === 'html';
+      if (useSequence) {
+        const result = await api('/attachments/clipboard/sequence').catch(() => null);
+        if (Number.isInteger(result?.sequence) && result.sequence > 0) {
+          entry.nativeMode = 'windows';
+          entry.clipboardSequence = result.sequence;
+          return remember();
+        }
+      }
+      if (!entry.htmlMarker) return true;
+      entry.nativeMode = 'html';
+      return remember();
+    };
+    if (!only) return copyText(text, windowsDesktop());
 
     let fallbackText = metadata.map(row => row.kind === 'web' ? row.path : row.name).join('\n');
     if (!mobile()) {
@@ -275,7 +322,7 @@ globalThis.StarportMessageClipboard = (() => {
     entry.attachmentOnly = false;
     entry.text = fallbackText;
     entry.textNormalized = normalize(fallbackText);
-    return await writeText(fallbackText) && remember();
+    return copyText(fallbackText, false);
   }
 
   function checkLimits(rows, additions) {
@@ -308,7 +355,10 @@ globalThis.StarportMessageClipboard = (() => {
     const files = Array.from(data.files);
     const text = normalize(data.getData('text/plain'));
     let entry = read();
-    if (entry && (entry.attachmentOnly ? !!text : files.length || data.types.includes('Files') || text !== entry.textNormalized)) {
+    const marker = entry?.htmlMarker
+      ? /\bdata-starport-copy="([a-z0-9-]+)"/i.exec(data.getData('text/html'))?.[1] : null;
+    if (entry && (entry.attachmentOnly ? !!text : files.length || data.types.includes('Files') || text !== entry.textNormalized ||
+        (entry.htmlMarker && marker !== entry.id))) {
       clear();
       entry = null;
     }
@@ -325,7 +375,8 @@ globalThis.StarportMessageClipboard = (() => {
 
     // Validate native clipboard identity even if the destination currently rejects attachments.
     const matching = (async () => {
-      if (!entry?.attachmentOnly) return !!entry;
+      if (!entry) return false;
+      if (entry.nativeMode === 'html') return true;
       if (entry.nativeMode === 'windows') {
         const result = await api('/attachments/clipboard/sequence').catch(() => null);
         return !!result && result.sequence === entry.clipboardSequence;

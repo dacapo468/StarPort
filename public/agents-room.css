@@ -628,7 +628,7 @@ body.resizing-companion-list .sidebar-companion-list { scroll-snap-type: none; }
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 316px;
+  max-height: var(--companion-portrait-max, 316px);
   object-fit: contain;
   object-position: center bottom;
   display: block;
@@ -2169,6 +2169,38 @@ html[data-theme=light] .companion-portrait-empty .secondary-button { border-colo
 .agent-desk-dialog input[type='number']:not(:focus, :hover)::-webkit-inner-spin-button {
   opacity: 0;
 }
+.collab-number-input {
+  position: relative;
+  min-width: 0;
+}
+.agent-desk-dialog .collab-number-input > input[type='text'] {
+  padding-inline-end: 36px;
+}
+.collab-exact-stepper {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: none;
+  color: var(--muted);
+}
+.collab-number-input:is(:hover, :focus-within) > input[type='text'] + .collab-exact-stepper {
+  display: grid;
+}
+.collab-exact-stepper > span {
+  display: grid;
+  width: 16px;
+  height: 11px;
+  place-items: center;
+  cursor: default;
+}
+.collab-exact-stepper > span:hover { color: var(--ink); }
+.collab-exact-stepper > span::before {
+  content: '';
+  border-inline: 4px solid transparent;
+  border-block-end: 5px solid currentColor;
+}
+.collab-exact-stepper > .collab-exact-step-down::before { transform: rotate(180deg); }
 .agent-desk-dialog textarea {
   resize: vertical;
 }

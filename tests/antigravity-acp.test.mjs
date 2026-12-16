@@ -77,6 +77,13 @@ test('Antigravity ACP accepts default auto mode without a native mode selector',
   assert.equal(events.at(-1).type,'final-answer');
 });
 
+test('Antigravity ACP switches a resumed auto session to native Default when sandbox is off',async t=>{
+  const events=await run(t,'sandbox-off',{
+    session:'agy-native-session',options:{mode:'auto',permissionMode:'configured',sandbox:false}
+  });
+  assert.equal(events.at(-1).type,'final-answer');
+});
+
 test('Antigravity ACP routes approvals and carries on after an unattended denial',async t=>{
   const approved=await run(t,'approve',{},(event,control)=>{
     if(event.type!=='approval')return;

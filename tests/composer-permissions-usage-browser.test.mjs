@@ -98,6 +98,16 @@ test('Edge verifies gear names, global permissions, background quota and ACP con
   await click(menu+' [data-value="sandbox"]');
   await wait('state.options.antigravity?.sandbox===false && !StarportPermissions.busy');
   assert.equal(hub.store.chat(other.id).options.antigravity.sandbox,false);
+  await evaluate('switchProvider("codex")');
+  await evaluate('switchProvider("antigravity")');
+  await click(toggle);
+  assert.equal(await evaluate('$(".permission-menu [data-value=sandbox]").getAttribute("aria-checked")'),'false');
+  await escape();
+  await call('Page.reload');
+  await wait('typeof state!=="undefined" && state.chat?.id==='+q(chat.id)+' && typeof StarportPermissions!=="undefined"');
+  await click(toggle);
+  assert.equal(await evaluate('$(".permission-menu [data-value=sandbox]").getAttribute("aria-checked")'),'false');
+  await escape();
 
   const openGear = () => evaluate('StarportAgentsRoom.openGearDialog({id:"fixture",name:"Gemini",provider:"antigravity",gears:[]})');
   await evaluate('StarportTheme.set("sea")');
@@ -151,16 +161,19 @@ test('Edge verifies gear names, global permissions, background quota and ACP con
   await escape();
 
   const openWorker = () => evaluate('StarportAgentsRoom.openCompanionConfig(StarportWorkflows.companion('+q(worker.id)+'),{initialTab:"gears"})');
-  const callMode = config+' .companion-call-controls select';
   await openWorker();
-  await choose(callMode, 'custom');
-  await click(config+' .companion-call-choice input[aria-label="Worker（自己）"]');
-  await click(config+' button[type=submit]');
-  await until(() => hub.workflows.companion(worker.id).callTargets?.includes(worker.id), 'self-call whitelist saved');
-  await wait('!$("#agent-desk-dialog").open');
+  await wait(has(config + ' input[name=gearName]'));
+  assert.equal(await evaluate(has(config + ' .companion-call-controls')), false);
+  assert.doesNotMatch(await evaluate('$(".companion-settings-dialog").innerText'), /可以调用的伙伴/);
+  await escape();
   await evaluate('applyLanguage("en")');
   await openWorker();
-  await wait(has(config+' .companion-call-choice input[aria-label="Worker (self)"]:checked'));
+  await wait(has(config + ' input[name=gearName]'));
+  assert.doesNotMatch(await evaluate('$(".companion-settings-dialog").innerText'), /Callable companions|Companions you can call/);
+  await escape();
+  await evaluate('StarportSettings.open("workflows")');
+  await wait(has('#workflow-settings-content input[aria-label="Allow all presets for Worker"]'));
+  assert.equal(await evaluate('$("#workflow-settings-content input[name=companion-call-mode]:checked").value'), 'explicit');
   await escape();
   await evaluate('applyLanguage("zh")');
 

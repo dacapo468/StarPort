@@ -9,6 +9,10 @@ export function childEnvironment(extra = {}) {
   const env = { ...process.env, ...extra, NO_COLOR: '1' };
   // Child CLI sessions are independent; do not inherit the parent's nesting marker.
   delete env.CLAUDECODE;
+  // These credentials belong only to Starport's quota readers.
+  for (const key of Object.keys(env)) {
+    if (/^STARPORT_(?:GLM_CODING_PLAN_(?:CN|GLOBAL)_API_KEY|KIMI_USAGE_TOKEN)$/i.test(key)) delete env[key];
+  }
   return env;
 }
 export function startProcess(command, args, options = {}) {

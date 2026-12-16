@@ -309,7 +309,7 @@ test('sidebar lays out an independent fixed portrait group and consumes real bon
   const source = file => readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
   assert.match(source('index.html'), /id="companion-bottom-group"[^>]*>[\s\S]*id="companion-portrait-stage"[\s\S]*id="companion-pack-bar"/);
   assert.match(source('agents-room.css'), /\.companion-bottom-group\s*\{\s*margin-top: 0;\s*flex: 0 0 auto/);
-  assert.match(source('agents-room.css'), /\.companion-portrait-img\s*\{[^}]*width: auto;[^}]*height: auto;[^}]*max-height: 316px/);
+  assert.match(source('agents-room.css'), /\.companion-portrait-img\s*\{[^}]*width: auto;[^}]*height: auto;[^}]*max-height: var\(--companion-portrait-max, 316px\)/);
   assert.match(source('agents-room.css'), /max-height: var\(--sidebar-list-max, 142px\)/);
   assert.doesNotMatch(source('agents-room.css'), /\.collab-gear-button\.custom\b/);
   assert.match(source('agents-room.css'), /\.collab-gear-button\s*\{[^}]*color:\s*var\(--ink\)/);

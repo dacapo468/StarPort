@@ -1,6 +1,6 @@
 {
   "name": "harness-hub",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Starport — local and group conversations with caller-owned computer agents and a mobile PWA",
@@ -21,7 +21,10 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.282",
+    "@microsoft/copilot-sdk": "2.0.14",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@qoder-ai/qoder-agent-sdk": "1.0.62",
+    "@qodercn-ai/qodercn-agent-sdk": "1.0.62",
     "cordis": "4.0.0-rc.12",
     "dompurify": "3.5.1",
     "semver": "7.8.6",

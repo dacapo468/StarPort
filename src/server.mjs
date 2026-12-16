@@ -14,6 +14,7 @@ import { createStaticCache, stampHtmlAssets, staticCacheControl } from './static
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './storage.mjs';
+import { createModelManager, hubShutdownMs, modelManagerPrefix } from './model-manager/index.mjs';
 import { ProviderRegistry, validateOptions } from './providers.mjs';
 import { isProviderId, isCustomAcpProviderId } from './provider-ids.mjs';
 import { requireRegisteredProvider } from './custom-acp.mjs';
@@ -74,7 +75,7 @@ async function body(req,limit=20*1024*1024,tooLarge){
     if(size>limit){req.resume();throw Object.assign(new Error(tooLarge||`文件超过 ${limit/1024/1024} MB`),{status:413});}
     chunks.push(chunk);
   }
-  try{return JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');}catch{throw new Error('请求内容不是有效 JSON');}
+  try{return JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');}catch{throw Object.assign(new Error('请求内容不是有效 JSON'),{code:'INVALID_JSON'});}
 }
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.ogg':'audio/ogg','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.vrm':'model/gltf-binary','.glb':'model/gltf-binary','.vrma':'model/gltf-binary'};
 mime['.pdf']='application/pdf';
@@ -140,7 +141,7 @@ function worldAttentionTargets(store, runner) {
   return targets;
 }
 
-export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(process.env.HARNESS_HUB_PORT||3210),mobilePort=port?port+1:0,mobileOptions,registry:customRegistry,implementations,historyConnect,claudeHistory,antigravityHistory,deepseekHistory,fileActions:customFileActions,clipboardActions:customClipboardActions,windowLauncher:customWindowLauncher,openUrl=openExternal,accountCenter=null,notifier:customNotifier=null,nativeNotifications=false,muteAlerts=process.env.STARPORT_MUTE_ALERTS==='1',examRoot=process.env.STARPORT_EXAM_ROOT||null,onShutdown,scheduleRestart=scheduleIdleRestart,hasCoreUpdate,intimacyClock={},pluginDir,pluginAi=null,worldWeatherOptions={},seedBuiltinWorkbenchCompanions=!customRegistry,firstLanguage=false}={}) {
+export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(process.env.HARNESS_HUB_PORT||3210),mobilePort=port?port+1:0,mobileOptions,registry:customRegistry,antigravitySettingsFile=customRegistry?undefined:join(homedir(),'.gemini','antigravity-cli','settings.json'),implementations,historyConnect,claudeHistory,antigravityHistory,deepseekHistory,fileActions:customFileActions,clipboardActions:customClipboardActions,windowLauncher:customWindowLauncher,openUrl=openExternal,accountCenter=null,notifier:customNotifier=null,nativeNotifications=false,muteAlerts=process.env.STARPORT_MUTE_ALERTS==='1',examRoot=process.env.STARPORT_EXAM_ROOT||null,onShutdown,scheduleRestart=scheduleIdleRestart,hasCoreUpdate,intimacyClock={},pluginDir,pluginAi=null,modelManagerOptions,worldWeatherOptions={},seedBuiltinWorkbenchCompanions=!customRegistry,firstLanguage=false}={}) {
   const release=installedRelease(root),workspaceDefault=release?homedir():dirname(root);
   mkdirSync(dataDir,{recursive:true});
   const desktopFullscreen=createDesktopFullscreen();
@@ -205,7 +206,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     }
   });
   const runner=new Runner(store,registry,broadcast,implementations,attachments,history);
-  const workflows=new Workflows({store,runner,broadcast,dataDir,registry,defaultWorkspace:workspaceDefault,examRoot,recoverOnInit:false});
+  const workflows=new Workflows({store,runner,broadcast,dataDir,registry,antigravitySettingsFile,defaultWorkspace:workspaceDefault,examRoot,recoverOnInit:false});
   intimacy=store.intimacy=workflows.intimacy=runner.intimacy=new Intimacy({store,broadcast,dataDir,...intimacyClock});
   intimacy.busyWorkflowCompanions = () => [...workflows.runs.values()].flatMap(run => [...run.companions]);
   intimacy.providerWorkOwner = provider => {
@@ -221,6 +222,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const templates=new TemplatesManager({store,workflows,dataDir});
   const compactor=new Compactor({store,runner,broadcast});runner.compactor=compactor;
   // Derived context views are maintained only while nothing of the user's runs (context-maintenance.mjs).
+  const modelManager=createModelManager({root,store,registry,options:modelManagerOptions,
+    activeModels:()=>[...runner.active.values()].filter(run=>run.provider==='ollama')
+      .map(run=>run.message?.details?.model||run.options?.model)});
   const maintenance=new ContextMaintenance({store,runner,compactor,isBusy:()=>runner.foreground().length>0||workflows.runs.size>0||workflows.starting.size>0});
   const contextPacks=new ContextPacks({store,maintenance});
   runner.contextPack=contextPacks;runner.maintenance=maintenance;
@@ -261,8 +265,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   function runtimeActivity(){
     const activeTasks=runner.foreground().length,runningWorkflows=workflows.runs.size,startingWorkflows=workflows.starting.size;
     const jobIds=new Set([desktopLink.status().jobId,...profiles.status().profiles.map(profile=>profile.connection?.jobId)].filter(Boolean));
-    const remoteJobs=jobIds.size,busyCount=activeTasks+runningWorkflows+startingWorkflows+remoteJobs;
-    return {activeTasks,runningWorkflows,startingWorkflows,remoteJobs,busyCount,busy:busyCount>0};
+    const remoteJobs=jobIds.size,modelJobs=modelManager.activeJobs;
+    const busyCount=activeTasks+runningWorkflows+startingWorkflows+remoteJobs+modelJobs;
+    return {activeTasks,runningWorkflows,startingWorkflows,remoteJobs,modelJobs,busyCount,busy:busyCount>0};
   }
   function runtimeStatus(port){
     const now=Date.now(),pid=process.pid;
@@ -402,6 +407,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             if(!equal(req.headers['x-shutdown-token'],shutdownToken)||req.headers.origin||req.headers['sec-fetch-site']){
               json(res,{error:'此操作仅限本机桌面程序'},403);return;
             }
+            await modelManager.refreshActivity(req.method === 'POST');
             const status=()=>({...runtimeStatus(currentPort),mobileOnline:mobileLink.devices().filter(device=>device.online).length});
             if(req.method==='GET'){json(res,status());return;}
             if(req.method!=='POST'){json(res,{error:'请求方法无效'},405);return;}
@@ -428,11 +434,19 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             const result=await desktopFullscreen(await body(req,1024));
             json(res,result,result.reason==='invalid_request'?400:200);return;
           }
-          if(path==='/api/runtime/status'&&req.method==='GET'){json(res,runtimeStatus(currentPort));return;}
+          if(path.startsWith(modelManagerPrefix)){
+            const result=await modelManager.handle(req,url,{base,remote:isRemoteChannel,read:limit=>body(req,limit)});
+            json(res,result.data,result.status);return;
+          }
+          if(path==='/api/runtime/status'&&req.method==='GET'){
+            await modelManager.refreshActivity();
+            json(res,runtimeStatus(currentPort));return;
+          }
           if(path==='/api/runtime/restart'&&req.method==='POST'){
             if(req.headers.origin!==base){json(res,{error:'操作需要同源来源'},403);return;}
             if(!shutdownRequested){
               const mode=(await body(req,1024))?.mode??'auto';
+              if(mode!=='force')await modelManager.refreshActivity(true);
               if(!['auto','idle','force'].includes(mode)){json(res,{error:'重启模式无效'},400);return;}
               const status=shutdownRequested ? runtimeStatus(currentPort) :
                 queueRestart(currentPort,mode==='force'||mode==='auto'&&!runtimeActivity().busy,mode==='force');
@@ -444,6 +458,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             if(!equal(req.headers['x-shutdown-token'],shutdownToken)){json(res,{error:'停服令牌无效'},403);return;}
             if(shutdownRequested){json(res,{ok:true});return;}
             const force=(await body(req,1024))?.force===true;
+            if(!force)await modelManager.refreshActivity(true);
             if(shutdownRequested){json(res,{ok:true});return;}
             if(!force&&(pendingMutations>1||runtimeActivity().busy)){
               json(res,{error:'星港仍有任务在运行，请等待任务结束'},409);return;
@@ -1178,6 +1193,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(queueRoute){
           const[,id,item,action]=queueRoute;if(!store.chat(id))throw Object.assign(new Error('对话不存在'),{status:404});
           if(!item&&req.method==='GET'){json(res,store.queue.snapshot(id));return;}
+          if(!item&&req.method==='PATCH'){json(res,runner.moveQueued(id,await body(req)));return;}
           if(!item&&req.method==='POST'){
             const data=await body(req);
             const offlineText=isRemoteChannel&&/^mobile-[a-f0-9]{32}$/.test(data.clientId||'')&&
@@ -1485,7 +1501,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const server=createServer((req,res)=>dispatch(req,res,false));
   const mobileServer=createServer((req,res)=>dispatch(req,res,true));
   const mobileLink=new MobileLink({...mobileOptions,root,openUrl,store,server:mobileServer,port:mobilePort,clients,onChange:data=>broadcast('mobile-devices',data||{})});
-  const hub={server,mobileServer,mobileLink,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,
+  const hub={server,mobileServer,mobileLink,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,modelManager,
     async listen(){
       await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok);});
       await mobileLink.resume().catch(error=>console.warn(error.message));
@@ -1512,7 +1528,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       workflows.closing=runner.closing=true;
       worldLightChat.close();
       const maintenanceDone=Promise.allSettled([maintenance.close()]);
-      const results=await Promise.allSettled([workflows.close(),runner.close()]);
+      const results=await Promise.allSettled([workflows.close(),runner.close(),modelManager.close()]);
       await mobileLink.close();notifications.close();await profiles.close();await desktopLink.close();await hosting.close();
       await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();
       await new Promise(ok=>server.close(ok));
@@ -1531,7 +1547,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   async function shutdown(){
     if(closing)return;
     closing=true;
-    const deadline=setTimeout(()=>process.exit(1),8000);
+    const deadline=setTimeout(()=>process.exit(1),hubShutdownMs);
     deadline.unref();
     try{await hub.close();process.exit(0);}
     catch(error){console.error(redact(error.message));process.exit(1);}

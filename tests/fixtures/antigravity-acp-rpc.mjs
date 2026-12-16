@@ -10,7 +10,7 @@ const update=(sessionUpdate,fields={},id=sessionId)=>send({method:'session/updat
 const configs=[
   {id:'model',options:['old','new'],currentValue:'old'},
   {id:'thought_level',options:['low','high'],currentValue:'low'},
-  {id:'mode',options:['default','auto','accept-edits','plan'],currentValue:'default'}
+  {id:'mode',options:['default','auto','accept-edits','plan'],currentValue:scenario==='sandbox-off'?'auto':'default'}
 ].map(config=>({...config,options:config.options.map(value=>({value,name:value}))}));
 let turn=0,requestId;
 for await(const line of createInterface({input:process.stdin})){
@@ -38,6 +38,10 @@ for await(const line of createInterface({input:process.stdin})){
     update('usage_update',{used:4,size:200});
   }else if(method==='session/prompt'){
     turn++;
+    if(scenario==='sandbox-off'){
+      assert.ok(!argv.includes('--sandbox'));
+      assert.equal(configs.find(config=>config.id==='mode').currentValue,'default');
+    }
     if(scenario==='continue'&&params.prompt[0].text==='hello'){reply({stopReason:'max_tokens'});continue;}
     if(scenario==='continue')assert.match(params.prompt[0].text,/接着做/);
     if(scenario==='deny'&&turn===1||scenario==='approve'){

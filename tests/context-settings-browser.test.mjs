@@ -43,6 +43,13 @@ test('context settings preserve legacy budgets, save presets, and open from both
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   hub.store.setSetting('context.settings', { enabled: false, budgets: { codex: 450, antigravity: 100, ollama: 60 } });
+  const worker = hub.workflows.createCompanion({
+    name: 'Fixture partner', gearVersion: 2,
+    gears: [
+      { id: 'fixture-sol', name: 'Sol', provider: 'codex', model: 'test-codex' },
+      { id: 'fixture-astra', name: 'Astra', provider: 'codex', model: 'test-codex' }
+    ]
+  });
   const room = hub.store.workbench.create({name:'History handoff', workspace:dir});
   const chat = hub.store.newChat({ project_id:room.id, project_bound:1, world_visible:0, workspace: dir, provider: 'codex' });
   hub.store.message(chat.id, 'user', null, 'New session');
@@ -402,29 +409,115 @@ test('context settings preserve legacy budgets, save presets, and open from both
     await evaluate("document.documentElement.dataset.theme = 'sea'");
   });
 
-  await t.test('workflow settings show direct mentions and still save the shared step limit', async () => {
+  await t.test('workflow settings save modes, individual presets and the shared limit in both languages', async () => {
+    const panel = '#workflow-settings-content';
+    const field = selector => 'document.querySelector(' + JSON.stringify(panel + ' ' + selector) + ')';
     const content = "document.querySelector('#workflow-settings-content')";
+    const dialog = "document.querySelector('#settings-dialog')";
     const check = expression => until(() => evaluate(expression), expression);
     const open = async language => {
-      await evaluate("document.querySelector('#settings-dialog').close()");
-      await check("!document.querySelector('#settings-dialog').open");
-      await evaluate("applyLanguage(" + JSON.stringify(language) + "); StarportSettings.open('workflows')");
+      await check('!' + dialog + '.open');
+      await evaluate("applyLanguage(" + JSON.stringify(language) + "); StarportSettings.open('general')");
+      await click('#settings-tab-workflows');
       await check(content + "?.querySelector('form')?.getBoundingClientRect().width > 0");
     };
+    const settings = () => evaluate("api('/workflows/state?surface=workbench').then(data => data.settings)");
+    const status = "document.querySelector('#workflow-settings-status')";
+    const mode = value => `[name="companion-call-mode"][value="${value}"]`;
+    const currentMode = () => evaluate(field('[name="companion-call-mode"]:checked') + '.value');
+    const parent = language => language === 'zh'
+      ? 'input[aria-label="允许调用 Fixture partner 的所有档位"]'
+      : 'input[aria-label="Allow all presets for Fixture partner"]';
+    const gears = '.workflow-call-gears input';
+    const allowAll = '.workflow-call-allowlist-actions input';
+    const limit = 'input[type=number]';
+    const limitToggle = language => language === 'zh'
+      ? 'input[aria-label="启用单步时限"]'
+      : 'input[aria-label="Set a time limit per step"]';
+    const readGears = () => evaluate(`Array.from(${content}.querySelectorAll('${gears}'), input => [input.labels[0].textContent.trim(), input.checked])`);
+    const clickFooter = async selector => {
+      const { x, y } = await evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        if (!button.contains(document.elementFromPoint(x, y))) throw Error('Footer button is not visible');
+        return { x, y };
+      })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+      }
+    };
+
+    await evaluate(dialog + '.close()');
     await open('zh');
+    const defaults = await settings();
+    assert.equal(defaults.companionCallMode, 'explicit');
+    assert.equal(defaults.companionCallAllowlist, null);
+    assert.equal(await currentMode(), 'explicit');
+    assert.deepEqual(await evaluate(`Array.from(${content}.querySelectorAll('[name="companion-call-mode"]'),
+      input => document.getElementById(input.getAttribute('aria-labelledby')).textContent)`),
+    ['仅限协作架构', '明确要求时协作', '自主协作']);
+    assert.match(await evaluate(content + '.innerText'), /允许调用的伙伴与档位/);
     assert.match(await evaluate(content + '.innerText'), /原话直接发给每位收件人，无需排程模型改写/);
     assert.match(await evaluate(content + '.innerText'), /各自并行独立回复，本轮不开放伙伴互调/);
     assert.equal(await evaluate(content + ".querySelectorAll('.wf-planners, [data-model-mode]').length"), 0);
-    await click('#workflow-settings-content input[aria-label=启用单步时限]');
-    await evaluate(content + ".querySelector('input[type=number]').value = '45'");
-    await click('#workflow-settings-content button[type=submit]');
-    await check(content + ".querySelector('[role=status]').textContent === '已保存多伙伴调度设置'");
-    const settings = await evaluate("api('/workflows/state?surface=workbench').then(data => data.settings)");
-    assert.deepEqual(settings, { planners: [], companionCallsEnabled: true, stepLimitEnabled: true, stepMinutes: 45 });
+    await click(panel + ' ' + mode('auto'));
+    await click(panel + ' .workflow-call-companion summary');
+    assert.deepEqual(await readGears(), [['Sol', true], ['Astra', true]]);
+    await click(panel + ' .workflow-call-gears label:nth-child(2) input');
+    assert.deepEqual(await readGears(), [['Sol', true], ['Astra', false]]);
+    assert.equal(await evaluate(field(parent('zh')) + '.indeterminate'), true);
+    assert.equal(await evaluate(field(allowAll) + '.checked'), false);
+    await evaluate(dialog + ".querySelector('.settings-panels').scrollTop = 0");
+    assert.equal(await evaluate(dialog + ".querySelector('.settings-panels').scrollHeight > " +
+      dialog + ".querySelector('.settings-panels').clientHeight"), true);
+    await screenshot('14-workflow-settings-footer.png');
+    await clickFooter('#workflow-settings-save');
+    await check(status + ".textContent === '已保存多伙伴调度设置'");
+    const allowedSol = { [worker.id]: ['fixture-sol'] };
+    const firstSave = await settings();
+    assert.equal(firstSave.companionCallMode, 'auto');
+    assert.deepEqual(firstSave.companionCallAllowlist, allowedSol);
+    assert.equal(firstSave.stepLimitEnabled, false);
+    await clickFooter('#settings-done');
+
     await open('en');
     assert.match(await evaluate(content + '.innerText'), /each receives your exact message.+replies independently in parallel.+companion calls are disabled/i);
-    assert.equal(await evaluate(content + ".querySelector('input[type=number]').value"), '45');
-    assert.equal(await evaluate(content + `.querySelector('[aria-label="Set a time limit per step"]').checked`), true);
+    assert.match(await evaluate(content + '.innerText'), /Allowed companions and presets/);
+    assert.deepEqual(await evaluate(`Array.from(${content}.querySelectorAll('[name="companion-call-mode"]'),
+      input => document.getElementById(input.getAttribute('aria-labelledby')).textContent)`),
+    ['Collaboration structures only', 'Collaborate on explicit request', 'Autonomous collaboration']);
+    assert.equal(await currentMode(), 'auto');
+    assert.equal(await evaluate(field(parent('en')) + '.indeterminate'), true);
+    await click(panel + ' .workflow-call-companion summary');
+    assert.deepEqual(await readGears(), [['Sol', true], ['Astra', false]]);
+    await click(panel + ' ' + parent('en'));
+    assert.deepEqual(await readGears(), [['Sol', true], ['Astra', true]]);
+    await click(panel + ' ' + parent('en'));
+    assert.deepEqual(await readGears(), [['Sol', false], ['Astra', false]]);
+    await click(panel + ' .workflow-call-gears label:nth-child(2) input');
+    await click(panel + ' ' + mode('architecture'));
+    await click(panel + ' ' + limitToggle('en'));
+    await evaluate(field(limit) + ".value = '2'");
+    await clickFooter('#settings-done');
+    assert.equal(await evaluate(dialog + '.open'), true);
+    assert.deepEqual((await settings()).companionCallAllowlist, allowedSol);
+    await evaluate(field(limit) + ".value = '45'");
+    await click('#settings-tab-general');
+    assert.equal(await evaluate("document.querySelector('#workflow-settings-actions').hidden"), true);
+    await clickFooter('#settings-done');
+    await check('!' + dialog + '.open');
+    const saved = await settings();
+    assert.equal(saved.companionCallMode, 'architecture');
+    assert.deepEqual(saved.companionCallAllowlist, { [worker.id]: ['fixture-astra'] });
+    assert.equal(saved.stepLimitEnabled, true);
+    assert.equal(saved.stepMinutes, 45);
+
+    await open('zh');
+    assert.equal(await currentMode(), 'architecture');
+    assert.equal(await evaluate(field(limit) + '.value'), '45');
+    assert.equal(await evaluate(field(limitToggle('zh')) + '.checked'), true);
+    assert.deepEqual(await readGears(), [['Sol', false], ['Astra', true]]);
     assert.equal(await evaluate(content + '.scrollWidth <= ' + content + '.clientWidth'), true);
   });
 });

@@ -129,20 +129,22 @@ test('custom CRUD, portable round trips, strict schemas and atomic import',async
   await rejects(request('PATCH',path,{name:'已删除'}),404);
 });
 
-test('all built-in architectures save unbounded concurrency and restore their original defaults',async t=>{
+test('all built-in architectures save unbounded calls and concurrency and restore their defaults',async t=>{
   const {request}=fixture(t);
   const {collaborations}=await request('GET','/collaborations');
-  const huge='900719925474099312345678901';
+  const huge='9'.repeat(350);
   for(const template of collaborations){
     const path=`/collaborations/${template.id}`;
-    const {policy}=await request('PATCH',path,{policy:{...template.policy,maxParallel:huge}});
-    assert.deepEqual(policy,{...template.policy,maxParallel:huge});
-    assert.deepEqual((await request('GET',`${path}/export`)).policy,policy);
+    for(const maxCalls of [17,100,huge]){
+      const {policy}=await request('PATCH',path,{policy:{...template.policy,maxCalls,maxParallel:huge}});
+      assert.deepEqual(policy,{...template.policy,maxCalls,maxParallel:huge});
+      assert.deepEqual((await request('GET',`${path}/export`)).policy,policy);
+    }
     assert.deepEqual(await request('PATCH',path,{resetBuiltin:true}),template);
   }
   const invalid=[0,-1,1.5,Number.MAX_SAFE_INTEGER+1,'1e9','1.5',' 12','12\n',true,null];
-  for(const maxParallel of invalid)
-    await rejects(request('POST','/collaborations',{...customReview(),policy:{maxParallel}}),400);
+  for(const key of ['maxCalls','maxParallel'])for(const value of invalid)
+    await rejects(request('POST','/collaborations',{...customReview(),policy:{[key]:value}}),400);
   for(const maxDepth of [...invalid,4,huge])
     await rejects(request('POST','/collaborations',{...customReview(),policy:{maxDepth}}),400);
 });
@@ -351,8 +353,8 @@ test('orchestrate delegates via template edges, snapshots companion configuratio
   const {store,workflows,chat,room,request,companion,mount,run,finish}=f;
   const lead=companion('lead','主控'),worker=companion('worker','副手'),tail=companion('tail','末席'),outsider=companion('outsider','旁观');
   workflows.addMember(room.id,outsider);workflows.addMember(room.id,lead);
-  workflows.updateCompanion(lead,{callTargets:[outsider]});
-  workflows.saveSettings({companionCallsEnabled:false});
+  workflows.saveSettings({companionCallMode:'architecture',
+    companionCallAllowlist:{[outsider]:workflows.companion(outsider).gears.map(gear=>gear.id)}});
   assert.ok(!workflows.callableCompanions(lead).some(c=>c.id===worker));
   store.message(chat.id,'user',null,'对话背景标记');
   const template=await request('POST','/collaborations',{name:'调度测试',engine:'orchestrate',
@@ -1300,10 +1302,71 @@ test('ordinary room waits keep the original failure response shape',async t=>{
   const f=fixture(t,async()=>{throw Error('普通调用失败');});
   const worker=f.companion('worker');
   f.workflows.addMember(f.room.id,worker);
-  const session=f.workflows.callSession(f.workflows.callGrant(f.chat));
+  const session=f.workflows.callSession(f.workflows.callGrant(f.chat,{requestText:'请调用伙伴'}));
   assert.equal(session.collab,false);
   const {callId}=await session.start({companion:worker,task:'验证普通调用'});
   assert.deepEqual(await session.wait({callId}),{callId,companion:'worker',status:'failed',error:'普通调用失败'});
+});
+
+test('current-turn consent gates model architecture calls and listed seats are enforced at launch',async t=>{
+  const id='builtin_erwin_levi';
+  const list='starport_collaboration_list',run='starport_collaboration_run';
+  let architectures,answer,workerLaunches=0,rootLaunches=0;
+  const f=fixture(t,async({unattended,goalObjective,contextTools,emit})=>{
+    const names=contextTools?.definitions.map(tool=>tool.name)||[];
+    if(unattended){
+      assert.ok(!names.includes(run));
+      if(goalObjective.includes('位置是「艾尔文')){
+        rootLaunches++;
+        const result=await delegate(contextTools,'levi','请核对结果');
+        expectDone(result);
+        return reply(emit,'团队汇总：'+result.output);
+      }
+      workerLaunches++;
+      return reply(emit,'席位交付');
+    }
+    if(!names.includes(run)){
+      await assert.rejects(contextTools.call(run,{collabId:id,task:'不应启动'}),/参数无效/);
+      return reply(emit,'独立完成');
+    }
+    architectures=(await contextTools.call(list,{})).architectures;
+    if(!architectures.some(item=>item.id===id)){
+      await assert.rejects(contextTools.call(run,{collabId:id,task:'尝试被禁用席位'}),/无法用于伙伴发起的协作/);
+      return reply(emit,'席位受限');
+    }
+    const started=await contextTools.call(run,{collabId:id,task:'运行协作架构'});
+    answer=await collect(contextTools,started.callId);
+    expectDone(answer);
+    reply(emit,answer.output);
+  });
+  const lead=f.companion('lead'),worker=f.companion('worker');
+  await f.mount(id,{erwin:lead,levi:worker});
+  const allow=person=>f.workflows.companion(person).gears.map(gear=>gear.id);
+  const ask=async text=>{
+    const turn=await f.runner.start(f.chat.id,text);
+    await turn.done;
+    const response=f.store.messageById(f.chat.id,turn.assistant.id);
+    assert.equal(response.status,'complete',response.details.error);
+    return response.details.finalAnswer||response.content;
+  };
+  f.workflows.saveSettings({companionCallAllowlist:{[lead]:allow(lead)}});
+  assert.equal(await ask('请解释星港怎么调用协作架构'),'独立完成');
+  assert.equal(await ask('请调用协作架构一起完成'),'席位受限');
+  assert.deepEqual(architectures,[]);
+  assert.equal(rootLaunches,0);
+  f.workflows.saveSettings({companionCallAllowlist:{[lead]:allow(lead),[worker]:allow(worker)}});
+  assert.equal(await ask('请调用协作架构一起完成'),'团队汇总：席位交付');
+  assert.equal(answer.collabId,id);
+  assert.equal(workerLaunches,1);
+  assert.equal(architectures[0].seats[1].gearId,allow(worker)[0]);
+  assert.equal(f.store.messages(f.chat.id).filter(row=>row.role==='user').length,3);
+  assert.equal(await ask('现在总结这次任务'),'独立完成');
+  f.workflows.saveSettings({companionCallMode:'auto'});
+  assert.equal(await ask('现在给出结果'),'团队汇总：席位交付');
+  f.workflows.saveSettings({companionCallMode:'architecture',companionCallAllowlist:{}});
+  assert.equal(await ask('请调用协作架构一起完成'),'独立完成');
+  assert.equal((await f.finish(await f.run('手动启动'))).card.status,'done');
+  assert.equal(workerLaunches,3);
 });
 
 test('a third failure opens the circuit before the budget check and allows leader fallback',async t=>{

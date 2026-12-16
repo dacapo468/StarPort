@@ -90,6 +90,72 @@ test('temporary mentions describe parallel delivery in English even with legacy 
   assert.match(f.text(f.body), /sequential handoffs or verification.+collaboration template or workflow/);
 });
 
+test('multi-companion settings persist preset IDs, an empty list, and future-inclusive permission', async () => {
+  const settings = { stepLimitEnabled: false, stepMinutes: 30, companionCallAllowlist: null };
+  const companions = [
+    { id: 'comp_gpt', name: 'ChatGPT', gears: [{ id: 'g1', name: 'Sol' }, { id: 'g2', name: 'Astra' }] },
+    { id: 'comp_claude', name: 'Claude', gears: [{ id: 'same-id', name: 'Opus' }] },
+    { id: 'comp_empty', name: 'No presets', gears: [] }
+  ];
+  const f = ui(settings, 'zh', { companions });
+  const render = () => f.context.StarportWorkflows.renderSettings();
+  const all = () => f.all(f.body);
+  const partner = name => all().find(node => node.attrs?.['aria-label'] === `允许调用 ${name} 的所有档位`);
+  const gear = name => all().find(node => node.tag === 'label' && node.children.at(-1)?.textContent === name).children[0];
+  const submit = async () => {
+    await all().find(node => node.tag === 'form').onsubmit({ preventDefault() {} });
+    return JSON.parse(JSON.stringify(f.calls.at(-1).input));
+  };
+  await render();
+  const modes = all().filter(node => node.attrs?.type === 'radio');
+  assert.deepEqual(modes.map(node => [node.value, node.checked]), [['architecture', false], ['explicit', true], ['auto', false]]);
+  assert.equal(partner('ChatGPT').checked, true);
+  assert.equal(partner('No presets'), undefined);
+  gear('Astra').checked = false;
+  gear('Astra').onchange();
+  assert.equal(partner('ChatGPT').indeterminate, true);
+  assert.equal(gear('允许全部（含新增）').checked, false);
+  modes[1].checked = false;
+  modes[2].checked = true;
+  const saved = await submit();
+  assert.equal(saved.companionCallMode, 'auto');
+  assert.deepEqual(saved.companionCallAllowlist, { comp_gpt: ['g1'], comp_claude: ['same-id'] });
+
+  await render();
+  assert.equal(all().find(node => node.attrs?.type === 'radio' && node.checked).value, 'auto');
+  assert.equal(partner('ChatGPT').indeterminate, true);
+  partner('ChatGPT').checked = true;
+  partner('ChatGPT').onchange();
+  assert.equal(gear('Astra').checked, true);
+  assert.equal(partner('ChatGPT').indeterminate, false);
+  partner('ChatGPT').checked = false;
+  partner('ChatGPT').onchange();
+  assert.equal(gear('Sol').checked, false);
+  all().find(node => node.textContent === '全部不选').onclick();
+  assert.deepEqual((await submit()).companionCallAllowlist, {});
+
+  companions[0].gears.push({ id: 'g3', name: 'New preset' });
+  await render();
+  assert.equal(gear('New preset').checked, false);
+  assert.equal(partner('Claude').checked, false);
+  const allowAll = gear('允许全部（含新增）');
+  allowAll.checked = true;
+  allowAll.onchange();
+  assert.equal((await submit()).companionCallAllowlist, null);
+  companions[0].gears.push({ id: 'g4', name: 'Another preset' });
+  await render();
+  assert.equal(gear('Another preset').checked, true);
+});
+
+test('companion collaboration settings render all options in English', async () => {
+  const f = ui({ stepLimitEnabled: false, companionCallMode: 'architecture', companionCallAllowlist: {} }, 'en');
+  await f.context.StarportWorkflows.renderSettings();
+  const content = f.text(f.body);
+  assert.match(content, /Companion collaboration mode[\s\S]*Collaboration structures only[\s\S]*Collaborate on explicit request[\s\S]*Autonomous collaboration/);
+  assert.match(content, /Allowed companions and presets[\s\S]*Allow all, including new additions[\s\S]*Clear all/);
+  assert.equal(f.all(f.body).find(node => node.attrs?.type === 'radio' && node.checked).value, 'architecture');
+});
+
 test('a busy old backend cannot be presented as already running without a time limit', async () => {
   const f = ui({ planners: [], stepMinutes: 30 }); await f.context.StarportWorkflows.load(); f.context.StarportWorkflows.openSettings();
   assert.match(f.text(f.body), /更新前仍沿用旧规则/);

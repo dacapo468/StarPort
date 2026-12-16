@@ -122,11 +122,13 @@ test('live provider success invalidates an older full refresh without depending 
   const old={ok:false,date:'2026-10-11T10:00:00Z'},success={ok:true,date:'2026-10-11T11:00:00Z'},gate=deferred();
   const f=await clientFixture(async()=>({providerVerifications:{antigravity:success}}));f.state.providers=[{id:'antigravity',verification:old}];
   const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8'),code=refreshSource(app);
-  const context=vm.createContext({state:f.state,viewRevision:0,refreshSequence:0,saveChain:Promise.resolve(),preferenceChain:Promise.resolve(),liveSync:f.sync,api:async()=>gate.promise,renderView:()=>{}});
+  const retries=[];
+  const context=vm.createContext({state:f.state,viewRevision:0,refreshSequence:0,saveChain:Promise.resolve(),preferenceChain:Promise.resolve(),liveSync:f.sync,api:async()=>gate.promise,renderView:()=>{},setTimeout:retry=>retries.push(retry)});
   try{
     vm.runInContext(code,context);const refreshing=context.refresh();await new Promise(resolve=>setImmediate(resolve));
     f.sync.receive({providerVerifications:{antigravity:success}});gate.resolve({groups:[],chats:[{id:'chat'}],providers:[{id:'antigravity',verification:old}],active:[]});await refreshing;
     assert.equal(f.state.providers[0].verification.ok,true);
+    assert.equal(retries.length,1);
   }finally{f.sync.close();}
 });
 
@@ -167,9 +169,58 @@ test('late live HTTP responses and full-page refreshes cannot overwrite newer ev
   f.sync.receive(finalPacket());gate.resolve({chatId:'chat',message:message(),run:{id:'run'},active:['chat']});await pending;assert.equal(f.state.run,null);assert.equal(f.state.messages[0].status,'complete');
   const changed=deferred(),other=await clientFixture(async()=>changed.promise),request=other.sync.reconcile();other.switchChat('different');changed.resolve(finalPacket());await request;assert.equal(other.state.chat.id,'different');assert.equal(other.state.messages.length,0);
   const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8'),code=refreshSource(app);
-  const slow=deferred(),state=clientState(),context=vm.createContext({state,viewRevision:0,refreshSequence:0,saveChain:Promise.resolve(),preferenceChain:Promise.resolve(),liveSync:{revision:0},api:async path=>path==='/state?surface=workbench'?slow.promise:{messages:[message()],run:{id:'run'}},renderView:()=>{}});
+  const slow=deferred(),state=clientState(),retries=[];
+  const context=vm.createContext({state,viewRevision:0,refreshSequence:0,saveChain:Promise.resolve(),preferenceChain:Promise.resolve(),liveSync:{revision:0},api:async path=>path==='/state?surface=workbench'?slow.promise:{messages:[message()],run:{id:'run'}},renderView:()=>{},setTimeout:retry=>retries.push(retry)});
   vm.runInContext(code,context);const refreshing=context.refresh();await new Promise(resolve=>setImmediate(resolve));state.messages=[message('complete',2)];state.run=null;context.liveSync.revision++;
   slow.resolve({groups:[],chats:[{id:'chat'}],providers:[],active:['chat']});await refreshing;assert.equal(state.run,null);assert.equal(state.messages[0].status,'complete');f.sync.close();other.sync.close();
+  assert.equal(retries.length,1);
+  const retryGate=deferred();context.api=()=>retryGate.promise;
+  const retry=retries.shift()();await new Promise(resolve=>setImmediate(resolve));context.liveSync.revision++;
+  retryGate.resolve({chats:[{id:'chat'}],providers:[],active:['chat']});await retry;
+  assert.equal(state.run,null);assert.equal(state.messages[0].status,'complete');assert.deepEqual(retries,[]);
+});
+test('a pending message tail is retried after two live interruptions and cleared on success', async () => {
+  const state = clientState();
+  const chat = state.chat;
+  state.pendingWindowResyncChatId = chat.id;
+  const timers = [];
+  let tailResponse;
+  const context = vm.createContext({
+    state, viewRevision: 0, refreshSequence: 0, liveSync: { revision: 0 },
+    saveChain: Promise.resolve(), preferenceChain: Promise.resolve(),
+    StarportLive: await loadLive(), localStorage: { getItem: () => null }, renderView() {},
+    setTimeout: retry => timers.push(retry),
+    api: async path => {
+      if (path === '/state?surface=workbench') return { chats: [chat], providers: [], active: [] };
+      assert.equal(path, '/chats/chat?paged=1');
+      tailResponse = deferred();
+      return tailResponse.promise;
+    }
+  });
+  vm.runInContext(refreshSource(await readFile(new URL('../public/app.js', import.meta.url), 'utf8')), context);
+  const tail = { ...message('complete', 2, 'tail'), role: 'user' };
+  const finish = async (refreshing, interrupt) => {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(tailResponse, 'The refresh requested the paged tail');
+    if (interrupt) context.liveSync.revision++;
+    tailResponse.resolve({ chat, messages: [message(), tail],
+      page: { hasOlder: true, olderCount: 3, totalCount: 5, oldestId: 'assistant' } });
+    tailResponse = null;
+    return refreshing;
+  };
+
+  let refreshing = context.refresh();
+  for (let count = 0; count < 2; count++) {
+    await finish(refreshing, true);
+    assert.equal(state.pendingWindowResyncChatId, chat.id);
+    assert.equal(state.messages.some(row => row.id === tail.id), false);
+    assert.equal(timers.length, 1, 'Even the interrupted retry must schedule another tail refresh');
+    refreshing = timers.shift()();
+  }
+  assert.equal(await finish(refreshing, false), true);
+  assert.equal(state.messages.at(-1).id, tail.id);
+  assert.equal(state.pendingWindowResyncChatId, null);
+  assert.equal(timers.length, 0);
 });
 test('a run card above the latest reply keeps being read back until its missed end arrives',async()=>{
   const card=(status,revision)=>({...message(status,revision,'card'),details:{liveRevision:revision,workflowRun:{status:status==='complete'?'done':'running',steps:[]}}});

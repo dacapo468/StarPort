@@ -160,10 +160,11 @@ globalThis.StarportWorkflows = (page => {
   const mountsFor = chatId => chatId ? mounts().filter(m => m.chatId === chatId) : [];
   const projectMountsFor = projectId => projectId ? mounts().filter(m => mountProjectId(m) === projectId) : [];
   const mount = id => mounts().find(m => m.id === id) || null;
-  const busyCompanions = () => new Set((data?.running || []).flatMap(run => run.companions));
+  const runningForChat = chatId => chatId ? (data?.running || []).filter(run => run.chatId === chatId) : [];
+  const busyCompanions = (runs = data?.running || []) => new Set(runs.flatMap(run => run.companions));
   // What a companion is doing now: its earliest step at work, or waiting its turn at its own desk.
-  function companionWork(id) {
-    const steps = (data?.running || []).flatMap(run => run.steps || []).filter(step => step.companionId === id);
+  function companionWork(id, runs = data?.running || []) {
+    const steps = runs.flatMap(run => run.steps || []).filter(step => step.companionId === id);
     const working = steps
       .filter(step => !step.queued && step.started)
       .sort((a, b) => Date.parse(a.started) - Date.parse(b.started))[0];
@@ -579,6 +580,7 @@ globalThis.StarportWorkflows = (page => {
     mountsFor,
     mountProjectId,
     projectMountsFor,
+    runningForChat,
     busyCompanions,
     companionWork,
     liveSince,

@@ -11,6 +11,7 @@ globalThis.StarportCodeCopy = (() => {
 
   // Marked ends fenced code with one newline that was never part of the code.
   const source = pre => pre.textContent.replace(/\n$/, '');
+  const boxes = new WeakSet();
 
   async function write(text) {
     const clipboard = globalThis.StarportMessageClipboard;
@@ -87,10 +88,67 @@ globalThis.StarportCodeCopy = (() => {
         }
       }
       pre.replaceWith(box);
-      box.append(pre, copyButton(() => source(pre), 'code-copy', '复制代码'));
+      box.append(pre, copyButton(() => source(box.firstElementChild), 'code-copy', '复制代码'));
+      boxes.add(box);
     }
     return root;
   }
 
-  return { decorate, source, messageButton };
+  // Keep matching code boxes attached when an appended chunk is parsed again. Replace
+  // other content with the newly rendered nodes, including their link handlers.
+  function updateMarkdown(current, next) {
+    if (!current || !next || !current.cloneNode(false).isEqualNode(next.cloneNode(false))) return false;
+    const branches = new Set();
+    for (const root of [current, next]) {
+      for (const box of root.querySelectorAll('.code-box')) {
+        if (!boxes.has(box)) continue;
+        for (let node = box; !branches.has(node); node = node.parentElement) {
+          branches.add(node);
+          if (node === root) break;
+        }
+      }
+    }
+    if (!branches.has(current) || !branches.has(next)) return false;
+
+    function updateChildren(parent, rendered) {
+      // Appending to a list can wrap existing text in paragraphs and add whitespace.
+      // Match the code-bearing children in order so those edits don't displace a box.
+      const previous = [...parent.children].filter(node => branches.has(node));
+      const retained = new Map();
+      const nextBranches = [...rendered.children].filter(node => branches.has(node));
+      for (const [index, node] of nextBranches.entries()) {
+        const old = previous[index];
+        if (!old) break;
+        if (boxes.has(node) ? boxes.has(old) :
+          node.matches('blockquote, ul, ol, li') && old.cloneNode(false).isEqualNode(node.cloneNode(false))) {
+          retained.set(node, old);
+        }
+      }
+
+      const keep = new Set(retained.values());
+      for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
+      let cursor = parent.firstChild;
+      for (const node of [...rendered.childNodes]) {
+        const old = retained.get(node);
+        if (!old) {
+          parent.insertBefore(node, cursor);
+          continue;
+        }
+        if (boxes.has(old)) {
+          const pre = old.firstElementChild;
+          const updated = node.firstElementChild;
+          if (!pre.isEqualNode(updated)) {
+            if (pre.cloneNode(false).isEqualNode(updated.cloneNode(false))) pre.replaceChildren(...updated.childNodes);
+            else pre.replaceWith(updated);
+          }
+          if (old.className !== node.className) old.className = node.className;
+        } else updateChildren(old, node);
+        cursor = old.nextSibling;
+      }
+    }
+    updateChildren(current, next);
+    return true;
+  }
+
+  return { decorate, source, messageButton, updateMarkdown };
 })();

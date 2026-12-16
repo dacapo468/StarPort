@@ -5,7 +5,21 @@
 globalThis.StarportSettings = (() => {
   const dialog = document.getElementById('settings-dialog');
   const tabs = [...dialog.querySelectorAll('[data-settings-tab]')];
+  const modelManagerTab = tabs.findIndex(tab => tab.dataset.settingsTab === 'model-manager');
+  if (modelManagerTab >= 0 && document.querySelector('meta[name="starport-mobile-channel"][content="1"]')) {
+    tabs.splice(modelManagerTab, 1)[0].hidden = true;
+  }
+  const workflowActions = document.getElementById('workflow-settings-actions');
+  const done = document.getElementById('settings-done');
   let current = 'general';
+  done.onclick = event => {
+    if (done.form && (current === 'workflows' || done.form.hasPendingChanges())) {
+      if (current !== 'workflows') select('workflows');
+      return;
+    }
+    event.preventDefault();
+    dialog.close();
+  };
   let contextTimer = null, contextChecking = false;
   let capturingWorldAction = null;
 
@@ -103,6 +117,7 @@ globalThis.StarportSettings = (() => {
   });
 
   dialog.addEventListener('close', () => {
+    globalThis.StarportModelManager?.hide();
     clearInterval(contextTimer);
     contextTimer = null;
     globalThis.StarportContextSettings?.reset();
@@ -431,11 +446,14 @@ globalThis.StarportSettings = (() => {
       document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
       if (active && focus) tab.focus();
     }
+    if (current === 'model-manager') globalThis.StarportModelManager?.show();
+    else globalThis.StarportModelManager?.hide();
     if (current === 'connections') renderConnections();
     if (current === 'notifications') globalThis.StarportNotifications?.render();
     if (current === 'memory') globalThis.StarportMemory?.settings().catch(error => toast(error.message));
     if (current === 'world') { renderWorldKeybinds(); skinCards.render(); }
-    if (current === 'workflows') void globalThis.StarportWorkflows?.renderSettings();
+    workflowActions.hidden = current !== 'workflows';
+    if (current === 'workflows' && !done.form?.hasPendingChanges()) void globalThis.StarportWorkflows?.renderSettings();
     if (current === 'plugins' && pluginList) void refreshPlugins();
     globalThis.StarportContextSettings?.showActions(current === 'context');
     if (current === 'context') void globalThis.StarportContextSettings?.load();
@@ -452,6 +470,10 @@ globalThis.StarportSettings = (() => {
     });
   }
   function open(name = current, focus = false) {
+    if (!dialog.open && done.form) {
+      done.form.remove();
+      workflowActions.replaceChildren();
+    }
     select(name);
     if (!dialog.open) dialog.showModal();
     if (focus) tabs.find(tab => tab.dataset.settingsTab === current)?.focus();

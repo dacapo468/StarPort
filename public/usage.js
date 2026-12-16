@@ -1,7 +1,7 @@
 'use strict';
 globalThis.StarportUsage=(()=>{
   const dialog=$('#usage-dialog'), pending=new Map(), loadingButtons=new WeakMap();
-  const supported=new Set(['codex','claude','antigravity','deepseek','ollama']);
+  const supported=new Set(['codex','claude','antigravity','deepseek','ollama','mcode','zcode','kimi','qoder','qodercn','copilot']);
   let selected=null,result=null,busy=false,revision=0,presentation=0,error=null;
   const labels={rateLimits:'账号限额',rateLimitsByLimitId:'各模型限额',rateLimitResetCredits:'重置额度',availableCount:'可用数量',credits:'额外额度',
     hasCredits:'拥有额外额度',unlimited:'无限额',balance:'余额',planType:'套餐',primary:'主限额窗口',secondary:'次限额窗口',
@@ -20,23 +20,30 @@ globalThis.StarportUsage=(()=>{
     disclaimer:'厂商说明',amount_minor:'金额（最小货币单位）',exponent:'小数位数',user_disabled:'用户已停用',
     spend_limit_reached:'已达支出上限',credits_ever_enabled:'曾启用额外额度',is_available:'余额可用于调用',
     balance_infos:'余额明细',total_balance:'总余额',granted_balance:'赠送余额',topped_up_balance:'充值余额',
-    limit_dollars:'金额上限（美元）',used_dollars:'已用金额（美元）',remaining_dollars:'剩余金额（美元）',locked_reason:'限制原因'};
+    limit_dollars:'金额上限（美元）',used_dollars:'已用金额（美元）',remaining_dollars:'剩余金额（美元）',locked_reason:'限制原因',
+    totalUsagePercentage:'总体已用百分比',userQuota:'套餐额度',addOnQuota:'加购额度',orgResourcePackage:'组织共享额度',
+    total:'总额度',remaining:'剩余额度',percentage:'已用百分比',unit:'单位',available:'可用',isQuotaExceeded:'已超出额度',
+    quotaSnapshots:'账号限额',premium_interactions:'高级请求额度',chat:'聊天额度',completions:'代码补全额度',
+    entitlementRequests:'请求上限',usedRequests:'已用请求数',remainingPercentage:'剩余百分比',overage:'超额用量',
+    usageAllowedWithExhaustedQuota:'额度用尽后允许使用',overageAllowedWithExhaustedQuota:'额度用尽后允许超额'};
   const numeric=v=>typeof v==='number'&&Number.isFinite(v);
   function time(value){if(value==null)return t('厂商未提供');const date=new Date(typeof value==='number'?value*1000:value);return Number.isNaN(date.getTime())?String(value):date.toLocaleString(i18n.language==='en'?'en-US':'zh-CN');}
   function valueText(value,key=''){
     if(value==null)return t('厂商未提供');
+    if(key==='entitlementRequests'&&value===-1)return t('无限额');
     if(typeof value==='boolean')return t(value?'是':'否');
     if(/(?:resets_at|resetsAt|expiresAt|grantedAt)$/.test(key))return time(value);
     return String(value);
   }
-  function nativeTree(data){
+  function nativeTree(data,section){
     const root=el('div',{class:'usage-native-tree'});
     for(const [key,value]of Object.entries(data||{})){
+      const label=section==='orgResourcePackage'&&key==='cap'?t('上限'):Object.hasOwn(labels,key)?t(labels[key]):key;
       if(value&&typeof value==='object'){
-        const details=el('details',{},[el('summary',{text:t(labels[key]||key)})]);
-        details.addEventListener('toggle',()=>{if(details.open&&!details.dataset.built){details.dataset.built='1';details.append(nativeTree(value));}});
+        const details=el('details',{},[el('summary',{text:label})]);
+        details.addEventListener('toggle',()=>{if(details.open&&!details.dataset.built){details.dataset.built='1';details.append(nativeTree(value,key));}});
         root.append(details);
-      }else root.append(el('div',{class:'usage-fact'},[el('span',{text:t(labels[key]||key)}),el('span',{text:valueText(value,key)})]));
+      }else root.append(el('div',{class:'usage-fact'},[el('span',{text:label}),el('span',{text:valueText(value,key)})]));
     }
     return root;
   }
@@ -88,7 +95,7 @@ globalThis.StarportUsage=(()=>{
   function render(){
     if(!dialog.open)return;
     const select=el('select',{'aria-label':t('查询哪个工具'),disabled:busy},state.providers
-      .filter(p=>p.id===selected||supported.has(p.id)).map(p=>el('option',{value:p.id,text:p.name})));select.value=selected;
+      .filter(p=>supported.has(p.id)).map(p=>el('option',{value:p.id,text:p.name})));select.value=selected;
     select.onchange=()=>{selected=select.value;result=null;query();};
     const refresh=el('button',{class:'secondary-button',text:t(busy?'查询中…':'刷新用量'),disabled:busy});refresh.onclick=()=>query(true);
     const close=el('button',{class: 'icon-button sp-close', 'aria-label':t('关闭')});close.onclick=()=>dialog.close();
@@ -109,7 +116,7 @@ globalThis.StarportUsage=(()=>{
       if(result.native)body.append(el('details',{class:'usage-full-report'},[el('summary',{text:t('完整厂商报告')}),nativeTree(result.native)]));
     }
     dialog.replaceChildren(el('div',{class:'dialog-heading'},[el('h2',{id:'usage-heading',text:t('剩余用量')}),close]),el('div',{class:'usage-toolbar'},[select,refresh]),body,
-      el('div',{class:'dialog-footer'},[el('small',{text:t('使用原工具当前登录；百分比、余额和重置时间分别保留原有口径。')})]));
+      el('div',{class:'dialog-footer'},[el('small',{text:t('百分比、余额和重置时间分别保留原有口径。')})]));
   }
   function requestUsage(id, refresh = false){
     const workspace=state.chat?.workspace||state.workspace||'';
@@ -149,8 +156,8 @@ globalThis.StarportUsage=(()=>{
     loadingButtons.set(button,entry);
     return entry.release;
   }
-  async function open(id,button){
-    const tool=state.providers.some(p=>p.id===id)?id:currentId();
+  async function open(tool=currentId(),button){
+    if(!supported.has(tool)||!state.providers.some(p=>p.id===tool))return;
     const request=++presentation, restore=spin(button);
     let data, failure;
     try{data=await requestUsage(tool);}

@@ -1,41 +1,147 @@
-# 星港
+<div align="center">
+
+<img src="public/mobile/icon-192.png" alt="星港 StarPort" width="84" />
+
+# 星港 · StarPort
+
+**各家 AI，住进了同一屋檐下。**
+
+开源、数据本地化的桌面 AI 工作台——把各家 AI 命令行工具接入同一处，跨厂商共享上下文与协作，并为 AI 伙伴们准备了一颗能住下来的虚拟世界「小星球」。
 
 简体中文 · [English](README.md)
 
-星港是用于模型对话、项目工作和多伙伴协作的本地工作台。按需安装并登录模型工具，各工具继续使用自己的账号和权限。
+[下载安装包](https://github.com/dacapo468/StarPort/releases) · [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB) · [插件指南](docs/zh-CN/plugins.md) · [安装说明](docs/zh-CN/install.md)
 
-## 安装
+<br />
 
-安装 Node.js 24 或更新版本，克隆本仓库或下载并解压源码。在项目根目录依次运行 `npm ci` 和 `npm run launch`。Windows 也可双击 `Start StarPort.cmd`。
+<img src="docs/screenshots/workbench-collab-zh.png" alt="星港工作台 — 跨厂商协作演示" width="100%" />
 
-安装包发布后，可在 [Releases](https://github.com/dacapo468/StarPort/releases) 下载 **Windows x64** 安装器，安装后从开始菜单打开。包内预装 Node、npm 和工作台依赖，首次使用 Claude 相关功能时联网安装 Claude Agent SDK。**macOS arm64/x64 和 Linux x64** 为预览，待实机验收安装和升级。macOS 载荷需原生构建。详见[安装说明](docs/zh-CN/install.md)。 下载包未签名，打开前请核对随附的 SHA-256。
+*Gemini、ChatGPT、DeepSeek 与 Claude 在同一个本地工作台里分工协作、共享上下文。*
 
-## 工作台
+</div>
 
-- 首启可选晴空、蔚蓝、星港、深空，之后在「设置 → 通用」切换。
-- 左栏进入对话和项目。打开项目可查看对话，并进入文件夹与工具、项目记忆、知识库和工作流。
-- 从「伙伴」或对话右栏管理档位。每位伙伴可设多档，每档选择工具、模型和工具支持的思考强度。对话和协作席位可各自选档。
-- 到「工作流」选协作架构并为席位分配伙伴。一轮委派和最终结果收在同一张协作卡。在「设置 → 记忆」管理共同记忆。
-- 点顶栏主题封面进入「小星球」。主界面聊过的伙伴会出现在这里，可以走近互动、查看羁绊。
-- 从左栏打开「手机连接」，启用连接后扫描配对码。Android 可用 APK，兼容浏览器在网络和浏览器条件允许时可用 PWA。手机须通过可达网络或自建私网直接连接电脑，星港没有公共中继。
+---
 
-## 社区插件
+## 为什么做星港
 
-想自己写插件，或导入别人做的插件？可以从[插件指南](docs/zh-CN/plugins.md)开始。欢迎在 [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) 展示作品，给你的插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签，方便大家找到。插件以本机账号权限运行，启用前请先检查代码。
+今天这家模型是 SOTA，明天那家又登顶——客户端换来换去，对话历史、个人偏好和项目上下文却迁不动；遇到复杂任务，也常常被迫在各家模型里做单选题。
+
+星港把你的对话记录、共同记忆和项目上下文**留在自己电脑上**（本地 SQLite），接入你已经在用的各家 AI CLI 工具（在各自条款允许的范围内沿用已有账号和套餐），既支持随时无缝切换厂商，也能让不同厂商的模型按席位协同配合。
+
+---
+
+## 核心特性
+
+### 无缝切换厂商，记录留在本地
+- **同一对话随时换模型**：在 Codex、Claude Code、Antigravity（Gemini）、DeepSeek Harness、Ollama 等 15 款内置工具间无缝衔接，换厂商不必从头交代背景。
+- **导入已有对话**：支持从 Codex、Claude Code、Antigravity、DeepSeek、Kimi Code、Qwen Code、OpenCode、GitHub Copilot CLI 导入本机历史对话，零成本迁移。
+- **多档位自由配置**：每位伙伴可配置多个档位（工具、模型、思考强度），普通对话与协作席位各自独立选档。
+
+### 跨厂商协作架构
+各家模型各有所长。你可以按席位自由排兵布阵，整轮委派、过程与验收收在同一张可折叠卡片里；也支持自定义架构和 JSON 导入导出。内置 5 套协作架构：
+
+| 架构 | 引擎 | 协作方式 |
+| --- | --- | --- |
+| **艾尔文和里维** | 编排 | 单大脑 + 单兵组合：规划与验收席拆解目标并把关，执行席精准落地。 |
+| **军师点头再动手** | 编排 | 总指挥按需并行委派调研、核心执行与副脑（事前方案审计 + 事后漏洞排查）。 |
+| **伙伴们！出动！** | 蜂群 | 协调员派发多个并行行动席，在自动隔离的工作区里施工并通过留言板 `@` 对表，经独立验收通过后安全写回。 |
+| **让我们好好聊聊** | 会诊 | 多个观点席独立作答，默认再做一轮匿名互评，最后由主持人归纳共识与关键分歧。 |
+| **你们互相检查一下** | 复核 | 独立盲审复核方专找推导、代码或文稿中的跳步、反例与错误，不通过时可打回修订。 |
+
+### 本地共同记忆与工作台效率
+- **人工审核的共同记忆**：全局记忆与按工作目录自动归属的项目记忆保存在本地 SQLite（FTS5 检索）；AI 提出的记忆一律停留在**候选**状态，经你确认后才会生效。支持独立维护个人偏好与项目要求，详见 [共同记忆设计](docs/shared-memory.md)。
+- **无需云账号的跨设备同步**：可选通过你自己的网盘或文件同步目录在多台电脑间同步个人记忆空间，星港不托管任何账号或服务器，详见 [个人记忆同步](docs/memory-sync.md)。
+- **提示词管理与快捷输入**：保存常用提示词模板，在输入框中一键插入复用。
+- **内置桌面工具**：晴空、蔚蓝、星港、深空四套主题，内置 LaTeX / PDF 预览、专注钟与音乐播放器。
+
+### 小星球 · 属于你和 AI 伙伴们的虚拟世界
+主界面聊过的伙伴会住进「小星球」——在这里有日常互动、小游戏、羁绊成长与动态回忆，书桌上的小闹钟还能与工作台专注钟双端联动。世界本身也是开放的，可以通过插件和伙伴们一起不断添上新物件与新玩法。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/little-planet-day.jpg" alt="小星球 — 白天客厅与伙伴们" /></td>
+    <td width="50%"><img src="docs/screenshots/little-planet-night.jpg" alt="小星球 — 月夜海窗与沙发" /></td>
+  </tr>
+</table>
+
+### 可逆插拔的插件系统
+- 基于 Cordis（`ctx.effect`）构建，支持热重载、加载失败自动回退旧版，停用后自动撤销注册不留残留。
+- 专注钟、LaTeX 等官方可选插件可在 **设置 → 插件** 随时开关；电脑端支持 **导入插件** 加载本地 `.mjs` 自制插件。
+- 阅读 [插件指南](docs/zh-CN/plugins.md) 开始开发，欢迎到 [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB) 展示作品，并给插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签。
+- **安全提示**：插件以完整本机账号权限运行，无沙箱隔离。导入后默认停用，启用前请务必检查代码，只使用信得过的来源。
+
+### 手机伴侣与开发中功能
+- **手机直连**：提供 Android 伴侣 APK 及响应式 PWA，通过局域网或自建私网直连电脑端工作台（星港无公共中继服务器）。
+- **开发中 / 预览**：自建服务器**群聊**（[群聊与手机文档](docs/zh-CN/collaboration.md)）与隔离**考场**模式目前仍处于开发/实验阶段。
+
+---
+
+## 下载与安装
+
+### 方式一：下载安装包（推荐）
+
+前往 [**GitHub Releases**](https://github.com/dacapo468/StarPort/releases) 下载对应平台版本（桌面包已内置 Node 运行时与核心依赖）：
+
+| 平台 | 安装包 | 当前状态与说明 |
+| --- | --- | --- |
+| **Windows x64** | `setup.exe` | 正式版 · 未签名，运行前请核对随附 SHA-256 |
+| **Linux x64** | `.tar.gz` | 预览版 · 解压后运行 `./install.sh` 安装、升级或卸载 |
+| **macOS Apple 芯片 / Intel** | `.zip` | 预览版 · 临时签名、未公证，打开前请核对 SHA-256 |
+| **Android** | `.apk` | 手机伴侣 · 局域网或自建私网直连电脑 |
+
+首次使用 Claude 对话或导入历史时会从 npm 自动安装固定版本的 Claude Agent SDK。完整的 SmartScreen / macOS 隐私放行、升级与数据恢复步骤请见 [安装说明](docs/zh-CN/install.md)。
+
+### 方式二：源码启动
+
+需要 **Node.js 24 或更新版本**：
+
+```bash
+git clone https://github.com/dacapo468/StarPort.git
+cd StarPort
+npm ci
+npm run launch
+```
+
+Windows 也可以直接双击 `Start StarPort.cmd` 启动。
+
+---
 
 ## 接入工具
 
-在「设置 → 连接与数据」可检测工具或指定程序路径。只有当前配置实际调用过才会显示对应的连接状态。列表以 [src/providers.mjs](src/providers.mjs) 为准。
+在 **设置 → 连接与数据** 可自动检测本机已安装的工具或手动指定程序路径。各工具沿用其自身的本机登录与权限体系；调用云端模型时，所需上下文会发送给对应服务商。完整列表以 [src/providers.mjs](src/providers.mjs) 为准。
 
 | 实测状态 | 工具 |
 | --- | --- |
-| 先前本地走查取得真实回复 | Codex、Claude Code |
-| 已接入，本候选版未逐家复跑真实账号 | Antigravity、DeepSeek Harness、Ollama、Grok Build、Kimi Code、Qwen Code、CodeBuddy Code、Qoder CLI、Qoder CLI CN、MiniMax Code、OpenCode、GitHub Copilot CLI、ZCode |
+| **先前本地走查取得真实回复** | Codex、Claude Code |
+| **已内置适配** *（本版未逐家复跑真实账号）* | Antigravity、DeepSeek Harness、Ollama、Grok Build、Kimi Code、Qwen Code、CodeBuddy Code、Qoder CLI、Qoder CLI CN、MiniMax Code、OpenCode、GitHub Copilot CLI、ZCode |
+| **ACP 生态扩展** | 支持从公开 [ACP 注册表](https://agentclientprotocol.com) 一键添加或手动接入自定义 ACP CLI（**＋ 添加其他 CLI…**） |
 
-Codex「请求批准」写入限工作区，默认不联网。「帮我批准」默认联网，写入仍限工作区，额外权限交给 Codex 自动审核。「完全访问权限」取消这些沙盒限制。其他工具使用各自支持的权限档位。
+> **Codex 权限说明**：「请求批准」将写入限制在工作区内且默认不联网；「帮我批准」默认联网、写入仍限工作区，额外权限交由 Codex 自动审核；「完全访问权限」取消这些沙盒限制。其他工具使用各自支持的原生权限档位。
 
-## 数据、升级和恢复
+---
 
-安装版数据路径为 Windows 的 `%LOCALAPPDATA%/StarPort`、macOS 的 `~/Library/Application Support/StarPort` 或 Linux 的 `${XDG_DATA_HOME:-~/.local/share}/starport`。源码版默认使用 `.data`，可用 `HARNESS_HUB_DATA` 指定位置。等任务结束后覆盖安装即可升级，迁移数据格式前会自动备份。[安装说明](docs/zh-CN/install.md)列出恢复、导入旧资料和卸载步骤。
+## 数据、升级与恢复
 
-请在 [GitHub Issues](https://github.com/dacapo468/StarPort/issues) 反馈问题，附版本、操作系统、复现步骤与已脱敏的日志。代码采用 [MIT](LICENSE)。伙伴角色美术仅限非商业使用，适用 [CC BY-NC-SA 4.0 或相应上游条款](public/world/CHARACTER-ART-LICENSE.md)。详见[第三方声明](THIRD_PARTY_NOTICES.md)。
+| 平台 | 默认数据目录 |
+| --- | --- |
+| **Windows**（安装版） | `%LOCALAPPDATA%\StarPort` |
+| **macOS**（安装版） | `~/Library/Application Support/StarPort` |
+| **Linux**（安装版） | `${XDG_DATA_HOME:-~/.local/share}/starport` |
+| **源码版** | 仓库根目录下的 `.data` |
+
+可通过环境变量 `HARNESS_HUB_DATA` 自定义数据路径。升级时请等待进行中的任务结束后直接覆盖安装；数据结构迁移前会自动备份。恢复备份、导入旧源码数据及卸载步骤详见 [安装说明](docs/zh-CN/install.md)。
+
+---
+
+## 开源协议与致谢
+
+- **代码协议**：[MIT](LICENSE)
+- **伙伴角色美术**：非商业同人改编，适用 [CC BY-NC-SA 4.0 或相应上游条款](public/world/CHARACTER-ART-LICENSE.md)
+- **第三方声明**：[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+- **问题反馈与贡献**：请在 [GitHub Issues](https://github.com/dacapo468/StarPort/issues) 提交版本、操作系统、复现步骤与脱敏日志，或查看 [CONTRIBUTING.md](CONTRIBUTING.md)
+
+<div align="center">
+
+*一起，把这里建成家。*
+
+</div>

@@ -44,7 +44,7 @@ test('Edge preserves each conversation’s next companion through navigation and
     const project = store.workbench.create({ name: 'Companion persistence', workspace: dir });
     const createChat = title => store.newChat({ project_bound: 1, world_visible: 0, project_id: project.id, workspace: dir, provider: 'codex', title });
     const chats = Object.fromEntries(['A','B','Collab','External','Deleted queue','Bare tool','Cross gear','Reload idle',
-      'Saving','Dispatch','Race','Idle navigation','Immediate send','Send past held','Gearless'].map(title => [title, createChat(title)]));
+      'Saving','Dispatch','Race','Read receipt','Idle navigation','Immediate send','Send past held','Gearless'].map(title => [title, createChat(title)]));
     const makeComp = (name, provider, model, gears = []) => {
       const comp = workflows.createCompanion({ name, provider, gearVersion: 2,
         gears: [{ id: 'main', name: name + ' Gear', provider, model }, ...gears] });
@@ -122,6 +122,38 @@ test('Edge preserves each conversation’s next companion through navigation and
     await call('Page.navigate', { url: origin });
     await loaded();
     await monitor();
+
+    await t.test('an in-flight read receipt cannot leave an externally switched companion stale', async () => {
+      const chat = chats['Read receipt'];
+      await open(chat); await expectSelection(old);
+      await evaluate(`window.companionRefreshes = 0;
+        window.companionRefreshFinished = false;
+        window.receiptApplied = false;
+        window.fetchBeforeReceipt = window.fetch;
+        window.fetch = async (url, options) => {
+          const response = await fetchBeforeReceipt(url, options);
+          if (!String(url).endsWith('/chats/' + ${value(chat.id)} + '?paged=1')) return response;
+          if (++companionRefreshes === 1) {
+            setTimeout(() => {
+              const revision = liveSync.revision;
+              liveSync.receive({ chatId: state.chat.id, chat: { id: state.chat.id, read_message_id: 'fixture-read-receipt' } });
+              receiptApplied = liveSync.revision > revision;
+            }, 190);
+            await new Promise(resolve => setTimeout(resolve, 310));
+          }
+          companionRefreshFinished = true;
+          return response;
+        };`);
+      try {
+        await externalBind(chat, other);
+        await wait('companionRefreshFinished');
+        assert.equal(await evaluate('receiptApplied'), true);
+        await expectSelection(other);
+        await wait('companionRefreshes === 2');
+      } finally {
+        await evaluate('window.fetch = window.fetchBeforeReceipt');
+      }
+    });
 
     await t.test('two active chats, new chat, reload and finishing while away', async () => {
       const { A, B } = chats;

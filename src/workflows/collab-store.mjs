@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { fail, newId, now } from './common.mjs';
-import { BUILTIN_COLLAB_IDS, builtinCollaboration, collabData, collabPolicy, collabPolicyLimits, parsePortableCollaborations, portableCollaboration, portableCollaborations, positiveCollabInteger, retainSelfCallDepth } from './collab.mjs';
+import { BUILTIN_COLLAB_IDS, builtinCollaboration, collabData, collabPolicy, collabPolicyLimits, parsePortableCollaborations, portableCollaboration, portableCollaborations, positiveCollabInteger, retainSelfCallDepth, validateCollabTemplateSave } from './collab.mjs';
 import { roomGearTuning, seatGearData } from './records.mjs';
 import { isRegisteredProvider } from '../custom-acp.mjs';
 
@@ -114,14 +114,14 @@ export class CollaborationStore {
       .run(id,JSON.stringify(data),time,time);
   }
   create(raw){
-    const id=newId('collab_');this.writeTemplate(id,collabData(raw));
+    const id=newId('collab_');this.writeTemplate(id,validateCollabTemplateSave(collabData(raw)));
     this.workflows.broadcast('collaborations');return this.template(id);
   }
   update(id,raw){
     const old=this.requireTemplate(id);
     const reset=raw?.resetBuiltin===true;
     if(reset&&(!old.builtin||Object.keys(raw).length!==1))throw fail('只能单独恢复内置协作模板的默认设置');
-    const data=reset?builtinCollaboration(id):collabData(raw,old);
+    const data=reset?builtinCollaboration(id):validateCollabTemplateSave(collabData(raw,old));
     this.transaction(()=>{
       if(reset)this.db.prepare('DELETE FROM collaborations WHERE id=?').run(id);
       else this.writeTemplate(id,data);
@@ -150,7 +150,7 @@ export class CollaborationStore {
     this.workflows.broadcast('collaborations');return {ok:true};
   }
   import(raw){
-    const templates=parsePortableCollaborations(raw);
+    const templates=parsePortableCollaborations(raw).map(validateCollabTemplateSave);
     const ids=this.transaction(()=>templates.map(data=>{
       const id=newId('collab_');this.writeTemplate(id,data);return id;
     }));

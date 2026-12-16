@@ -58,7 +58,7 @@ export class MessageQueue {
     this.db.exec(`CREATE TABLE IF NOT EXISTS queued_messages (
       id TEXT PRIMARY KEY,chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
       provider TEXT NOT NULL,content TEXT NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,
-      client_id TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL,
+      client_id TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL,position INTEGER,
       UNIQUE(chat_id,client_id));
       CREATE INDEX IF NOT EXISTS queue_chat ON queued_messages(chat_id,created);
       CREATE TABLE IF NOT EXISTS queue_versions (
@@ -67,6 +67,8 @@ export class MessageQueue {
         chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
         client_id TEXT NOT NULL, queue_id TEXT NOT NULL, input_hash TEXT NOT NULL, hash_version INTEGER NOT NULL, request_hash TEXT, draft_receipt TEXT,
         PRIMARY KEY(chat_id,client_id));`);
+    if(!this.db.prepare('PRAGMA table_info(queued_messages)').all().some(column=>column.name==='position'))
+      this.db.exec('ALTER TABLE queued_messages ADD COLUMN position INTEGER');
     const columns=new Set(this.db.prepare('PRAGMA table_info(queue_acceptances)').all().map(column=>column.name));
     if(!columns.has('request_hash'))this.db.exec('ALTER TABLE queue_acceptances ADD COLUMN request_hash TEXT');
     if(!columns.has('draft_receipt'))this.db.exec('ALTER TABLE queue_acceptances ADD COLUMN draft_receipt TEXT');
@@ -81,11 +83,28 @@ export class MessageQueue {
       this.hold(row.chat_id,'服务已重新启动，请确认后继续发送。',true);
   }
   decode(row){return row?{...row,details:JSON.parse(row.details)}:null;}
-  list(chatId){return this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? ORDER BY rowid').all(chatId).map(row=>this.decode(row));}
+  list(chatId){return this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? ORDER BY position,rowid').all(chatId).map(row=>this.decode(row));}
   get(chatId,id){return this.decode(this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? AND id=?').get(chatId,id));}
   receipt(chatId,clientId){return this.decode(this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? AND client_id=?').get(chatId,clientId));}
   snapshot(chatId){return {queue:this.list(chatId),queueVersion:this.db.prepare('SELECT version FROM queue_versions WHERE chat_id=?').get(chatId)?.version||0};}
   bump(chatId){this.db.prepare('INSERT INTO queue_versions VALUES(?,1) ON CONFLICT(chat_id) DO UPDATE SET version=version+1').run(chatId);}
+  move(chatId,{id,overId,queueVersion}={}){
+    return this.store.memory.atomic(()=>{
+      const current=this.snapshot(chatId),rows=current.queue;
+      if(queueVersion!==current.queueVersion)throw conflict('等待队列已改变，请重新排序。');
+      const from=rows.findIndex(row=>row.id===id),to=rows.findIndex(row=>row.id===overId);
+      if(from<0||to<0)throw conflict('等待队列已改变，请重新排序。');
+      if(from===to)return current;
+      if(rows.slice(Math.min(from,to),Math.max(from,to)+1).some(row=>!['queued','held'].includes(row.state)))
+        throw conflict('正在修改或发送的条目不能移动或越过。');
+      const [moved]=rows.splice(from,1);
+      rows.splice(to,0,moved);
+      const save=this.db.prepare('UPDATE queued_messages SET position=? WHERE chat_id=? AND id=?');
+      rows.forEach((row,index)=>save.run(index+1,chatId,row.id));
+      this.bump(chatId);
+      return this.snapshot(chatId);
+    });
+  }
   delivered(chatId,clientId){
     const row=this.db.prepare("SELECT * FROM messages WHERE chat_id=? AND json_extract(details,'$.queuedMessage.clientId')=? ORDER BY rowid DESC LIMIT 1").get(chatId,clientId);
     return this.decode(row);
@@ -153,7 +172,9 @@ export class MessageQueue {
       ...collabTarget?{collab:collabTarget}:{},...workflowTarget?{workflow:workflowTarget}:{},
       ...cleanOpts?{options:cleanOpts}:{},...(cleanComp||explicitTool)?{companion:cleanComp}:{},...cleanRunRef?{runRef:cleanRunRef}:{}};
     return this.store.memory.atomic(()=>{
-      this.db.prepare('INSERT INTO queued_messages VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,chatId,rowProvider,text,'queued',0,clientId,JSON.stringify(details),now,now);
+      this.db.prepare(`INSERT INTO queued_messages (id,chat_id,provider,content,state,revision,client_id,details,created,updated,position)
+        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE chat_id=?))`)
+        .run(id,chatId,rowProvider,text,'queued',0,clientId,JSON.stringify(details),now,now,chatId);
       this.remember.run(chatId,clientId,id,inputHash,details.hashVersion,request?requestDigest(request):null,JSON.stringify(receiptData(request?.draftReceipt)));
       this.store.touchChatActivity(chatId,now);
       this.bump(chatId);

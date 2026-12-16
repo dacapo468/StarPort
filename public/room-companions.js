@@ -861,57 +861,6 @@
     };
   }
 
-  function callTargetsEditor(companion) {
-    const original = Array.isArray(companion.callTargets) ? companion.callTargets : null;
-    const selected = new Set(original || []);
-    const chooseMode = el('select', { 'aria-label': tr('可以调用的伙伴') }, [
-      el('option', { value: 'all', text: tr('全部已就绪的伙伴') }),
-      el('option', { value: 'custom', text: tr('自定义') })
-    ]);
-    chooseMode.value = original ? 'custom' : 'all';
-    const choices = el('div', { class: 'companion-call-choices', role: 'group', 'aria-label': tr('可以调用的伙伴') });
-    const available = new Set(W.data?.companionCallSettings?.readyIds || []);
-    for (const other of W.data?.companions || []) {
-      const ready = available.has(other.id);
-      const name = other.id === companion.id ? tr('{name}（自己）', { name: other.name }) : other.name;
-      const label = ready ? name : tr('{name} · 尚未就绪', { name });
-      const check = el('input', { type: 'checkbox', checked: selected.has(other.id), 'aria-label': label });
-      check.onchange = () => check.checked ? selected.add(other.id) : selected.delete(other.id);
-      choices.append(el('label', { class: 'companion-call-choice', title: label, 'data-ready': String(ready) }, [
-        check, avatar(other), el('span', { text: name })
-      ]));
-    }
-    const controls = el('div', { class: 'companion-call-controls' }, [chooseMode, choices]);
-    const disabled = el('p', { class: 'room-field-hint' }, [
-      el('span', { text: tr('全局已关闭，暂不生效') }), ' ',
-      textAction(tr('前往开启'), () => {
-        closeDialog();
-        globalThis.StarportSettings.open('workflows');
-      })
-    ]);
-    function sync() {
-      const enabled = W.data?.settings?.companionCallsEnabled !== false;
-      controls.inert = !enabled;
-      disabled.hidden = enabled;
-      choices.hidden = chooseMode.value !== 'custom';
-    }
-    chooseMode.onchange = sync;
-    sync();
-    return {
-      node: el('section', { class: 'companion-settings-permissions' }, [
-        el('strong', { text: tr('可以调用的伙伴') }), controls, disabled
-      ]),
-      sync,
-      changes() {
-        if (controls.inert) return {};
-        const callTargets = chooseMode.value === 'custom'
-          ? [...selected].filter(id => W.companion(id))
-          : null;
-        return JSON.stringify(callTargets) === JSON.stringify(original) ? {} : { callTargets };
-      }
-    };
-  }
-
   function openCompanionConfig(
     existing,
     {
@@ -1290,10 +1239,6 @@
       if (latest) lightChatSettings.sync(latest);
     }) : null;
 
-    const callTargets = !isCustomMode && !isNew && W.data?.companionCallSettings
-      ? callTargetsEditor(templateComp) : null;
-    const stopCallTargetsSync = callTargets && W.subscribe(callTargets.sync);
-
     const tabs = [
       ['appearance', '基础与外观', [
         field(tr('名字'), name), avatarField,
@@ -1305,7 +1250,6 @@
         picker ? field(tr('思考强度'), picker.effort) : null,
         newGearName?.node,
         gears?.node,
-        callTargets?.node,
         lightChatSettings ? field(tr('轻聊档位'), lightChatSettings.profile) : null,
         lightChatSettings ? field(tr('轻聊思考强度'), lightChatSettings.effort) : null,
         modes ? el('section', { class: 'companion-settings-permissions' }, [
@@ -1371,7 +1315,7 @@
 
     const instance = showDialog({
       size: 'wide companion-settings-dialog sp-dialog sp-dialog-standard',
-      onclose: () => { stopLightChatSync?.(); stopCallTargetsSync?.(); },
+      onclose: () => stopLightChatSync?.(),
       showSubmitError: true,
       eyebrow:
         customEyebrow ||
@@ -1435,7 +1379,7 @@
           gears: [{ id: newGearId(), name: naming.read(), ...model }],
           options: modes.value()
         } : Object.fromEntries(Object.entries(nextIdentity).filter(([key, value]) => value !== (templateComp[key] || '')));
-        Object.assign(payload, lightChatSettings?.changes(), callTargets?.changes());
+        Object.assign(payload, lightChatSettings?.changes());
         const gearChanges = gears?.changes();
         const touchesCrossProvider = !!(gearChanges && (
           (gearChanges.gears[0]?.provider || templateComp.provider) !== templateComp.provider ||

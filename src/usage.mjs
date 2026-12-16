@@ -5,13 +5,19 @@ import {deepseekBalance} from './deepseek-usage.mjs';
 import {startProcess,stopProcess,redact} from './process.mjs';
 import {ollamaHost,ollamaRequest} from './adapters/ollama.mjs';
 import {runtimeIdentity} from './cli-identity.mjs';
+import {readKimiUsage,KIMI_USAGE_SOURCES} from './kimi-usage.mjs';
+import {readPlanUsage,planUsageIdentity,PLAN_USAGE_SOURCES} from './plan-usage.mjs';
+import {readSdkUsage,SDK_USAGE_SOURCES} from './sdk-usage.mjs';
 
 export const USAGE_SOURCES={
   codex:{label:'Codex · account/rateLimits/read',url:'https://learn.chatgpt.com/docs/app-server'},
   claude:{label:'Claude Code · /usage',url:'https://code.claude.com/docs/en/costs#using-the-usage-command'},
   antigravity:{label:'Antigravity · usage + /credits',url:'https://antigravity.google/docs/cli/commands/usage/'},
   deepseek:{label:'DeepSeek · /user/balance',url:'https://api-docs.deepseek.com/api/get-user-balance/'},
-  ollama:{label:'Ollama · /api/ps',url:'https://docs.ollama.com/api/ps'}
+  ollama:{label:'Ollama · /api/ps',url:'https://docs.ollama.com/api/ps'},
+  ...PLAN_USAGE_SOURCES,
+  ...KIMI_USAGE_SOURCES,
+  ...SDK_USAGE_SOURCES
 };
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 export function usageWindow(label,used,resetAt,extra={}){
@@ -150,6 +156,10 @@ export async function readAntigravityUsage(runtime,cwd,spawn=startProcess){
 }
 
 export async function loadUsage(id,runtime,cwd,root,options={}){
+  if(!Object.hasOwn(USAGE_SOURCES,id))throw new Error('未知工具');
+  if(Object.hasOwn(PLAN_USAGE_SOURCES,id))return readPlanUsage(id,runtime,cwd,root,options);
+  if(Object.hasOwn(KIMI_USAGE_SOURCES,id))return readKimiUsage(id,runtime,cwd,root,options);
+  if(Object.hasOwn(SDK_USAGE_SOURCES,id))return readSdkUsage(id,runtime,cwd,root,options);
   if(!runtime)return {status:'unavailable',reason:'未找到原工具，请先在连接与数据中配置'};
   if(id==='codex'){
     const rpc=await connectCodex(runtime,cwd);
@@ -175,6 +185,9 @@ export class UsageReader{
     this.root=root;this.loader=loader;this.pending=new Map();this.cache=new Map();
   }
   key(id,runtime,cwd,service){
+    if(Object.hasOwn(PLAN_USAGE_SOURCES,id))return JSON.stringify([id,planUsageIdentity(id)]);
+    if(Object.hasOwn(KIMI_USAGE_SOURCES,id))return JSON.stringify([id]);
+    if(Object.hasOwn(SDK_USAGE_SOURCES,id))return JSON.stringify([id,runtimeIdentity(runtime)]);
     return JSON.stringify([id,runtimeIdentity(runtime),id==='codex'?'':cwd,service||'']);
   }
   entry(id,result){
@@ -198,16 +211,19 @@ export class UsageReader{
     }catch{}
   }
   async get(id,runtime,cwd,options={}){
-    if(!USAGE_SOURCES[id])throw new Error('未知工具');
+    if(!Object.hasOwn(USAGE_SOURCES,id))throw new Error('未知工具');
     const key=this.key(id,runtime,cwd,options.provider);
     if(this.pending.has(key))return this.pending.get(key);
     const cached=this.cache.get(key);
     if(options.refresh!==true&&cached?.expires>Date.now())return {...cached.value,cached:true};
     this.cache.delete(key);
-    const promise=Promise.resolve().then(()=>this.loader(id,runtime,cwd,this.root,options)).catch(error=>({status:error.status==='login_required'?'login_required':'error',reason:redact(error.message).slice(0,700)}))
+    const promise=Promise.try(()=>this.loader(id,runtime,cwd,this.root,options)).catch(error=>error?.status==='login_required'
+      ? {status:'login_required',reason:'请先在原工具中登录后重试'}
+      : {status:'error',reason:'额度查询失败，请检查原工具的登录、版本和网络'})
       .then(result=>{
         const value=this.entry(id,result);
-        if(this.pending.get(key)===promise&&['ok','partial'].includes(value.status))this.remember(key,value);
+        if(this.pending.get(key)===promise&&['ok','partial'].includes(value.status)&&
+          (!Object.hasOwn(PLAN_USAGE_SOURCES,id)||this.key(id,runtime,cwd,options.provider)===key))this.remember(key,value);
         return value;
       }).finally(()=>{if(this.pending.get(key)===promise)this.pending.delete(key);});
     this.pending.set(key,promise);return promise;

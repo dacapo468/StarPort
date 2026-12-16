@@ -138,7 +138,7 @@ for (const mode of ['collaboration', 'direct']) {
     assert.equal(await evaluate(`${query(toggle)}.getAttribute('aria-expanded')`), 'false');
     await click(toggle);
     assert.deepEqual(await visibleCalls(browser, tree), chain.map(step => step.callId));
-    const revealed = await evaluate(`[...${query(fold + ' .wf-call-fold-body')}.children].map(row => ({
+    const revealed = await evaluate(`[...${query(fold + ' .wf-call-fold-body')}.querySelectorAll(':scope > .wf-call-branch')].map(row => ({
       left: row.getBoundingClientRect().left, label: row.querySelector('.wf-call-depth').textContent
     }))`);
     assert.deepEqual(revealed.map(row => row.label.replace(/\s/g, '')), chain.slice(2, -1).map((_, i) => `第${i + 3}层`));

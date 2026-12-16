@@ -13,6 +13,7 @@ const migrated = [
   'public/sidebar-nav.css',
   'public/user-profile.css',
   'public/settings.css',
+  'public/model-manager.css',
   'public/memory.css',
   'public/work-folders.css',
   'public/external-tools.css',

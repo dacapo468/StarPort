@@ -30,7 +30,12 @@ export function cliArguments(provider, options, session, knowledgeDirs=[]) {
     return args;
   }
   if (provider==='antigravity') {
-    const args=['--input-format','stream-json','--output-format','stream-json','--mode',options.mode];
+    const args=['--input-format','stream-json','--output-format','stream-json'];
+    if(options.sandbox===false){
+      // Native auto mode always sandboxes commands. Empty agentMode selects native Default.
+      args.push('--settings',JSON.stringify({enableTerminalSandbox:false,...options.mode==='auto'?{agentMode:''}:{}}));
+      if(options.mode&&options.mode!=='auto')args.push('--mode',options.mode);
+    }else if(options.mode)args.push('--mode',options.mode);
     if(options.permissionMode==='allow-all')args.push('--dangerously-skip-permissions');
     if (options.model) args.push('--model',options.model);
     if (options.effort) args.push('--effort',options.effort);

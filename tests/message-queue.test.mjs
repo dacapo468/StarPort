@@ -23,6 +23,74 @@ function fixture(provider='codex',failure=false){
 }
 const add=(f,text,id=randomUUID())=>f.runner.enqueue(f.chat.id,{text,clientId:id,runId:f.runner.state(f.chat.id)?.id}).queued;
 
+test('queue moves persist through reopen and backup, including rows from the old schema',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'starport-queue-order-')),file=join(folder,'hub.sqlite');
+  let store=new Store(file);
+  const chat=store.newChat({provider:'codex',workspace:folder});
+  const other=store.newChat({provider:'codex',workspace:folder});
+  const first=store.queue.add(chat.id,{text:'first',clientId:'first'});
+  store.queue.add(other.id,{text:'other',clientId:'other'});
+  const second=store.queue.add(chat.id,{text:'second',clientId:'second'});
+  const restored=new Store(':memory:');
+  try{
+    // Emulate a database written before ordering was supported.
+    if(store.db.prepare('PRAGMA table_info(queued_messages)').all().some(row=>row.name==='position'))
+      store.db.exec('ALTER TABLE queued_messages DROP COLUMN position');
+    store.close();
+    store=new Store(file);
+    const version=store.queue.snapshot(chat.id).queueVersion;
+    assert.deepEqual(store.queue.list(chat.id).map(row=>row.id),[first.id,second.id]);
+    store.queue.move(chat.id,{id:second.id,overId:first.id,queueVersion:version});
+    assert.equal(store.queue.snapshot(chat.id).queueVersion,version+1);
+    store.queue.add(chat.id,{text:'third',clientId:'third'});
+    store.close();
+    store=new Store(file);
+    const contents=(source,id)=>source.queue.list(id).map(row=>row.content);
+    assert.deepEqual(contents(store,chat.id),['second','first','third']);
+    assert.deepEqual(contents(store,other.id),['other']);
+    const backup=store.export();
+    restored.import(backup);
+    const chats=restored.db.prepare('SELECT id FROM chats').all();
+    assert.ok(chats.some(({id})=>JSON.stringify(contents(restored,id))===JSON.stringify(['second','first','third'])));
+  }finally{store.close();restored.close();}
+});
+
+test('queue order route rejects stale and blocked moves and dispatches each message in saved order',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'starport-queue-order-api-')),release=gate();
+  const hub=createHub({port:0,dataDir:folder,registry,implementations:{codex:async()=>{await release.promise;}}});
+  try{
+    const port=await hub.listen(),chat=hub.store.newChat({provider:'codex',workspace:folder});
+    const url='http://127.0.0.1:'+port+'/api/chats/'+chat.id+'/queue';
+    const {queue}=hub.store;
+    const send=(data,token=hub.token)=>fetch(url,{method:'PATCH',headers:{
+      'X-Hub-Token':token,'Content-Type':'application/json'},body:JSON.stringify(data)});
+    await hub.runner.start(chat.id,'initial');
+    const [a,b,c]=['A','B','C'].map(text=>hub.runner.enqueue(chat.id,{text,clientId:text}).queued);
+    const request={id:c.id,overId:a.id,queueVersion:queue.snapshot(chat.id).queueVersion};
+    assert.equal((await send(request,'')).status,401);
+    assert.equal((await send({...request,id:'unknown'})).status,409);
+    queue.beginEdit(chat.id,b.id,b.revision);
+    assert.equal((await send(request)).status,409);
+    assert.equal((await send({...request,queueVersion:queue.snapshot(chat.id).queueVersion})).status,409);
+    queue.change(queue.get(chat.id,b.id),'dispatching');
+    assert.equal((await send({...request,queueVersion:queue.snapshot(chat.id).queueVersion})).status,409);
+    queue.change(queue.get(chat.id,b.id),'queued');
+    const beforeAppend=queue.snapshot(chat.id).queueVersion;
+    const d=hub.runner.enqueue(chat.id,{text:'D',clientId:'D'}).queued;
+    assert.equal((await send({...request,queueVersion:beforeAppend})).status,409);
+    const current={...request,queueVersion:queue.snapshot(chat.id).queueVersion};
+    const response=await send(current);
+    assert.equal(response.status,200);
+    const changed=await response.json();
+    assert.equal(changed.queueVersion,current.queueVersion+1);
+    assert.deepEqual(changed.queue.map(row=>row.id),[c.id,a.id,b.id,d.id]);
+    assert.equal((await send(current)).status,409);
+    release.resolve();
+    await until(()=>!queue.list(chat.id).length&&!hub.runner.active.has(chat.id));
+    assert.deepEqual(hub.store.messages(chat.id).filter(row=>row.role==='user').map(row=>row.content),['initial','C','A','B','D']);
+  }finally{release.resolve();await hub.close();}
+});
+
 for(const provider of ['codex','claude','antigravity','deepseek'])test(provider+' queue is editable, never reaches live native input and drains FIFO after completion',async()=>{
   const f=fixture(provider);
   try{
@@ -264,6 +332,8 @@ test('queue UI collapses to a single preview header bar and persists collapsed s
       setAttribute:(k,v)=>attrMap.set(k,String(v)),getAttribute:k=>attrMap.get(k),
       append:(...items)=>node.children.push(...items),appendChild:item=>node.children.push(item),
       replaceChildren:(...items)=>{node.children=[...items];},
+      replaceChild:(next,old)=>{node.children[node.children.indexOf(old)]=next;},
+      addEventListener:()=>{},
       focus:()=>{},
       contains:()=>false,querySelectorAll:sel=>{
         const out=[],walk=n=>{for(const c of n.children||[]){if(c&&typeof c==='object'){if(sel==='.queue-item'&&c.attrs?.class==='queue-item')out.push(c);walk(c);}}};
@@ -326,6 +396,8 @@ test('queue UI renders target badges, gates steer per row, and edits target mode
       setAttribute:(k,v)=>attrMap.set(k,String(v)),getAttribute:k=>attrMap.get(k),
       append:(...items)=>node.children.push(...items),appendChild:item=>node.children.push(item),
       replaceChildren:(...items)=>{node.children=[...items];},
+      replaceChild:(next,old)=>{node.children[node.children.indexOf(old)]=next;},
+      addEventListener:()=>{},
       focus:()=>{},
       contains:()=>false,
       querySelector:sel=>{

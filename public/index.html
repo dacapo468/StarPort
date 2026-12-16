@@ -117,6 +117,7 @@
   <link rel="stylesheet" href="/collaboration.css">
   <link rel="stylesheet" href="/code-copy.css">
   <link rel="stylesheet" href="/settings.css">
+  <link rel="stylesheet" href="/model-manager.css">
   <link rel="stylesheet" href="/world-player-skins.css">
   <link rel="stylesheet" href="/external-tools.css">
   <link rel="stylesheet" href="/latex-dock.css">
@@ -126,6 +127,7 @@
   <script defer src="/vendor/purify.min.js"></script>
   <script defer src="/i18n.js"></script>
   <script defer src="/gear-translations.js"></script>
+  <script defer src="/model-manager-translations.js"></script>
   <script defer src="/workbench-translations.js"></script>
   <script defer src="/prompt-cache.js"></script>
   <script defer src="/files.js"></script>
@@ -161,6 +163,7 @@
   <script defer src="/world-player-skins.js"></script>
   <script defer src="/latex-keybinds.js"></script>
   <script defer src="/settings.js"></script>
+  <script defer src="/model-manager.js"></script>
   <script defer src="/external-tools.js"></script>
   <script defer src="/subagents.js"></script>
   <script defer src="/composer.js"></script>
@@ -813,6 +816,10 @@
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4"/></svg>
         <b class="i18n-text" data-i18n="插件">插件</b>
       </button>
+      <button type="button" role="tab" id="settings-tab-model-manager" data-settings-tab="model-manager" aria-controls="settings-model-manager" aria-selected="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="10" y="10" width="4" height="4" rx=".5"/></svg>
+        <b class="i18n-text" data-i18n="模型与工具">模型与工具</b>
+      </button>
       <button type="button" role="tab" id="settings-tab-connections" data-settings-tab="connections" aria-controls="settings-connections" aria-selected="false" tabindex="-1">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>
         <b class="i18n-text" data-i18n="连接与数据">连接与数据</b>
@@ -967,6 +974,7 @@
         <p id="settings-user-plugin-status" class="settings-note" role="status" hidden></p>
         <div id="settings-plugins-list"></div>
       </section>
+      <section id="settings-model-manager" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-model-manager" hidden></section>
       <section id="settings-connections" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-connections" hidden>
         <div class="settings-lead">
           <p class="muted"><b class="i18n-text" data-i18n="调用各工具已有的登录。账号和密钥由原工具管理。">调用各工具已有的登录。账号和密钥由原工具管理。</b></p>
@@ -1010,13 +1018,14 @@
     </div>
   </div>
   <div class="dialog-footer">
+    <div id="workflow-settings-actions" hidden></div>
     <div id="context-settings-actions" hidden>
       <span id="context-settings-status" role="status" tabindex="-1"></span>
       <button id="context-settings-save" type="submit" form="context-settings-form" class="primary-button" disabled>
         <b class="i18n-text" data-i18n="保存">保存</b>
       </button>
     </div>
-    <button class="primary-button" data-close><b class="i18n-text" data-i18n="完成">完成</b></button>
+    <button id="settings-done" type="submit" form="workflow-settings-form" class="primary-button"><b class="i18n-text" data-i18n="完成">完成</b></button>
   </div>
 </dialog>
 

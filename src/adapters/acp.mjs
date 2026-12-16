@@ -422,8 +422,9 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     const launchEffort=provider==='copilot'&&copilotEfforts.includes(options.effort);
     if(configFor(state,'effort')||provider!=='codebuddy'&&!launchEffort)await setConfig(rpc,state,'effort',options.effort);
     if(antigravity){
-      if(options.mode!=='auto'||configFor(state,'permission')||state.modes?.availableModes?.length)
-        await setConfig(rpc,state,'permission',options.mode);
+      const mode=options.sandbox===false&&options.mode==='auto'?'default':options.mode;
+      if(mode!=='auto'||configFor(state,'permission')||state.modes?.availableModes?.length)
+        await setConfig(rpc,state,'permission',mode);
     }
     else if(provider==='mcode')await setMcodePermissions(rpc,state,options.permissionMode);
     else if(provider!=='codebuddy'||configFor(state,'permission')||state.modes)await setConfig(rpc,state,'permission',options.permissionMode);

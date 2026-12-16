@@ -82,8 +82,8 @@ test('a companion call keeps the running mark until its parent answers and the d
   const {store,workflows,runner}=hub;
   const project=store.workbench.create({name:'Call status'});
   const scope={project_bound:1,world_visible:0,project_id:project.id,workspace:dir};
-  const worker=workflows.createCompanion({name:'Worker',provider:'codex',callTargets:[]});
-  const lead=workflows.createCompanion({name:'Lead',provider:'claude',callTargets:[worker.id]});
+  workflows.createCompanion({name:'Worker',provider:'codex'});
+  const lead=workflows.createCompanion({name:'Lead',provider:'claude'});
   const chat=store.newChat({...scope,provider:'claude',title:'Calling companion'});
   const other=store.newChat({...scope,provider:'codex',title:'Other chat'});
   const {evaluate,call}=await browser(t,join(dir,'browser'));
@@ -93,7 +93,7 @@ test('a companion call keeps the running mark until its parent answers and the d
   const mark='document.querySelector(\'[data-chat-id="' + chat.id + '"] .chat-status\')';
   await until(()=>evaluate(`!!document.querySelector('[data-chat-id="${chat.id}"]')`),'Chat did not load');
   await evaluate(`openChat('${other.id}')`);
-  const background=await runner.start(chat.id,'Run in the background',[],{companionId:lead.id});
+  const background=await runner.start(chat.id,'Please ask Worker to check the fixture.',[],{companionId:lead.id});
   await until(()=>finishMain,'Child did not settle');
   await until(()=>evaluate(`${mark}?.classList.contains('running')`),'Running mark missing after child completion');
   assert.equal(await evaluate(`${mark}?.classList.contains('unread')`),false);
@@ -110,7 +110,7 @@ test('a companion call keeps the running mark until its parent answers and the d
         if(node.nodeType===1 && node.querySelector('[data-chat-id="${chat.id}"] .chat-status.unread')) window.unreadFlashed=true;
     }).observe(document.querySelector('#groups'),{childList:true,subtree:true})`);
   finishMain=null;
-  const foreground=await runner.start(chat.id,'Run in the foreground',[],{companionId:lead.id});
+  const foreground=await runner.start(chat.id,'Please ask Worker to check the fixture again.',[],{companionId:lead.id});
   await until(()=>finishMain,'Second child did not settle');
   finishMain();
   await foreground.done;

@@ -1,41 +1,147 @@
+<div align="center">
+
+<img src="public/mobile/icon-192.png" alt="StarPort" width="84" />
+
 # StarPort
+
+**All your AI, under one roof.**
+
+An open-source, local-first desktop workspace that unifies AI coding CLIs, cross-vendor collaboration architectures, and a cozy virtual world for your AI companions.
 
 English · [简体中文](README.zh-CN.md)
 
-StarPort is a local workspace for model tools, project conversations and multi-companion collaboration. Install and sign in to the tools you use with your own accounts.
+[Download Releases](https://github.com/dacapo468/StarPort/releases) · [Plugin Showcase](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB) · [Plugin Guide](docs/plugins.md) · [Install Guide](docs/install.md)
 
-## Install
+<br />
 
-Install Node.js 24 or later, then clone this repository or extract the source ZIP. In the project root, run `npm ci` followed by `npm run launch`. On Windows you can also double-click `Start StarPort.cmd`.
+<img src="docs/screenshots/workbench-collab-en.png" alt="StarPort Workbench — Multi-vendor collaboration" width="100%" />
 
-When available, download the **Windows x64** setup from [Releases](https://github.com/dacapo468/StarPort/releases) and open StarPort from the Start menu. Setup includes Node, npm and workspace dependencies. The first Claude operation downloads Claude Agent SDK. **macOS arm64/x64 and Linux x64** are previews pending installation and upgrade checks. The macOS payload needs a native build. [Installation guide](docs/install.md) Verify the published SHA-256 before opening unsigned packages.
+*Gemini, ChatGPT, DeepSeek, and Claude collaborating in one local workspace with shared context.*
 
-## Workbench
+</div>
 
-- First launch offers Clear Sky, Azure, Starport and Deep Space. Change it later in **Settings → General**.
-- The left sidebar opens conversations and projects. A project has conversations, folders and tools, memory, a knowledge base and workflows.
-- Use **Companions** or the conversation's right sidebar to set gears. A companion can have several gears. Each gear specifies a tool, a model and the reasoning effort the tool supports. Conversations and collaboration seats can select their own gear.
-- Open **Workflows** to choose a collaboration template and assign companions. Each run puts delegations and the result in one card. Open **Settings → Memory** for shared memory.
-- Click the theme cover in the top bar to open **Little Planet**. Companions you've talked to appear there for lightweight interactions and bond progress.
-- Open **Mobile connection** in the sidebar and scan the pairing code after enabling access. Android uses the companion APK. Compatible browsers can use the PWA where the network and browser permit it. Both need a direct route to your computer over a reachable network or private network you configure. StarPort has no public relay.
+---
 
-## Community plugins
+## Why StarPort
 
-Follow the [plugin guide](docs/plugins.md) to build or import a plugin. Share yours in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) on GitHub Discussions and add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin repository. Plugins run with your local account’s permissions. Review the code before enabling one.
+SOTA changes every month. Jumping between separate CLI tools traps your chat history, personal preferences, and project context in silos — and forces you to pick a single model per task.
 
-## Tool connections
+StarPort keeps your conversations, shared memory, and workflows **local on your machine** (SQLite), connects to the AI CLIs you already use with your own accounts and plans (where each provider's terms allow), and lets different models collaborate side by side.
 
-**Settings → Connections & data** discovers installed tools and lets you set their executable paths. Connection status reflects a real call on the selected setup. The adapter list comes from [src/providers.mjs](src/providers.mjs).
+---
 
-| Verification | Tools |
+## Key Features
+
+### Switch Providers Mid-Thread, Keep Everything Local
+- **Seamless switching**: Continue the exact same conversation across Codex, Claude Code, Antigravity (Gemini), DeepSeek Harness, Ollama, and 10+ other CLIs without re-explaining your project.
+- **Bring your existing history**: Import conversations directly from Codex, Claude Code, Antigravity, DeepSeek, Kimi Code, Qwen Code, OpenCode, or GitHub Copilot CLI.
+- **Per-companion presets**: Configure multiple presets (tool, model, reasoning effort) per companion and pick them independently for each chat or collaboration seat.
+
+### Cross-Vendor Collaboration Architectures
+Different models shine at different jobs. Assign any companion and preset to any seat, inspect every step in one collapsible card, or build and import/export your own JSON templates. Five architectures ship out of the box:
+
+| Architecture | Engine | How it works |
+| --- | --- | --- |
+| **Erwin & Levi** | Orchestrate | A lead plans, delegates, and verifies while a dedicated worker executes. |
+| **Scout, aim, fire!** | Orchestrate | A commander orchestrates optional Research, Builder, and Second-Brain Audit seats. |
+| **All hands! Let's roll!** | Swarm | A coordinator dispatches parallel Action Seats in isolated workspaces with `@mentions` on a shared board and an Independent Verifier before merge. |
+| **Let's talk it through** | Council | Multiple panelists draft independently and peer-review anonymously by default, then a host synthesizes consensus and dissents. |
+| **Let's check it out** | Review | Independent blind reviewers check code, proofs, or drafts for gaps and counterexamples, returning work for revision if needed. |
+
+### Local Shared Memory & Workspace Ergonomics
+- **Shared memory with human review**: Global and per-folder project memories live locally in SQLite (FTS5). Model proposals stay as **candidates** until you approve them; explicit personal preferences and project requirements are managed separately. See [Shared memory](docs/shared-memory.md).
+- **Account-free device sync**: Opt in to sync your personal memory space across computers using your own synced folder — no StarPort account or hosted server required. See [Personal memory sync](docs/memory-sync.md).
+- **Prompt snippets & quick input**: Save reusable named prompts and insert them into the composer in one click.
+- **Built-in desktop tools**: Four themes (**Clear Sky**, **Azure**, **Starport**, **Deep Space**), LaTeX & PDF preview, Focus Timer, and built-in music player.
+
+### Little Planet — A Virtual World for Your Companions
+Companions you talk with move into **Little Planet** — a shared virtual space with daily interactions, mini-games, growing bond levels, animated memories, and a live desk clock synced with the workbench Focus Timer. The world is open to extend through plugins so you and your companions can keep adding new objects and interactions together.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/little-planet-day.jpg" alt="Little Planet — Daytime living room" /></td>
+    <td width="50%"><img src="docs/screenshots/little-planet-night.jpg" alt="Little Planet — Moonlit ocean window" /></td>
+  </tr>
+</table>
+
+### Reversible Pluggable Plugins
+- Built on Cordis (`ctx.effect`) for hot-reload, failure fallback, and clean uninstall.
+- Toggle optional official plugins (Focus Timer, LaTeX, etc.) or import local `.mjs` plugins on desktop via **Settings → Plugins → Import plugin**.
+- Start with the [Plugin Guide](docs/plugins.md), share yours in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB), and tag your repo with [`starport-plugin`](https://github.com/topics/starport-plugin).
+- **Security note**: Plugins run with your local account's full permissions without a sandbox. Imported plugins stay disabled by default — always review the code before enabling one.
+
+### Mobile Companion & Features in Development
+- **Mobile direct connect**: Pair the Android companion APK or a compatible mobile browser PWA directly to your computer over LAN or your own private network (StarPort has no public relay).
+- **In development**: Self-hosted **Group chat** ([docs/collaboration.md](docs/collaboration.md)) and isolated **Exam mode** are currently experimental / under active development.
+
+---
+
+## Download & Quick Start
+
+### Option 1: Prebuilt Packages (Recommended)
+
+Download from [**GitHub Releases**](https://github.com/dacapo468/StarPort/releases) (bundles Node runtime and core dependencies):
+
+| Platform | Package | Status & Notes |
+| --- | --- | --- |
+| **Windows x64** | `setup.exe` | Ready · Unsigned installer — verify SHA-256 before running |
+| **Linux x64** | `.tar.gz` | Preview · Install/upgrade/uninstall via `./install.sh` |
+| **macOS Apple Silicon / Intel** | `.zip` | Preview · Ad-hoc signed, not notarized — verify SHA-256 |
+| **Android** | `.apk` | Mobile companion · Direct LAN / private-network connection |
+
+The first Claude conversation or history import downloads the pinned Claude Agent SDK from npm. Full setup, SmartScreen / Gatekeeper notes, and upgrade/recovery steps are in the [Installation Guide](docs/install.md).
+
+### Option 2: Run from Source
+
+Requires **Node.js 24 or later**:
+
+```bash
+git clone https://github.com/dacapo468/StarPort.git
+cd StarPort
+npm ci
+npm run launch
+```
+
+On Windows, you can also double-click `Start StarPort.cmd`.
+
+---
+
+## Supported AI Tools
+
+Open **Settings → Connections & data** to detect installed CLIs or set executable paths. Each tool uses its own local login and permission model; when calling cloud models, the context needed for that request is sent to the selected provider. Full adapter definitions live in [src/providers.mjs](src/providers.mjs).
+
+| Status | Tools |
 | --- | --- |
-| Real replies in earlier local checks | Codex, Claude Code |
-| Available adapters, fresh signed-in check pending for this candidate | Antigravity, DeepSeek Harness, Ollama, Grok Build, Kimi Code, Qwen Code, CodeBuddy Code, Qoder CLI, Qoder CLI CN, MiniMax Code, OpenCode, GitHub Copilot CLI, ZCode |
+| **Verified with real replies in local checks** | Codex, Claude Code |
+| **Built-in adapters** *(fresh signed-in check pending per release)* | Antigravity, DeepSeek Harness, Ollama, Grok Build, Kimi Code, Qwen Code, CodeBuddy Code, Qoder CLI, Qoder CLI CN, MiniMax Code, OpenCode, GitHub Copilot CLI, ZCode |
+| **Extensible via ACP** | One-click additions from the [ACP Agent Registry](https://agentclientprotocol.com) or custom ACP CLIs (**+ Add other CLI…**) |
 
-Codex **Ask for approval** restricts writes to the workspace and starts with network access off. **Help me approve** enables network access by default, retains the workspace write boundary and sends escalations to Codex auto-review. **Full access** removes those sandbox limits. Other tools expose their own permission modes.
+> **Codex permission modes**: **Ask for approval** restricts writes to the workspace with network access off by default. **Help me approve** enables network access by default, keeps the workspace write boundary, and routes escalations to Codex auto-review. **Full access** removes those sandbox limits. Other tools expose their own native permission modes.
 
-## Data and recovery
+---
 
-Installed builds store data in `%LOCALAPPDATA%/StarPort` on Windows, `~/Library/Application Support/StarPort` on macOS or `${XDG_DATA_HOME:-~/.local/share}/starport` on Linux. Source builds default to `.data`. `HARNESS_HUB_DATA` overrides the location. Install upgrades after current tasks finish. StarPort backs up persistent data before a schema migration. The [installation guide](docs/install.md) covers backup recovery, old source data import and uninstall.
+## Data, Upgrades & Recovery
 
-Report problems at [GitHub Issues](https://github.com/dacapo468/StarPort/issues) with your version, OS, steps and redacted log excerpts. Code is [MIT](LICENSE). Companion character art is noncommercial under [CC BY-NC-SA and the applicable upstream terms](public/world/CHARACTER-ART-LICENSE.md). See [third-party notices](THIRD_PARTY_NOTICES.md).
+| Platform | User Data Directory |
+| --- | --- |
+| **Windows** (installed) | `%LOCALAPPDATA%\StarPort` |
+| **macOS** (installed) | `~/Library/Application Support/StarPort` |
+| **Linux** (installed) | `${XDG_DATA_HOME:-~/.local/share}/starport` |
+| **Source checkout** | `.data` inside the repository |
+
+Set `HARNESS_HUB_DATA` to override the data directory. Wait for active tasks to finish before upgrading in place; StarPort automatically backs up persistent data before schema migrations. See [Installation Guide](docs/install.md) for backup restore, importing older source data, and uninstall steps.
+
+---
+
+## License & Credits
+
+- **Code**: [MIT License](LICENSE).
+- **Companion character art**: Non-commercial fan adaptation under [CC BY-NC-SA 4.0 or applicable upstream terms](public/world/CHARACTER-ART-LICENSE.md).
+- **Third-party notices**: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Feedback & contributions**: Open a [GitHub Issue](https://github.com/dacapo468/StarPort/issues) (with version, OS, repro steps, and redacted logs) or see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+<div align="center">
+
+*A home we build together.*
+
+</div>

@@ -1,8 +1,11 @@
 'use strict';
 globalThis.StarportQueue=(()=>{
   const STORAGE_KEY='starport-queue-collapsed';
-  const drafts=new Map(),busy=new Set(),requestedCatalogs=new Set();
-  let previous='';
+  const CATALOG_RETRY_MS=5000,MAX_EDIT_PRESS_MS=1500;
+  const keyboardRoots=new WeakSet();
+  const drafts=new Map(),busy=new Set(),requestedCatalogs=new Set(),catalogRetryAt=new Map();
+  let previous='', renderedRoot, renderedChat, runActions=[], composition, drag;
+  const moving=new Set();
   let collapsed=readCollapsed();
   function readCollapsed(){
     try{return globalThis.localStorage?.getItem(STORAGE_KEY)==='1';}
@@ -13,12 +16,12 @@ globalThis.StarportQueue=(()=>{
     try{globalThis.localStorage?.setItem(STORAGE_KEY,collapsed?'1':'0');}
     catch{}
   }
-  function chevronIcon(){
+  function queueIcon(className,pathData){
     if(typeof document.createElementNS!=='function')return null;
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    for(const [k,v] of Object.entries({class:'queue-chevron',viewBox:'0 0 16 16',width:'12',height:'12',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(k,v);
+    for(const [k,v] of Object.entries({class:className,viewBox:'0 0 16 16',width:'12',height:'12',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(k,v);
     const path=document.createElementNS('http://www.w3.org/2000/svg','path');
-    path.setAttribute('d','m4 6 4 4 4-4');
+    path.setAttribute('d',pathData);
     svg.appendChild(path);
     return svg;
   }
@@ -44,15 +47,17 @@ globalThis.StarportQueue=(()=>{
     if(attachCount)parts.push(t('{count} 个附件',{count:attachCount}));
     return parts.join(' · ');
   }
-  function participantAvatars(people,el,t){
+  function collaborationSeats(seats,el){
     const avatar=globalThis.StarportUI?.avatar;
-    if(!people?.length||!avatar)return null;
-    const visible=people.slice(0,3),extra=people.length-visible.length;
-    const names=people.map(person=>person.name).join(t('、'));
-    return el('span',{class:'queue-participants',role:'img',title:names,'aria-label':names},[
-      ...visible.map(person=>avatar(person,'queue-avatar')),
-      extra?el('span',{class:'queue-participants-more',text:'+'+extra,'aria-hidden':'true'}):null
-    ].filter(Boolean));
+    if(!seats?.length||!avatar)return null;
+    return el('span',{class:'queue-seats'},seats.map(({role,person,gear,capacity})=>{
+      const tooltip=[person.name,gear].filter(Boolean).join(' · ');
+      const label=[role,tooltip,capacity==null?'':'×'+capacity].filter(Boolean).join(' · ');
+      return el('span',{class:'queue-seat',role:'img',title:label,'aria-label':label},[
+        el('span',{class:'queue-seat-avatar',title:tooltip},[avatar(person,'queue-avatar')]),
+        el('span',{class:'queue-seat-name',text:role})
+      ]);
+    }));
   }
   function matchingGear(comp, provider, options, preferred) {
     const matches = (comp?.gears || []).filter(g => (g.provider || comp.provider) === provider &&
@@ -112,7 +117,186 @@ globalThis.StarportQueue=(()=>{
     const nextOpts={...base,model:target.model||'',effort:target.effort||'',...(pid==='deepseek'?{provider:target.service||''}:{})};
     return {mode:'chat',provider:pid,options:nextOpts,companion:target.companionId?{id:target.companionId,name:target.companionName||'',...(target.gearId?{gearId:target.gearId,gearName:target.gearName}:{})}:null};
   }
-  function renderTargetEditor(draft,choices,{el,t,locked,draw}){
+  // The catalog also reports connection and cache metadata. Only these fields affect the editor.
+  function catalogKey(catalog){
+    const effort=cap=>cap?.choices?.map(({value,label})=>[value,label]);
+    return [!!catalog?.loading,
+      catalog?.models?.map(m=>[m.id,m.label,m.provider,m.resolvedModel,effort(m.effort)])||[],
+      catalog?.hiddenModels?.map(m=>[m.id,m.provider,m.resolvedModel,effort(m.effort)])||[],effort(catalog?.effort)];
+  }
+  function clearComposition(){
+    composition?.press?.abort();
+    composition=null;
+  }
+  function finishCompositionAfterInput(session){
+    session.ending=true;
+    if(session.press||session.scheduled)return;
+    session.scheduled=true;
+    setTimeout(()=>{
+      session.scheduled=false;
+      if(composition!==session||session.press)return;
+      clearComposition();
+      session.pending?.();
+    },0);
+  }
+  function holdCompositionPress(input,event){
+    const session=composition;
+    if(session?.input!==input||event.button!==0||!event.isPrimary)return;
+    const press=new AbortController(),pointerId=event.pointerId;
+    session.press?.abort();
+    session.press=press;
+    const release=()=>{
+      press.abort();
+      if(composition!==session||session.press!==press)return;
+      session.press=null;
+      // The native click follows pointerup. Keep its original button until then.
+      if(session.ending)finishCompositionAfterInput(session);
+    };
+    const releasePointer=event=>{
+      if(event.pointerId===pointerId&&(event.type!=='pointermove'||event.buttons===0))release();
+    };
+    const options={capture:true,signal:press.signal};
+    for(const type of ['pointerup','pointercancel','lostpointercapture','pointermove']){
+      document.addEventListener(type,releasePointer,options);
+    }
+    document.addEventListener('visibilitychange',release,{signal:press.signal});
+    window.addEventListener('blur',release,{signal:press.signal});
+    // A pointer release in an adjacent iframe may never reach this document.
+    const timeout=setTimeout(release,MAX_EDIT_PRESS_MS);
+    press.signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
+  }
+  function bindQueueKeys(root){
+    if(keyboardRoots.has(root))return;
+    keyboardRoots.add(root);
+    let spaceButton;
+    root.addEventListener('keydown',event=>{
+      const button=event.target.closest('button');
+      if(event.repeat){
+        if(button&&(event.key===' '||event.key==='Enter'))event.preventDefault();
+      }else if(event.key===' '){
+        spaceButton=button;
+      }
+    },true);
+    root.addEventListener('keyup',event=>{
+      if(event.key!==' ')return;
+      const button=event.target.closest('button');
+      if(button&&button!==spaceButton)event.preventDefault();
+      spaceButton=null;
+    },true);
+  }
+  function queueRunning(state){
+    return !!(state.run||state.collabRunning||state.workflowRunning);
+  }
+  function bindGrip(grip,list,index,canMove,requestMove,available,version){
+    grip.onkeydown=event=>{
+      if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+      event.preventDefault();
+      if(event.repeat||!available())return;
+      const to=index+(event.key==='ArrowUp'?-1:1);
+      if(canMove(index,to))void requestMove(index,to,true);
+    };
+    grip.onpointerdown=event=>{
+      if(event.button!==0||!event.isPrimary||drag||!available())return;
+      const source=list.children[index], pointer=event.pointerId, startY=event.clientY;
+      const listeners=new AbortController(), signal=listeners.signal;
+      let y=startY,x=event.clientX,to=index,started=false,marker,frame;
+      const mark=()=>{
+        const box=list.getBoundingClientRect();
+        const inside=x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom;
+        const target=inside?[...list.children].findIndex(node=>y<node.getBoundingClientRect().bottom):-1;
+        const next=target<0&&inside?list.children.length-1:target;
+        const destination=canMove(index,next)?next:index;
+        if(to===destination)return;
+        marker?.classList.remove('queue-drop-before','queue-drop-after');
+        to=destination;
+        marker=to!==index?list.children[to]:null;
+        marker?.classList.add(to<index?'queue-drop-before':'queue-drop-after');
+      };
+      const scroll=()=>{
+        const box=list.getBoundingClientRect();
+        const before=list.scrollTop;
+        if(x>=box.left&&x<=box.right&&y>=box.top&&y<=box.bottom){
+          if(y<box.top+18)list.scrollTop-=4;
+          else if(y>box.bottom-18)list.scrollTop+=4;
+          if(list.scrollTop!==before)mark();
+        }
+        frame=requestAnimationFrame(scroll);
+      };
+      const finish=()=>{
+        listeners.abort();
+        cancelAnimationFrame(frame);
+        source.classList.remove('queue-moving');
+        marker?.classList.remove('queue-drop-before','queue-drop-after');
+        drag=null;
+        if(grip.hasPointerCapture(pointer))grip.releasePointerCapture(pointer);
+      };
+      const update=event=>{
+        x=event.clientX;y=event.clientY;
+        if(!started&&Math.abs(y-startY)>=5){
+          started=true;
+          source.classList.add('queue-moving');
+          frame=requestAnimationFrame(scroll);
+        }
+        if(started)mark();
+      };
+      drag={version,finish};
+      grip.setPointerCapture(pointer);
+      grip.addEventListener('pointermove',event=>{
+        if(event.pointerId===pointer)update(event);
+      },{signal});
+      grip.addEventListener('pointerup',event=>{
+        if(event.pointerId!==pointer)return;
+        update(event);
+        finish();
+        if(started&&to!==index&&available())void requestMove(index,to);
+      },{signal});
+      for(const type of ['pointercancel','lostpointercapture'])
+        grip.addEventListener(type,event=>{if(event.pointerId===pointer)finish();},{signal});
+      window.addEventListener('blur',finish,{signal});
+      document.addEventListener('visibilitychange',finish,{signal});
+      document.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){event.preventDefault();finish();}
+      },{signal,capture:true});
+    };
+  }
+  function updateRunActions(state,t,el){
+    const run=state.run,running=queueRunning(state);
+    for(const entry of runActions){
+      const {row,locked,perform,buttons}=entry;
+      const kind=canSteerRow(row,run)?'steer':running?'':'send';
+      const runId=kind==='steer'?run.id:undefined;
+      const label=kind?t(kind==='steer'?'引导':'发送'):'';
+      const disabled=locked||(kind==='steer'&&!run.inputReady);
+      const title=kind==='steer'?t(run.provider==='claude'?'在执行间隙加入当前任务，不停止当前操作':'立即加入当前任务'):'';
+      let node=entry.node,restoreFocus=false;
+      if(entry.kind!==kind||entry.runId!==runId){
+        // A pressed key or pointer belongs to the original action and run.
+        if(entry.kind!==undefined){
+          restoreFocus=node===document.activeElement;
+          node.onclick=null;
+          entry.node=el('button',{type:'button',class:'queue-action'});
+          buttons.replaceChild(entry.node,node);
+          node=entry.node;
+        }
+        entry.kind=kind;
+        entry.runId=runId;
+        node.onclick=kind?()=>{
+          if(kind==='steer'&&(state.run?.id!==runId||!state.run?.inputReady||!canSteerRow(row,state.run)))return;
+          if(kind==='send'&&queueRunning(state))return;
+          return perform(kind);
+        }:null;
+      }
+      if(node.textContent!==label)node.textContent=label;
+      if(node.disabled!==disabled)node.disabled=disabled;
+      if(node.title!==title)node.title=title;
+      if(node.hidden!==!kind)node.hidden=!kind;
+      if(restoreFocus){
+        const focus=node.hidden||node.disabled?buttons:node;
+        focus.focus({preventScroll:true});
+      }
+    }
+  }
+  function renderTargetEditor(draft,choices,catalog,{el,t,locked,draw,onError}){
     const target=draft.target;
     const bar=el('div',{class:'queue-target-editor'});
     const modeOptions=[el('option',{value:'chat',text:t('对话')})];
@@ -172,8 +356,7 @@ globalThis.StarportQueue=(()=>{
       bar.append(whoSelect);
       if(matchedComp && Array.isArray(matchedComp.gears)){
         const gear=matchingGear(matchedComp,target.provider,{model:target.model,effort:target.effort,provider:target.service},target.gearId);
-        if(gear)applyGear(target,matchedComp,gear);
-        else draft.customTarget??={...target};
+        if(!gear)draft.customTarget??={...target};
         const options=matchedComp.gears.map(g=>el('option',{value:g.id,text:globalThis.StarportUI?.gearDisplayName?.(g)||g.name}));
         if(!gear)options.unshift(el('option',{value:'',text:t('请选择模型'),disabled:true}));
         const select=el('select',{class:'queue-target-select','aria-label':t('档位'),disabled:locked||!matchedComp.gears.length},options);
@@ -187,13 +370,20 @@ globalThis.StarportQueue=(()=>{
         return bar;
       }
 
-      const catalog=target.provider?choices.getModels?.(target.provider):null;
-      if(target.provider&&choices.watchModels){
-        choices.watchModels(target.provider,()=>{if(bar.isConnected)draw();},()=>bar.isConnected);
-      }
-      if(target.provider&&!catalog&&typeof choices.fetchModels==='function'&&!requestedCatalogs.has(target.provider)){
-        requestedCatalogs.add(target.provider);
-        Promise.resolve(choices.fetchModels(target.provider)).finally(()=>{requestedCatalogs.delete(target.provider);draw();});
+      const pid=target.provider;
+      const refresh=()=>{if(bar.isConnected)draw();};
+      if(pid&&choices.watchModels)choices.watchModels(pid,refresh,()=>bar.isConnected);
+      if(pid&&!catalog&&typeof choices.fetchModels==='function'){
+        const requestKey=JSON.stringify([choices.workspace,pid]);
+        if(!requestedCatalogs.has(requestKey)&&(catalogRetryAt.get(requestKey)||0)<=Date.now()){
+          requestedCatalogs.add(requestKey);
+          Promise.resolve().then(()=>choices.fetchModels(pid)).then(refresh,error=>{
+            const now=Date.now();
+            for(const [key,retryAt] of catalogRetryAt)if(retryAt<=now)catalogRetryAt.delete(key);
+            catalogRetryAt.set(requestKey,now+CATALOG_RETRY_MS);
+            if(bar.isConnected)onError(error);
+          }).finally(()=>requestedCatalogs.delete(requestKey));
+        }
       }
       const models=catalog?.models||[];
       const selectedModel=models.find(m=>m.id===target.model&&(!m.provider||m.provider===target.service));
@@ -219,7 +409,7 @@ globalThis.StarportQueue=(()=>{
       bar.append(modelSelect);
       if(draft.customModel){
         modelSelect.value='__custom__';
-        const manual=el('input',{type:'text',class:'queue-target-select','aria-label':t('模型 ID'),value:target.model,disabled:locked});
+        const manual=el('input',{type:'text',class:'queue-target-select queue-model-input','aria-label':t('模型 ID'),value:target.model,disabled:locked});
         manual.oninput=()=>{target.model=manual.value.trim();};
         bar.append(manual);
       }
@@ -242,23 +432,69 @@ globalThis.StarportQueue=(()=>{
     }
     return bar;
   }
-  function render(root,{state,el,t,language,action,onError,describeTarget,targetChoices}){
+  function render(root,options){
     if(!root)return;
-    const rows=state.queue||[],chatId=state.chat?.id,collab=!!state.collabRunning,wfBusy=!!state.workflowRunning,running=!!state.run||collab||wfBusy;
+    bindQueueKeys(root);
+    const {state,el,t,language,action,move,onError,describeTarget,targetChoices}=options;
+    const rows=state.queue||[],chatId=state.chat?.id,version=state.queueVersion;
+    const sameChat=renderedRoot===root&&renderedChat===chatId;
+    if(drag&&(!sameChat||drag.version!==version))drag.finish();
+    if(sameChat&&composition?.input.isConnected&&rows.some(row=>row.id===composition.rowId)){
+      // Wait for the input method to commit before detaching its textarea.
+      composition.pending=()=>render(root,options);
+      updateRunActions(state,t,el);
+      return;
+    }
+    clearComposition();
     const choices=typeof targetChoices==='function'?targetChoices():targetChoices||null;
     const targets=rows.map(row=>{
       const target=typeof describeTarget==='function'?describeTarget(row):fallbackTargetLabel(row,t);
       return typeof target==='string'?{label:target}:target;
     });
-    const draftState=[...drafts.entries()].map(([k,d])=>[k,d.target,d.revision,d.uploading,d.attachments?.map(a=>a.id)]);
-    const key=JSON.stringify([chatId,language,collapsed,rows,targets,rows.length ? choices : null,state.run?.id,state.run?.provider,state.run?.inputMode,state.run?.inputReady,state.run?.steerableQueueIds,collab,wfBusy,[...busy],draftState]);
-    if(previous===key)return;previous=key;
-    const focused=root.contains(document.activeElement)&&document.activeElement.matches('.queue-editor')?{id:document.activeElement.closest('.queue-item').dataset.queueId,start:document.activeElement.selectionStart,end:document.activeElement.selectionEnd,direction:document.activeElement.selectionDirection}:null;
+    const catalogs=new Map();
+    const draftState=collapsed?[]:rows.map(row=>{
+      const id=chatId+':'+row.id,draft=drafts.get(id);
+      if(!draft)return null;
+      if(row.state==='held'&&row.content===draft.original)draft.revision=row.revision;
+      const target=draft.target;
+      if(target?.mode==='chat'&&choices){
+        const companion=choices.companions?.find(c=>c.id===target.companionId);
+        if(Array.isArray(companion?.gears)){
+          const gear=matchingGear(companion,target.provider,{model:target.model,effort:target.effort,provider:target.service},target.gearId);
+          if(gear)applyGear(target,companion,gear);
+        }else if(target.provider){
+          catalogs.set(row.id,choices.getModels?.(target.provider));
+        }
+      }
+      return [id,target,draft.revision,draft.uploading,draft.customModel,draft.attachments,catalogKey(catalogs.get(row.id))];
+    });
+    const key=JSON.stringify([chatId,version,language,collapsed,rows,targets,rows.length?choices:null,rows.map(row=>busy.has(chatId+':'+row.id)),draftState]);
+    if(renderedRoot===root&&previous===key){
+      // Streaming can change which rows can join a turn. Update those buttons in place.
+      updateRunActions(state,t,el);
+      return;
+    }
+    drag?.finish();
+    const listScroll=sameChat?root.querySelector?.('.queue-items')?.scrollTop:undefined;
+    const editorState=new Map(),activeElement=document.activeElement;
+    const selection=input=>[input.selectionStart,input.selectionEnd,input.selectionDirection];
+    let modelFocus,gripFocus;
+    if(sameChat){
+      for(const item of root.querySelectorAll('.queue-item')){
+        const input=item.querySelector?.('textarea'),model=item.querySelector?.('.queue-model-input');
+        if(input)editorState.set(item.dataset.queueId,{
+          scroll:input.scrollTop,height:input.style?.height,focused:input===activeElement,selection:selection(input)
+        });
+        if(model&&model===activeElement)modelFocus={id:item.dataset.queueId,selection:selection(model)};
+        if(item.querySelector?.('.queue-grip')===activeElement)gripFocus=item.dataset.queueId;
+      }
+    }
+    previous=key;renderedRoot=root;renderedChat=chatId;runActions=[];
     root.hidden=!rows.length||!chatId;root.classList?.toggle('collapsed',collapsed&&!root.hidden);root.replaceChildren();if(root.hidden)return;
-    const draw=()=>{previous='';render(root,{state,el,t,language,action,onError,describeTarget,targetChoices});};
+    const draw=()=>render(root,options);
     const toggleLabel=t(collapsed?'展开等待队列':'收起等待队列');
     const summary=collapsed?previewText(rows[0],t,targets[0]?.label):'';
-    const titleChildren=[chevronIcon(),el('span',{class:'queue-title',text:t('等待队列 · {count}',{count:rows.length})})].filter(Boolean);
+    const titleChildren=[queueIcon('queue-chevron','m4 6 4 4 4-4'),el('span',{class:'queue-title',text:t('等待队列 · {count}',{count:rows.length})})].filter(Boolean);
     if(summary)titleChildren.push(el('span',{class:'queue-preview',text:summary}));
     const toggle=el('button',{type:'button',class:'queue-toggle','aria-expanded':String(!collapsed),'aria-label':toggleLabel,title:toggleLabel},[
       el('span',{class:'queue-toggle-main'},titleChildren),
@@ -268,12 +504,24 @@ globalThis.StarportQueue=(()=>{
     root.append(toggle);
     if(collapsed)return;
     const list=el('div',{class:'queue-items'});
+    const movable=rows.map(row=>['queued','held'].includes(row.state)&&!busy.has(chatId+':'+row.id)&&!drafts.has(chatId+':'+row.id));
+    const canMove=(from,to)=>to>=0&&to<rows.length&&from!==to&&movable.slice(Math.min(from,to),Math.max(from,to)+1).every(Boolean);
+    const available=()=>state.chat?.id===chatId&&state.queueVersion===version&&!moving.has(chatId);
+    async function requestMove(from,to,keyboard=false){
+      moving.add(chatId);
+      try{
+        await move(chatId,{id:rows[from].id,overId:rows[to].id,queueVersion:version});
+        if(keyboard&&state.chat?.id===chatId&&document.activeElement?.classList.contains('queue-grip'))
+          document.activeElement.scrollIntoView({block:'nearest'});
+      }
+      catch(error){onError(error);}
+      finally{moving.delete(chatId);}
+    }
     for(let index=0;index<rows.length;index++){
-      const row=rows[index],{label:targetLabel,people,seats,title}=targets[index];
+      const row=rows[index],{label:targetLabel,seats,title}=targets[index];
       const id=chatId+':'+row.id,inFlight=!['queued','held','editing'].includes(row.state),locked=inFlight||busy.has(id),draft=drafts.get(id);
-      if(draft&&row.state==='held'&&row.content===draft.original)draft.revision=row.revision;
       const item=el('div',{class:'queue-item','data-queue-id':row.id}),status=el('small',{class:'queue-status',text:row.state==='queued'?'':t(row.state==='held'?'等待你继续':row.state==='editing'?'正在修改，保存前不会发送':'正在发送…')});
-      const buttons=el('div',{class:'queue-actions'}),attachments=row.details?.attachments?.length&&globalThis.StarportComposer?.attachmentList(row.details.attachments,{compact:true});
+      const buttons=el('div',{class:'queue-actions',tabindex:'-1'});
       async function perform(type,payload){
         if(locked||busy.has(id))return;busy.add(id);draw();
         try{await action(type,{...row,revision:draft?.revision??row.revision},payload);drafts.delete(id);}
@@ -281,10 +529,28 @@ globalThis.StarportQueue=(()=>{
         finally{busy.delete(id);draw();}
       }
       const button=(text,handler,disabled=locked)=>{const node=el('button',{type:'button',class:'queue-action',text:t(text),disabled});node.onclick=handler;buttons.append(node);return node;};
+      const clipboard=globalThis.StarportMessageClipboard;
+      const copy=async(text,rows)=>{
+        try{
+          const ok=await clipboard.copyMessage(text,rows);
+          toast(ok?'已复制':'复制失败');
+        }catch(error){onError(error);}
+      };
       if(draft){
-        if(choices&&draft.target)item.append(renderTargetEditor(draft,choices,{el,t,locked,draw}));
+        if(choices&&draft.target)item.append(renderTargetEditor(draft,choices,catalogs.get(row.id),{el,t,locked,draw,onError}));
         const input=el('textarea',{class:'queue-editor',rows:3,maxlength:100000,'aria-label':t('修改排队消息')});input.value=draft.text;input.disabled=locked;
         item.append(input);
+        input.addEventListener('compositionstart',()=>{
+          const pending=composition?.pending;
+          clearComposition();
+          composition={input,rowId:row.id,pending};
+        });
+        const finishAfterInput=()=>{
+          // The final input event may follow compositionend. Blur also covers a lost event.
+          if(composition?.input===input)finishCompositionAfterInput(composition);
+        };
+        input.addEventListener('compositionend',finishAfterInput);
+        input.addEventListener('blur',finishAfterInput);
         const composer=globalThis.StarportComposer;
         const refresh=()=>{if(state.chat?.id===chatId && drafts.get(id)===draft)draw();};
         const upload=async files=>{
@@ -320,18 +586,17 @@ globalThis.StarportQueue=(()=>{
               if(draft.uploading)return;
               draft.uploading=true;
               save.disabled=add.disabled=true;
+              if(copyDraft)copyDraft.disabled=true;
               try{await work();}
               finally{
                 if(input.isConnected)draft.text=input.value;
                 draft.uploading=false;
-                const focused=document.activeElement===input;
-                const selection=[input.selectionStart,input.selectionEnd];
-                refresh();
-                if(focused){
-                  const editor=[...root.querySelectorAll('.queue-item')].find(item=>item.dataset.queueId===row.id)?.querySelector('.queue-editor');
-                  editor?.focus({preventScroll:true});
-                  editor?.setSelectionRange(...selection);
+                if(input.isConnected){
+                  save.disabled=!canSave();
+                  add.disabled=locked;
+                  if(copyDraft)copyDraft.disabled=locked;
                 }
+                refresh();
               }
             }
           });
@@ -344,10 +609,20 @@ globalThis.StarportQueue=(()=>{
           event.preventDefault();event.stopPropagation();item.classList.remove('drag-over');
           void upload([...event.dataTransfer.files]);
         };
-        if(draft.attachments.length && composer)item.append(composer.attachmentList(draft.attachments,{compact:true,onRemove:row=>{
-          if(locked||draft.uploading)return;
-          draft.attachments=draft.attachments.filter(a=>a.id!==row.id);refresh();
-        }}));
+        if(draft.attachments.length&&composer){
+          const key=JSON.stringify([language,draft.attachments]);
+          if(draft.attachmentView?.key!==key){
+            const view={key};
+            view.node=composer.attachmentList(draft.attachments,{compact:true,onRemove:row=>view.remove(row)});
+            draft.attachmentView=view;
+          }
+          draft.attachmentView.remove=row=>{
+            if(locked||draft.uploading)return;
+            draft.attachments=draft.attachments.filter(a=>a.id!==row.id);
+            refresh();
+          };
+          item.append(draft.attachmentView.node);
+        }else delete draft.attachmentView;
         const picker=el('input',{type:'file',multiple:true,hidden:true});
         picker.onchange=()=>upload([...picker.files]);
         const add=el('button',{type:'button',class:'queue-action queue-add',text:'+',disabled:locked||draft.uploading,'aria-label':t('添加文件或图片')});
@@ -363,23 +638,36 @@ globalThis.StarportQueue=(()=>{
           attachments:draft.attachments.map(a=>a.id),...(choices&&draft.target?{target:buildTargetPayload(draft.target,choices)}:{})}),!canSave());
         save.classList.toggle('queue-save',true);
         input.oninput=()=>{draft.text=input.value;save.disabled=!canSave();};
-        button('取消',()=>perform('cancel-edit'));
+        const copyDraft=clipboard&&button('复制',()=>copy(input.value,draft.attachments),locked||draft.uploading);
+        copyDraft?.classList.add('queue-copy');
+        const cancel=button('取消',()=>perform('cancel-edit'));
+        for(const action of [save,copyDraft,cancel].filter(Boolean)){
+          action.addEventListener('pointerdown',event=>holdCompositionPress(input,event));
+        }
         item.append(footer);
       }else{
+        const attachments=row.details?.attachments?.length&&globalThis.StarportComposer?.attachmentList(row.details.attachments,{compact:true});
         const comp=choices?.companions?.find(c=>c.id===row.details?.companion?.id);
         const avatar=comp && globalThis.StarportUI?.avatar(comp,'queue-avatar');
+        const collab=!!row.details?.collab;
+        const gripLabel=t('调整顺序（Alt + ↑ / ↓）');
+        const grip=move&&rows.length>1?el('button',{type:'button',class:'queue-action queue-grip',
+          'aria-label':gripLabel,'aria-keyshortcuts':'Alt+ArrowUp Alt+ArrowDown',title:gripLabel,
+          disabled:!canMove(index,index-1)&&!canMove(index,index+1)},[queueIcon('queue-grip-icon','M3 4h10M3 8h10M3 12h10')].filter(Boolean)):null;
+        if(grip&&!grip.disabled)bindGrip(grip,list,index,canMove,requestMove,available,version);
         item.append(el('div',{class:'queue-target-row'},[
-          avatar,el('span',{class:'queue-target',text:seats||targetLabel,title:title||targetLabel}),
-          participantAvatars(people,el,t),buttons
+          grip,
+          collab?null:avatar,
+          el('span',{class:collab?'queue-target queue-architecture':'queue-target',text:targetLabel,title:title||targetLabel}),
+          collab?collaborationSeats(seats,el):null,buttons
         ].filter(Boolean)));
         item.append(el('div',{class:'queue-preview-row'},[el('div',{class:'queue-content',text:row.content}),attachments].filter(Boolean)));
         button('修改',async()=>{
           busy.add(id);draw();try{const result=await action('begin-edit',row),updated=result.queue.find(item=>item.id===row.id);if(updated)drafts.set(id,{text:updated.content,original:updated.content,attachments:[...(updated.details?.attachments||[])],revision:updated.revision,target:choices?initialTarget(updated,choices):null});}
           catch(error){onError(error);}finally{busy.delete(id);draw();[...root.querySelectorAll('.queue-item')].find(item=>item.dataset.queueId===row.id)?.querySelector('textarea')?.focus();}
         });
-        if(canSteerRow(row,state.run)){
-          const steer=button('引导',()=>perform('steer'),locked||!state.run.inputReady);steer.title=t(state.run.provider==='claude'?'在执行间隙加入当前任务，不停止当前操作':'立即加入当前任务');
-        }else if(!running)button('发送',()=>perform('send'));
+        if(clipboard)button('复制',()=>copy(row.content,row.details?.attachments||[])).classList.add('queue-copy');
+        runActions.push({node:button('',null),row,locked,perform,buttons});
         button('删除',()=>perform('delete')).classList.toggle('queue-delete',true);
         if(row.state==='held'&&row.details?.seatSnapshotInvalid){
           const refresh=el('button',{type:'button',class:'queue-action queue-refresh-seats',
@@ -391,8 +679,32 @@ globalThis.StarportQueue=(()=>{
       if(!draft&&status.textContent)item.append(status);
       if(row.details?.error)item.append(el('p',{class:'queue-error',text:t(row.details.error)}));list.append(item);
     }
+    updateRunActions(state,t,el);
     root.append(list);
-    if(focused){const input=[...root.querySelectorAll('.queue-item')].find(item=>item.dataset.queueId===focused.id)?.querySelector('textarea');if(input&&!input.disabled){input.focus({preventScroll:true});input.setSelectionRange(focused.start,focused.end,focused.direction);}}
+    if(editorState.size||modelFocus){
+      for(const item of list.querySelectorAll('.queue-item')){
+        if(modelFocus&&modelFocus.id===item.dataset.queueId){
+          const model=item.querySelector('.queue-model-input');
+          if(model&&!model.disabled){
+            model.focus({preventScroll:true});
+            model.setSelectionRange(...modelFocus.selection);
+          }
+        }
+        const saved=editorState.get(item.dataset.queueId),input=item.querySelector('textarea');
+        if(!saved||!input)continue;
+        if(saved.height!==undefined)input.style.height=saved.height;
+        if(saved.focused&&!input.disabled){
+          input.focus({preventScroll:true});
+          input.setSelectionRange(...saved.selection);
+        }
+        if(saved.scroll!==undefined)input.scrollTop=saved.scroll;
+      }
+    }
+    if(listScroll!==undefined)list.scrollTop=listScroll;
+    if(gripFocus){
+      const grip=[...list.children].find(item=>item.dataset.queueId===gripFocus)?.querySelector('.queue-grip');
+      if(grip&&!grip.disabled)grip.focus({preventScroll:true});
+    }
     if(drafts.size>64)drafts.delete(drafts.keys().next().value);
   }
   return {render,matchingGear};

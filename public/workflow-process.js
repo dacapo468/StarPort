@@ -122,6 +122,26 @@
     }, 0);
   }
 
+  function showAssignment(node, task, markdown) {
+    if (typeof task !== 'string' || !task.trim()) return node;
+    const workflow = node.querySelector(':scope > .native-workflow');
+    const heading = workflow?.querySelector(':scope > summary');
+    const label = heading?.querySelector('.workflow-label');
+    if (label) label.textContent = tr('查看任务过程');
+    if (!heading || workflow.querySelector(':scope > .wf-received-assignment')) return node;
+    // Keep the assignment across incremental updates to the activity rows below it.
+    const section = el('section', { class: 'wf-received-assignment' });
+    heading.after(section);
+    const populate = () => {
+      if (!workflow.open) return;
+      section.append(el('div', { class: 'wf-assignment-label', text: tr('收到的分工') }), markdown(task));
+      workflow.removeEventListener('toggle', populate);
+    };
+    workflow.addEventListener('toggle', populate);
+    populate();
+    return node;
+  }
+
   function lead(step, turn) {
     const { el } = tools();
     const label = PROVIDER_LABELS[step.provider] || step.provider;
@@ -150,7 +170,7 @@
     const turn = turns.get(key);
     const step = turn.step;
     const { el, t, markdown } = tools();
-    return globalThis.StarportActivity.render(shown(step, turn), {
+    const node = globalThis.StarportActivity.render(shown(step, turn), {
       el,
       t,
       markdown,
@@ -165,12 +185,24 @@
       lead: () => lead(step, turn),
       onOpen: () => load(key)
     });
+    return showAssignment(node, turn.assignment, markdown);
   }
 
-  function processBlock(step, replyOutput = null, { defaultOpen = false, fullReply = false, hideAgents = false } = {}) {
+  function processBlock(step, replyOutput = null,
+    { defaultOpen = false, fullReply = false, hideAgents = false, assignment, scope } = {}) {
+    if (!globalThis.StarportActivity) return null;
     const key = deskKey(step);
-    if (!key || !globalThis.StarportActivity) return null;
-    const turn = Object.assign(rememberTurn(key, step), { replyOutput, defaultOpen, fullReply, hideAgents });
+    if (!key) {
+      if (!assignment) return null;
+      const { el, t, markdown } = tools();
+      const message = { ...stub(step), id: scope, content: replyOutput ?? (fullReply ? step.output || '' : '') };
+      const node = globalThis.StarportActivity.render(message, {
+        el, t, chatId: 'assignment', markdown,
+        answer: fullReply || replyOutput !== null, autoOpen: false, collapseButton: true, lead: () => []
+      });
+      return showAssignment(node, assignment, markdown);
+    }
+    const turn = Object.assign(rememberTurn(key, step), { replyOutput, defaultOpen, fullReply, hideAgents, assignment });
     // The streamed answer must be available before the reader opens the activity.
     if (replyOutput !== null && step.status === 'running' && !turn.message) load(key);
     return el('div', { class: replyOutput === null ? 'wf-step-process' : 'wf-reply-content', 'data-desk-key': key }, [view(key)]);
@@ -258,8 +290,9 @@
         const nodes = document.querySelectorAll('[data-desk-key="' + CSS.escape(key) + '"]');
         if (globalThis.StarportWorldDock?.coversMainView || !nodes.length || !turns.has(key)) return;
         const conversation = document.querySelector('#conversation');
-        const atBottom =
-          conversation && conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 110;
+        const atBottom = conversation && (typeof isConversationAtBottom === 'function'
+          ? isConversationAtBottom(conversation)
+          : conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 110);
         const trees = new Set();
         for (const node of nodes) {
           StarportActivity.remember(node);
@@ -285,5 +318,5 @@
     if (event.target.open && event.target.matches('.wf-call-tree:not(.wf-native-tree)')) scheduleNativeReads();
   }, true);
 
-  Object.assign(Workflows, { processBlock, stepNativeTree, stepNativeCount, scheduleNativeReads, updateNativeTotal, deskMessage });
+  Object.assign(Workflows, { processBlock, stepNativeTree, stepNativeCount, scheduleNativeReads, updateNativeTotal, deskMessage, showAssignment });
 })();

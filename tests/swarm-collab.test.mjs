@@ -135,9 +135,9 @@ test('parseSwarmMentions masks code spans, enforces boundaries, fans out pools, 
   assert.equal(maskCodeForMentions(sample).length, sample.length);
   const parsed = parseSwarmMentions(sample, roster, { speakerInstanceId: 'coordinator' });
   assert.deepEqual(parsed.dispatches.map(d => [d.instanceId, d.label]), [
-    ['worker_1-1', '行动席 1-1'],
-    ['worker_1-2', '行动席 1-2'],
-    ['worker_2-2', '行动席 2-2']
+    ['worker:worker_1-1', '行动席 1-1'],
+    ['worker:worker_1-2', '行动席 1-2'],
+    ['worker:worker_2-2', '行动席 2-2']
   ]);
   // Unmasked code block inside segment must remain intact for the worker.
   assert.match(parsed.dispatches[0].segment, /`@Sol-3`/);
@@ -145,16 +145,16 @@ test('parseSwarmMentions masks code spans, enforces boundaries, fans out pools, 
 
   const twoInstances = buildSwarmRoster({ template, seats, mount: { seatParallel: { worker_1: 2 } } });
   const balanced = parseSwarmMentions('@行动席 1 第一项\n@行动席 1 第二项\n@行动席 1 第三项\n@行动席 1 第四项', twoInstances);
-  assert.deepEqual(balanced.dispatches.map(d => d.instanceId), ['worker_1-1', 'worker_1-2', 'worker_1-1', 'worker_1-2']);
+  assert.deepEqual(balanced.dispatches.map(d => d.label), ['行动席 1-1', '行动席 1-2', '行动席 1-1', '行动席 1-2']);
   const mixed = parseSwarmMentions('@行动席 1 第一项\n@行动席 1 第二项\n@行动席 1-2 第三项\n@行动席 1-2 第四项', twoInstances);
-  assert.deepEqual(mixed.dispatches.map(d => d.instanceId), ['worker_1-1', 'worker_1-1', 'worker_1-2', 'worker_1-2']);
+  assert.deepEqual(mixed.dispatches.map(d => d.label), ['行动席 1-1', '行动席 1-1', '行动席 1-2', '行动席 1-2']);
   assert.deepEqual(parseSwarmMentions('稍后可由 `@行动席 2-1` 联调', twoInstances).dispatches, []);
 
   // Self-excitation filtering: worker_1-1 mentioning itself is ignored, pool mention picks sibling.
   const selfParsed = parseSwarmMentions('@行动席 1-1 我自己；@行动席 1 交给兄弟；@协调员 汇报进展', roster, {
-    speakerInstanceId: 'worker_1-1'
+    speakerInstanceId: parsed.dispatches[0].instanceId
   });
-  assert.deepEqual(selfParsed.dispatches.map(d => d.instanceId), ['worker_1-2']);
+  assert.deepEqual(selfParsed.dispatches.map(d => d.label), ['行动席 1-2']);
   assert.deepEqual(selfParsed.barriers.map(b => b.instanceId), ['coordinator']);
 });
 
@@ -278,7 +278,7 @@ test('seatParallel validates positive integers, survives backups and is removed 
   });
   const clampedMount = records.mountById(cmCustom.id);
   assert.equal(Object.hasOwn(clampedMount, 'seatParallel'), false);
-  assert.deepEqual(clampedMount.overrides, { maxCalls: 16, maxParallel: 8, maxDepth: 3 });
+  assert.deepEqual(clampedMount.overrides, { maxCalls: 30, maxParallel: 8, maxDepth: 3 });
 
   // 4. Workbench backup & restore preserves seatParallel and swarm overrides
   const backup = store.export();
@@ -337,16 +337,113 @@ test('huge swarm caps allow ten concurrent workers and keep the roster and execu
   assert.ok(card.notes.some(note => note.includes('预算上限')));
 });
 
+test('swarm dispatches individual workers with arbitrarily large seat and call limits', async t => {
+  const huge = '9'.repeat(350);
+  const f = createFixture(t, async ({ goalObjective, emit }) => {
+    if (goalObjective.includes('## 派工或直接收口')) {
+      assert.match(goalObjective, new RegExp('并发上限 ' + huge));
+      return reply(emit, `@行动席 1-${huge} 指定工位。\n@行动席 1 自动分配工位。`);
+    }
+    return reply(emit, '完成');
+  });
+  await f.mount('builtin_swarm', {
+    coordinator: f.companion('lead'),
+    worker_1: f.companion('worker', 'Sol', 'codex', 'readonly', { options: { permissionMode: 'read-only' } })
+  }, { seatParallel: { worker_1: huge }, overrides: { maxCalls: huge, maxParallel: huge } });
+  const { card } = await f.finish(await f.run('大调用预算'));
+  assert.equal(card.status, 'done', explainFailure(card));
+  const workers = card.steps.filter(step => step.label.startsWith('行动席'));
+  assert.equal(workers.length, 2);
+  assert.deepEqual(new Set(workers.map(step => step.label)), new Set([`行动席 1-${huge}`, '行动席 1-1']));
+});
+
+test('swarm rejects numbered seat IDs and names that can also address another action seat', async t => {
+  const f = createFixture(t);
+  const template = builtinCollaboration('builtin_swarm');
+  const roles = template.roles.map(role => role.id === 'worker_1' ? {...role, name: 'W'} : role);
+  const valid = {...template, roles};
+  const saved = await f.request('POST', '/collaborations', valid);
+  for (const [field, value] of [['id', 'w-1'], ['name', 'w-2'], ['nameEn', 'W-003'], ['name', 'WORKER_1-4']]) {
+    const conflicting = {
+      ...valid,
+      roles: roles.map(role => role.id === 'coordinator' ? {...role, [field]: value} : role),
+      links: field === 'id' ? valid.links.map(link => link.from === 'coordinator' ? {...link, from: value} : link) : valid.links,
+      result: field === 'id' ? {...valid.result, synthesizer: value} : valid.result
+    };
+    const invalid = error => error.status === 400 && error.message.includes(value) && error.message.includes('修改');
+    await assert.rejects(f.request('POST', '/collaborations', conflicting), invalid);
+    await assert.rejects(f.request('PATCH', `/collaborations/${saved.id}`, conflicting), invalid);
+    await assert.rejects(f.request('POST', '/collaborations/import', {
+      format: 'starport-collaboration', schemaVersion: 1, ...conflicting
+    }), invalid);
+  }
+  assert.deepEqual(f.workflows.collaborationStore.template(saved.id).roles, saved.roles);
+});
+
+for (const collidingSeat of ['coordinator', 'reviewer']) {
+  test(`legacy swarm dispatches a numbered action seat when it matches the ${collidingSeat} ID`, async t => {
+    const leadId = collidingSeat === 'coordinator' ? 'w-1' : 'lead';
+    const reviewerId = collidingSeat === 'reviewer' ? 'w-1' : 'review';
+    const request = '完成首次任务并交给验收席';
+    let workerPrompt = '';
+    const f = createFixture(t, async ({ goalObjective, emit }) => {
+      if (goalObjective.includes('位置是「协调员」')) {
+        return reply(emit, goalObjective.includes('## 派工或直接收口') ? '@W-1 落实子任务。' : '收口完成。');
+      }
+      if (goalObjective.includes('位置是「验收席」')) return reply(emit, '验收：通过');
+      workerPrompt = goalObjective;
+      return reply(emit, '子任务完成。');
+    });
+    const templateId = 'legacy-swarm';
+    // Simulate a template stored before the new name validation.
+    const defaults = builtinCollaboration('builtin_swarm');
+    f.workflows.collaborationStore.writeTemplate(templateId, {
+      ...defaults,
+      name: '同名工位测试',
+      engine: 'swarm',
+      roles: [
+        { id: leadId, name: '协调员', kind: 'lead', required: true, prompt: '协调任务', visibility: 'conversation' },
+        { id: 'w', name: 'W', kind: 'worker', required: true, prompt: '完成任务', visibility: 'isolated' },
+        { id: reviewerId, name: '验收席', kind: 'reviewer', required: true, prompt: '验收任务', visibility: 'conversation' }
+      ],
+      links: [{ from: leadId, to: 'w', action: 'delegate' }],
+      policy: { ...defaults.policy, blindReview: false },
+      result: { ...defaults.result, synthesizer: leadId }
+    });
+    const exported = await f.request('GET', `/collaborations/${templateId}/export`);
+    assert.ok(exported.roles.some(role => role.id === 'w-1'));
+    await f.mount(templateId, {
+      [leadId]: f.companion('lead'),
+      w: f.companion('worker'),
+      [reviewerId]: f.companion('review')
+    });
+    const { card } = await f.finish(await f.run(request));
+    assert.equal(card.status, 'passed', explainFailure(card));
+    const steps = [leadId, 'w', reviewerId].map(roleId => card.steps.find(step => step.roleId === roleId));
+    assert.ok(steps.every(step => step?.deskChatId));
+    assert.equal(new Set(steps.map(step => step.deskChatId)).size, 3);
+    assert.match(workerPrompt, new RegExp(`## 用户的本次要求\n${request}`));
+    assert.doesNotMatch(workerPrompt, /本轮续用同一工位/);
+    assert.equal(steps[1].label, 'W-1');
+    const warnings = card.swarmBoard.filter(entry => entry.kind === 'system' && entry.text.includes('点名冲突'));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0].text, /@w-1/);
+    assert.ok(warnings[0].seq < card.swarmBoard.find(entry => entry.kind === 'post').seq);
+  });
+}
+
 test('coordinator direct answer concludes in 1 turn and invalid first-turn @ triggers one correction turn', async t => {
+  let correctionPrompt;
   const f = createFixture(t, async ({ goalObjective, emit }) => {
     if (goalObjective.includes('## 用户的本次要求\n简单问答直出')) {
       return reply(emit, '我负责：直接回答问题。\n这是一个无需派工的直接结论。');
     }
     if (goalObjective.includes('位置是「协调员」')) {
       if (goalObjective.includes('## 派工或直接收口')) {
-        return reply(emit, '我负责：派发任务。\n@行动席 2 请处理未分配席位任务。');
+        return reply(emit, '我负责：派发任务。\n@worker_9 请处理未分配席位任务。');
       }
       if (goalObjective.includes('## 系统纠偏提示')) {
+        correctionPrompt = goalObjective;
         return reply(emit, '我负责：纠偏改派。\n@行动席 1-1 请处理已分配席位任务。');
       }
       return reply(emit, '我负责：收口。\n纠偏后最终汇总完成。');
@@ -357,8 +454,11 @@ test('coordinator direct answer concludes in 1 turn and invalid first-turn @ tri
     return reply(emit, '我负责：收口。\n纠偏后最终汇总完成。');
   });
 
-  const lead = f.companion('lead', 'Neon'), w1 = f.companion('w1', 'Sol');
-  await f.mount('builtin_swarm', { coordinator: lead, worker_1: w1 });
+  await f.mount('builtin_swarm', {
+    coordinator: f.companion('lead', 'Neon'),
+    worker_1: f.companion('w1', 'Sol'),
+    worker_2: f.companion('w2', 'Ada')
+  }, { seatParallel: { worker_2: 1 } });
 
   const direct = await f.finish(await f.run('简单问答直出'));
   assert.equal(direct.card.status, 'done', explainFailure(direct.card));
@@ -368,7 +468,9 @@ test('coordinator direct answer concludes in 1 turn and invalid first-turn @ tri
 
   const corrected = await f.finish(await f.run('测试首轮点错席位自动纠偏'));
   assert.equal(corrected.card.status, 'done', explainFailure(corrected.card));
-  assert.ok(corrected.card.swarmBoard.some(e => e.kind === 'system' && /未命中可派发的已分配行动席/.test(e.text)));
+  const handles = '@行动席 1-1 … @行动席 1-3、@行动席 2-1';
+  assert.ok(correctionPrompt?.includes(`请改用已分配的行动席句柄（${handles}）`), 'the correction prompt offers available handles before any worker starts');
+  assert.ok(corrected.card.swarmBoard.some(e => e.kind === 'system' && e.text.includes(`当前可用行动席实例：${handles}。`)));
   assert.equal(conclusionStep(corrected.card)?.isSwarmConclusion, true);
   assert.match(conclusionStep(corrected.card)?.output || '', /纠偏后最终汇总完成|已完成处理/);
 });
@@ -592,7 +694,7 @@ test('multi-seat mixed swarm supports horizontal @ wakeups, mailbox merging on b
   assert.match(mailbox, /ISO8601/);
   assert.doesNotMatch(w2Prompts[1], /先搭验证脚手架/);
   // w1-1 ran twice on the exact same deskChatId
-  const w11Steps = card.steps.filter(s => s.instanceId === 'worker_1-1');
+  const w11Steps = card.steps.filter(s => s.instanceLabel === '行动席 1-1');
   assert.equal(w11Steps.length, 2);
   assert.equal(w11Steps[0].deskChatId, w11Steps[1].deskChatId);
   assert.match(callLabel(w11Steps[1]), /Astra（行动席 2-1.*） → Sol（行动席 1-1.*） · 第 2 次/);
@@ -959,7 +1061,7 @@ test('single-step stop (stopRun(callId)), desk eviction resetting boardCursor, 3
 
   // Stop only worker_1-1 via its callId in workflows.collabCalls without stopping the whole run!
   const activeCalls = [...f.workflows.collabCalls.values()];
-  const w1Call = activeCalls.find(c => c.callee.instanceId === 'worker_1-1');
+  const w1Call = activeCalls.find(c => c.callee.instanceId === 'worker:worker_1-1');
   assert.ok(w1Call, 'worker_1-1 registered in collabCalls');
   f.workflows.stopRun(w1Call.id, '单步停止 1-1');
 
@@ -1200,7 +1302,7 @@ test('worker board cursor includes posts received while waiting for the write lo
   const changed = f.workflows.stepChanged;
   f.workflows.stepChanged = function(run) {
     const card = run.card.details.workflowRun;
-    if (card.steps.some(step => step.instanceId === 'worker_1-2' && step.queued)) queued.resolve();
+    if (card.steps.some(step => step.instanceLabel === '行动席 1-2' && step.queued)) queued.resolve();
     return changed.call(this, run);
   };
   await f.mount('builtin_swarm', { coordinator: f.companion('lead'), worker_1: f.companion('writer'),
@@ -1219,7 +1321,7 @@ test('fatal workspace initialization drains a live sibling before temporary clea
   const ensure = SwarmWorkspaceManager.prototype.ensureWorkerWorkspace;
   const cleanup = SwarmWorkspaceManager.prototype.cleanup;
   t.mock.method(SwarmWorkspaceManager.prototype, 'ensureWorkerWorkspace', async function(instanceId, options) {
-    if (instanceId === 'worker_1-2') {
+    if (instanceId === 'worker:worker_1-2') {
       await entered.promise;
       throw new Error('workspace initialization failed');
     }
@@ -1450,7 +1552,7 @@ test('stopping a queued worker frees its call before the holder releases and all
   }, { workspaceDir: dir });
   const changed = f.workflows.stepChanged;
   f.workflows.stepChanged = function(run) {
-    const step = run.card.details.workflowRun.steps.find(step => step.instanceId === 'worker_1-2');
+    const step = run.card.details.workflowRun.steps.find(step => step.instanceLabel === '行动席 1-2');
     if (step?.queued) queued.resolve(step.callId);
     if (step?.ended) settled.resolve(step);
     return changed.call(this, run);
@@ -1542,7 +1644,7 @@ for (const [scenario, hasVerifier, hasSecondWorker] of [
     const { card } = await f.finish(await f.run('需要完成每项只读检查'));
     assert.equal(card.status, 'needs-attention', explainFailure(card));
     assert.match(card.failureReason, /无法保证只读，任务未执行：行动席 1-1/);
-    assert.equal(card.steps.find(step => step.instanceId === 'worker_1-1').deskChatId, null);
+    assert.equal(card.steps.find(step => step.instanceLabel === '行动席 1-1').deskChatId, null);
     assert.equal(successfulWorkers, Number(hasSecondWorker));
     assert.equal(verifierRuns, Number(hasSecondWorker));
     if (hasSecondWorker) assert.equal(card.steps.find(step => step.verify).verdict, 'pass');
