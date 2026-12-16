@@ -108,10 +108,12 @@ function dependencies(app) {
       throw Error(`Unexpected installed dependency version for ${name}; run npm ci.`);
     }
     mkdirSync(dirname(join(app, name)), { recursive: true });
-    const zodSource = join(source, 'src');
+    // Copilot's examples include a sample Windows profile path. Keep the runtime and license.
+    const omit = name === 'node_modules/zod' ? join(source, 'src')
+      : name === 'node_modules/@microsoft/copilot-sdk' ? join(source, 'docs') : null;
     cpSync(source, join(app, name), {
       recursive: true, dereference: true, filter: file =>
-        file === source || !(name === 'node_modules/zod' && file === zodSource) && !/(^|[\\/])node_modules([\\/]|$)/.test(file.slice(source.length + 1)),
+        file === source || (file !== omit && !/(^|[\\/])node_modules([\\/]|$)/.test(file.slice(source.length + 1))),
     });
   }
 }
