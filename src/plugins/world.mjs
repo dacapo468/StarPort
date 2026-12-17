@@ -139,6 +139,7 @@ const COMPANION_BEHAVIORS_KEY = 'world.companionBehaviors';
 const PLAYER_AVATAR_KEY = 'world.playerAvatar';
 const DEFAULT_FOLDERS_KEY = 'world.defaultFolders';
 const DEFAULT_COMPANIONS_SEEDED_KEY = 'world.defaultCompanionsSeeded';
+const HUNYUAN_SEEDED_KEY = 'world.defaultHunyuanSeeded';
 const DEFAULT_AVATAR_IMAGES_SEEDED_KEY = 'world.defaultAvatarImagesSeeded';
 const ACTIVATED_PROVIDERS_KEY = 'world.activatedProviders';
 const DELETED_DEFAULTS_KEY = 'world.deletedDefaultCompanions';
@@ -1137,21 +1138,21 @@ export class WorldRealm {
     const bindings = { ...this.avatarBindings() };
     const portraitBindings = { ...this.portraitBindings() };
     const deleted = new Set(this.store.setting(DELETED_DEFAULTS_KEY, []));
-    const connected = new Set(this.store.setting('world.connectedProviders', []));
-    const seedPack = force || (!this.store.setting(DEFAULT_COMPANIONS_SEEDED_KEY, false) && this.hasDefaultAiGirlPack(avatars, portraits));
+    const seeded = this.store.setting(DEFAULT_COMPANIONS_SEEDED_KEY, false);
+    const seedPack = force || (!seeded && this.hasDefaultAiGirlPack(avatars, portraits));
+    const addHunyuan = seeded && !this.store.setting(HUNYUAN_SEEDED_KEY, false);
     const stamp = new Date().toISOString();
     let avatarChanged = false;
     let portraitChanged = false;
 
     for (const spec of BUILTIN_COMPANION_SPECS) {
-      if (force && DEFAULT_COMPANION_SPECS.includes(spec)) deleted.delete(spec.id);
+      if (force) deleted.delete(spec.id);
       if (deleted.has(spec.id)) continue;
       let companion = existing.find(c => c.id === spec.id || c.builtinKey === spec.id);
-      if (!companion && (providers.has(spec.provider) || (seedPack && DEFAULT_COMPANION_SPECS.includes(spec)))) {
+      if (!companion && (seedPack || providers.has(spec.provider) || (addHunyuan && spec.id === 'default_codebuddy'))) {
         const id = this.store.intimacy?.allocateCompanionId(spec.id) || spec.id;
         const data = {
-          gearVersion: 2, gears: connected.has(spec.provider) ? orderedCompanionGears({provider:spec.provider}) : [],
-          ...(!connected.has(spec.provider) ? {pendingDefaultGear:true} : {}),
+          gearVersion: 2, gears: [],
           builtinKey: spec.id, bondPack: null, name: spec.name, avatar: spec.avatar, avatarImage: spec.avatarImage,
           role: spec.role, persona: '', provider: spec.provider, model: '', effort: '', service: '', access: 'workspace', options: {},
         };
@@ -1160,8 +1161,8 @@ export class WorldRealm {
         existing.push(companion);
       }
       if (!companion) continue;
-      if (companion.gearVersion !== 2 || (companion.pendingDefaultGear && connected.has(spec.provider))) {
-        reconcileBuiltinGears(this.store.db, companion.id, spec, connected.has(spec.provider));
+      if (companion.gearVersion !== 2) {
+        reconcileBuiltinGears(this.store.db, companion.id, spec);
       }
       if (!companion.avatarImage && (force || !this.store.setting(DEFAULT_AVATAR_IMAGES_SEEDED_KEY, false))) {
         const row = this.store.db.prepare('SELECT data FROM companions WHERE id=?').get(companion.id);
@@ -1182,6 +1183,7 @@ export class WorldRealm {
     if (avatarChanged) this.store.setSetting(AVATAR_BINDINGS_KEY, bindings);
     if (portraitChanged) this.store.setSetting(PORTRAIT_BINDINGS_KEY, portraitBindings);
     if (seedPack) this.store.setSetting(DEFAULT_COMPANIONS_SEEDED_KEY, true);
+    if (seedPack || addHunyuan) this.store.setSetting(HUNYUAN_SEEDED_KEY, true);
     if (existing.length && !this.store.setting(DEFAULT_AVATAR_IMAGES_SEEDED_KEY, false)) {
       this.store.setSetting(DEFAULT_AVATAR_IMAGES_SEEDED_KEY, true);
     }
@@ -1261,9 +1263,6 @@ export class WorldRealm {
         providers: new Set([provider]), avatars: this.listAvatars(), portraits: this.listPortraits(),
       }), provider);
     if (!companion) return false;
-    const spec = BUILTIN_COMPANION_SPECS.find(s => s.provider === provider);
-    if (companion.pendingDefaultGear && spec && (companion.builtinKey || companion.id) === spec.id)
-      reconcileBuiltinGears(this.store.db, companion.id, spec, true);
     const welcomed = this.store.setting('workbench.welcomedCompanions', []);
     const newlyWelcomed = !welcomed.includes(companion.id);
     if (newlyWelcomed) {
@@ -1293,9 +1292,6 @@ export class WorldRealm {
     const providers = this.activatedProviders();
     const existing = this.readCompanionsFromDb();
     const known = companionId ? existing.find(c => c.id === companionId) : this.builtinForProvider(existing, provider);
-    const spec = BUILTIN_COMPANION_SPECS.find(s => s.provider === provider);
-    // A successful invocation supplies connection evidence even on a host with no bundled avatars.
-    if (known?.pendingDefaultGear && spec && (known.builtinKey || known.id) === spec.id) reconcileBuiltinGears(this.store.db, known.id, spec, true);
     if (known && ids?.includes(known.id) && providers.includes(provider)) return false;
 
     return withTx(this.store.db, () => {
@@ -1304,7 +1300,6 @@ export class WorldRealm {
       this.migrateCompanionActivations(avatars, portraits);
       const companion = known || (companionId ? null : this.builtinForProvider(
         this.ensureBuiltinCompanions({ providers: new Set([provider]), avatars, portraits }), provider));
-      if (!known && companion?.pendingDefaultGear && spec) reconcileBuiltinGears(this.store.db, companion.id, spec, true);
       const vendorIds = new Set(this.activatedProviders());
       if (!vendorIds.has(provider)) this.store.setSetting(ACTIVATED_PROVIDERS_KEY, [...vendorIds, provider]);
       if (!companion || this.store.setting(DELETED_DEFAULTS_KEY, []).includes(companion.builtinKey || companion.id)) return false;

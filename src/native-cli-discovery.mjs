@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { wingetLinks } from './windows-provider-path.mjs';
 
-const packages={claude:'@anthropic-ai/claude-code',codex:'@openai/codex',grok:'@xai-official/grok',qwen:'@qwen-code/qwen-code',codebuddy:'@tencent-ai/codebuddy-code',qoder:'@qoder-ai/qodercli',mcode:'@minimax-ai/code'};
+const packages={claude:'@anthropic-ai/claude-code',codex:'@openai/codex',grok:'@xai-official/grok',kimi:'@moonshot-ai/kimi-code',qwen:'@qwen-code/qwen-code',codebuddy:'@tencent-ai/codebuddy-code',qoder:'@qoder-ai/qodercli',qodercn:'@qodercn-ai/qoderclicn',mcode:'@minimax-ai/code'};
 const acpPackages={opencode:['opencode-ai','@opencode/cli'],copilot:['@github/copilot']};
 const isFile=file=>{try{return statSync(file).isFile();}catch{return false;}};
 
@@ -40,6 +41,14 @@ function mcodeReleaseRuntime(root,onPath,releaseDir){
     if(isFile(windowsLauncher)){
       const path=/^"([^"\r\n]+[\\/]node\.exe)"\s+"/im.exec(readFileSync(windowsLauncher,'utf8'))?.[1];
       if(path&&isAbsolute(path)&&isFile(path))node=path;
+    }else if(process.platform!=='win32'){
+      const launcher=join(release,'.mcode-launcher');
+      if(isFile(launcher)){
+        const path=/^node='([^'\r\n]+\/node)'$/m.exec(readFileSync(launcher,'utf8'))?.[1];
+        if(path&&isAbsolute(path)&&isFile(path))node=path;
+      }
+      const managed=join(realRoot,'runtime','node','bin','node');
+      if(!node&&isFile(managed))node=managed;
     }
     const command=node||onPath('node',true)||process.execPath;
     return mcodePackageRuntime(join(release,'node_modules',packages.mcode),command,release)||
@@ -47,7 +56,7 @@ function mcodeReleaseRuntime(root,onPath,releaseDir){
   }catch{return null;}
 }
 
-function discoverMcode(override,onPath,searchPath,home){
+function* mcodeRuntimes(override,onPath,searchPath,home,allOnPath){
   const node=()=>onPath('node',true)||process.execPath;
   const command=override.command&&(isAbsolute(override.command)?override.command:onPath(override.command));
   const managed=resolve(home,'.minimax-code');
@@ -72,28 +81,37 @@ function discoverMcode(override,onPath,searchPath,home){
   };
   if(override.command){
     const runtime=command&&runtimeFor(command);
-    return runtime&&{...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+    if(runtime)yield {...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+    return;
   }
-  const fromPath=onPath('mcode');
-  if(fromPath&&relative(managed,managedRoot(fromPath))){
+  for(const fromPath of allOnPath('mcode')){
+    if(!relative(managed,managedRoot(fromPath)))continue;
     const runtime=runtimeFor(fromPath);
-    if(runtime)return runtime;
+    if(runtime)yield runtime;
   }
   const release=mcodeReleaseRuntime(managed,onPath);
-  if(release)return release;
+  if(release)yield release;
+  const installDir=process.env.MCODE_INSTALL_DIR;
+  if(installDir&&isAbsolute(installDir)){
+    const custom=mcodeReleaseRuntime(installDir,onPath);
+    if(custom)yield custom;
+  }
   const npmDirs=new Set([...searchPath.split(delimiter).map(dir=>dir.replace(/^"|"$/g,'')),
     ...(process.platform==='win32'?[join(process.env.APPDATA||join(home,'AppData','Roaming'),'npm')]:[])]);
   for(const dir of npmDirs){
     if(!isAbsolute(dir)||!relative(managed,managedRoot(join(dir,"mcode"))))continue;
     const runtime=mcodePackageRuntime(join(dir,'node_modules',packages.mcode),node());
-    if(runtime)return runtime;
+    if(runtime)yield runtime;
   }
-  return null;
 }
 
 // npm's Windows wrapper identifies a concrete program. Resolve it without invoking cmd.exe.
 export function windowsNpmRuntime(shim,onPath,packageId){
   if(!/\.cmd$/i.test(shim))return null;
+  if(packageId==='qwen'){
+    const standalone=qwenStandaloneRuntime(shim);
+    if(standalone)return standalone;
+  }
   const runtime=runtimeFromNpmShim(shim,name=>onPath(name,true));
   if(runtime)return runtime;
   // Node's own npx.cmd sets its paths through variables, so read its layout directly.
@@ -104,6 +122,23 @@ export function windowsNpmRuntime(shim,onPath,packageId){
   if(acpPackages[packageId]&&basename(shim).toLowerCase()===packageId+'.cmd')
     return acpNpmRuntime(packageId,dirname(shim),onPath);
   if(packages[packageId]&&basename(shim).toLowerCase()===packageId+'.cmd')return npmRuntime(packageId,dirname(shim));
+  return null;
+}
+
+function qwenStandaloneRuntime(shim){
+  if(basename(shim).toLowerCase()!=='qwen.cmd'||!isFile(shim))return null;
+  try{
+    // The installer generates a small wrapper around the archive's own launcher.
+    const wrapper=/^\s*@echo off[ \t]*\r?\n[ \t]*call "([^"\r\n]+[\\/]bin[\\/]qwen\.cmd)" %\*\s*$/i.exec(readFileSync(shim,'utf8'));
+    const launcher=wrapper?wrapper[1]:shim;
+    if(!isAbsolute(launcher)||basename(dirname(launcher)).toLowerCase()!=='bin'||!isFile(launcher))return null;
+    const root=realpathSync(join(dirname(launcher),'..'));
+    const node=realpathSync(join(root,'node','node.exe'));
+    const entry=realpathSync(join(root,'lib','cli.js'));
+    const manifest=JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
+    if(manifest.name===packages.qwen&&within(root,node)&&within(root,entry)&&isFile(node)&&isFile(entry))
+      return {command:node,prefixArgs:[entry]};
+  }catch{}
   return null;
 }
 
@@ -126,7 +161,8 @@ function npmRuntime(id,dir){
   const packageDir=join(dir,'node_modules',packages[id]);
   try{
     const manifest=JSON.parse(readFileSync(join(packageDir,'package.json'),'utf8'));
-    const bin=typeof manifest.bin==='string'?manifest.bin:manifest.bin?.[id]??(id==='qoder'?manifest.bin?.qodercli:null);
+    const aliases={qoder:'qodercli',qodercn:'qoderclicn'};
+    const bin=typeof manifest.bin==='string'?manifest.bin:manifest.bin?.[id]??manifest.bin?.[aliases[id]];
     if(manifest.name!==packages[id]||typeof bin!=='string')return null;
     const entry=resolve(packageDir,bin);
     if(!entry.toLowerCase().startsWith(resolve(packageDir).toLowerCase()+sep)||!isFile(entry))return null;
@@ -185,7 +221,7 @@ function acpNpmRuntime(id,dir,onPath){
   return null;
 }
 
-function discoverNewAcp(id,override,onPath,searchPath,home){
+function* newAcpRuntimes(id,override,onPath,searchPath,home,allOnPath){
   const windows=process.platform==='win32';
   const name=id;
   const runtimeFor=file=>{
@@ -196,89 +232,149 @@ function discoverNewAcp(id,override,onPath,searchPath,home){
   if(override.command){
     const command=isAbsolute(override.command)?override.command:onPath(override.command);
     const runtime=runtimeFor(command);
-    return runtime?{...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]}:null;
+    if(runtime)yield {...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+    return;
   }
-  const fromPath=runtimeFor(onPath(name))||(windows&&runtimeFor(onPath(name,true)));
-  if(fromPath)return fromPath;
+  for(const file of allOnPath(name)){
+    const runtime=runtimeFor(file);
+    if(runtime)yield runtime;
+  }
+  if(windows){
+    const executable=runtimeFor(onPath(name,true));
+    if(executable)yield executable;
+  }
   const names=[name];
   const dirs=[join(home,'.local','bin'),...(id==='opencode'?[join(home,'.opencode','bin')]:[])];
   for(const dir of dirs)for(const candidate of names){
     const runtime=runtimeFor(join(dir,candidate+(windows?'.exe':'')));
-    if(runtime)return runtime;
+    if(runtime)yield runtime;
   }
   const npmDirs=new Set([...searchPath.split(delimiter).map(dir=>dir.replace(/^"|"$/g,'')),
     ...(windows?[join(process.env.APPDATA||join(home,'AppData','Roaming'),'npm')]:[])]);
   for(const dir of npmDirs){
     if(!isAbsolute(dir))continue;
-    const runtime=(windows&&runtimeFor(join(dir,name+'.cmd')))||acpNpmRuntime(id,dir,onPath)||
-      acpNpmRuntime(id,join(dirname(dir),'lib'),onPath);
-    if(runtime)return runtime;
+    if(windows){
+      const runtime=runtimeFor(join(dir,name+'.cmd'));
+      if(runtime)yield runtime;
+    }
+    for(const base of [dir,join(dirname(dir),'lib')]){
+      const runtime=acpNpmRuntime(id,base,onPath);
+      if(runtime)yield runtime;
+    }
   }
-  return null;
+  if(windows){
+    const local=process.env.LOCALAPPDATA||join(home,'AppData','Local');
+    const dirs=wingetLinks(local);
+    if(id==='copilot'){
+      dirs.unshift(join(local,'GitHubCopilotCLI'));
+      // WinGet can put the package directory on PATH without creating a link.
+      for(const base of [local,process.env.ProgramFiles]){
+        if(base&&isAbsolute(base))dirs.push(join(base,'Microsoft','WinGet','Packages',
+          'GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe'));
+      }
+    }
+    for(const dir of dirs){
+      if(!isAbsolute(dir))continue;
+      const runtime=runtimeFor(join(dir,name+'.exe'));
+      if(runtime)yield runtime;
+    }
+  }
 }
 
 export function discoverNativeCli(id,override,onPath,searchPath=process.env.PATH||''){
+  return nativeCliRuntimes(id,override,onPath,searchPath).next().value??null;
+}
+
+export function* nativeCliRuntimes(id,override,onPath,searchPath,allOnPath=(name,executableOnly)=>{
+  const file=onPath(name,executableOnly);
+  return file?[file]:[];
+}){
   const windows=process.platform==='win32';
   const home=homedir();
-  if(Object.hasOwn(acpPackages,id))return discoverNewAcp(id,override,onPath,searchPath,home);
-  if(id==='mcode')return discoverMcode(override,onPath,searchPath,home);
-  const qodercnBinary=id==='qodercn'&&[
-    process.env.QODERCN_CLI_BIN,onPath('qoderclicn',true),onPath('qodercn',true),
+  const local=process.env.LOCALAPPDATA||join(home,'AppData','Local');
+  if(Object.hasOwn(acpPackages,id))return yield* newAcpRuntimes(id,override,onPath,searchPath,home,allOnPath);
+  if(id==='mcode')return yield* mcodeRuntimes(override,onPath,searchPath,home,allOnPath);
+  const qodercnBinaries=id==='qodercn'?[
+    process.env.QODERCN_CLI_BIN,...allOnPath('qoderclicn',true),...allOnPath('qodercn',true),
     join(home,'.local','bin',windows?'qoderclicn.exe':'qoderclicn'),
     join(home,'.local','bin',windows?'qodercn.exe':'qodercn'),
+    join(home,'.qoder-cn','bin',windows?'qoderclicn.exe':'qoderclicn'),
     join(home,'.qoder-cn','bin','qoderclicn',windows?'qoderclicn.exe':'qoderclicn')
-  ].find(file=>file&&isAbsolute(file)&&isFile(file)&&(!windows||/\.exe$/i.test(file)));
-  const qoderBinary=id==='qoder'&&[
-    process.env.QODER_CLI_BIN,onPath('qoder',true),onPath('qodercli',true),
+  ]:[];
+  const qoderBinaries=id==='qoder'?[
+    process.env.QODER_CLI_BIN,...allOnPath('qoder',true),...allOnPath('qodercli',true),
     join(home,'.local','bin',windows?'qoder.exe':'qoder'),
+    join(home,'.local','bin',windows?'qodercli.exe':'qodercli'),
+    join(home,'.qoder','bin',windows?'qodercli.exe':'qodercli'),
     join(home,'.qoder','bin','qodercli',windows?'qodercli.exe':'qodercli')
-  ].find(file=>file&&isAbsolute(file)&&isFile(file)&&(!windows||/\.exe$/i.test(file)));
+  ]:[];
+  const binaries=[...qodercnBinaries,...qoderBinaries].filter(file=>file&&isAbsolute(file)&&isFile(file)&&(!windows||/\.exe$/i.test(file)));
   if(override.command){
+    const [binary]=binaries;
     const command=isAbsolute(override.command)?override.command:onPath(override.command);
-    if(!command||!isFile(command))return null;
+    if(!command||!isFile(command))return;
     if(windows&&/\.(cmd|bat|ps1)$/i.test(command)){
-      const npm=windowsNpmRuntime(command,onPath);
-      if(npm)return {...npm,prefixArgs:[...npm.prefixArgs,...(override.prefixArgs||[])]};
+      const npm=windowsNpmRuntime(command,onPath,id);
+      if(npm){yield {...npm,prefixArgs:[...npm.prefixArgs,...(override.prefixArgs||[])]};return;}
       if(id==='qodercn'){
         try{
-          if(qodercnBinary&&/qodercn-dispatcher\.ps1/i.test(readFileSync(command,'utf8')))
-            return {command:qodercnBinary,prefixArgs:override.prefixArgs||[]};
+          if(binary&&/qodercn-dispatcher\.ps1/i.test(readFileSync(command,'utf8')))
+            yield {command:binary,prefixArgs:override.prefixArgs||[]};
         }catch{}
-        return null;
+        return;
       }
       if(id==='qoder'){
         const runtime=npmRuntime(id,dirname(command));
-        if(runtime)return {...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+        if(runtime){yield {...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};return;}
         // The native Windows installer adds a dispatcher shim to PATH.
         try{
-          if(qoderBinary&&/qoder-dispatcher\.ps1/i.test(readFileSync(command,'utf8')))
-            return {command:qoderBinary,prefixArgs:override.prefixArgs||[]};
+          if(binary&&/qoder-dispatcher\.ps1/i.test(readFileSync(command,'utf8')))
+            yield {command:binary,prefixArgs:override.prefixArgs||[]};
         }catch{}
-        return null;
+        return;
       }
       const runtime=id==='zcode'?zcodeRuntime(command):packages[id]?npmRuntime(id,dirname(command)):null;
-      return runtime&&{...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+      if(runtime)yield {...runtime,prefixArgs:[...runtime.prefixArgs,...(override.prefixArgs||[])]};
+      return;
     }
-    if(id==='qodercn'&&windows&&!/\.exe$/i.test(command))return null;
-    return {command,prefixArgs:override.prefixArgs||[]};
+    if(id!=='qodercn'||!windows||/\.exe$/i.test(command))yield {command,prefixArgs:override.prefixArgs||[]};
+    return;
   }
-  if(qodercnBinary)return {command:qodercnBinary,prefixArgs:[]};
-  if(qoderBinary)return {command:qoderBinary,prefixArgs:[]};
-  const command=onPath(id);
-  if(command){
-    if(!windows||!/\.(cmd|bat|ps1)$/i.test(command))return {command,prefixArgs:[]};
-    const runtime=windowsNpmRuntime(command,name=>onPath(name,true))||
+  for(const command of binaries)yield {command,prefixArgs:[]};
+  const alias=id==='qoder'?'qodercli':id==='qodercn'?'qoderclicn':null;
+  const paths=[...allOnPath(id)];
+  if(alias)paths.push(...allOnPath(alias));
+  for(const command of paths){
+    if(!windows||!/\.(cmd|bat|ps1)$/i.test(command)){
+      yield {command,prefixArgs:[]};
+      continue;
+    }
+    const runtime=windowsNpmRuntime(command,onPath,id)||
       (id==='zcode'?zcodeRuntime(command):packages[id]?npmRuntime(id,dirname(command)):null);
-    if(runtime)return runtime;
+    if(runtime)yield runtime;
+  }
+  // Ordinary discovery keeps its executable fallback after an unusable PATH shim.
+  if(windows&&paths.length){
+    const executable=onPath(id,true);
+    if(executable)yield {command:executable,prefixArgs:[]};
   }
   if(id==='kimi'){
-    const file=join(home,'.kimi-code','bin',windows?'kimi.exe':'kimi');
-    if(isFile(file))return {command:file,prefixArgs:[]};
+    const root=process.env.KIMI_INSTALL_DIR;
+    for(const dir of [root,join(home,'.kimi-code')]){
+      if(!dir||!isAbsolute(dir))continue;
+      const file=join(dir,'bin',windows?'kimi.exe':'kimi');
+      if(isFile(file))yield {command:file,prefixArgs:[]};
+    }
   }
-  if(!windows)return null;
   if(id==='grok'){
-    const file=join(process.env.GROK_HOME||join(home,'.grok'),'bin','grok.exe');
-    if(isFile(file))return {command:file,prefixArgs:[]};
+    const dir=process.env.GROK_HOME||join(home,'.grok');
+    const file=join(dir,'bin',windows?'grok.exe':'grok');
+    if(isAbsolute(file)&&isFile(file))yield {command:file,prefixArgs:[]};
+  }
+  if(!windows){
+    const file=join(home,'.local','bin',id);
+    if(isFile(file))yield {command:file,prefixArgs:[]};
+    return;
   }
   const appData=process.env.APPDATA||join(home,'AppData','Roaming');
   const dirs=new Set([...searchPath.split(delimiter).map(dir=>dir.replace(/^"|"$/g,'')),join(appData,'npm')]);
@@ -286,16 +382,34 @@ export function discoverNativeCli(id,override,onPath,searchPath=process.env.PATH
     if(!isAbsolute(dir))continue;
     if(id==='qodercn'){
       for(const name of ['qodercn.cmd','qoderclicn.cmd','qoder-cn.cmd']){
-        const runtime=windowsNpmRuntime(join(dir,name),onPath);
-        if(runtime)return runtime;
+        const shim=join(dir,name);
+        const runtime=isFile(shim)&&(windowsNpmRuntime(shim,onPath,id)||npmRuntime(id,dir));
+        if(runtime)yield runtime;
       }
       continue;
     }
     let shim=join(dir,id+'.cmd');
     if(!existsSync(shim)&&id==='qoder')shim=join(dir,'qodercli.cmd');
     if(!existsSync(shim))continue;
-    const runtime=windowsNpmRuntime(shim,name=>onPath(name,true))||(id==='zcode'?zcodeRuntime(shim):packages[id]?npmRuntime(id,dir):null);
-    if(runtime)return runtime;
+    const runtime=windowsNpmRuntime(shim,onPath,id)||(id==='zcode'?zcodeRuntime(shim):packages[id]?npmRuntime(id,dir):null);
+    if(runtime)yield runtime;
   }
-  return null;
+  if(id==='qwen'){
+    const base=process.env.QWEN_INSTALL_ROOT||join(local,'qwen-code');
+    const shims=[
+      process.env.QWEN_INSTALL_BIN_DIR&&join(process.env.QWEN_INSTALL_BIN_DIR,'qwen.cmd'),
+      isAbsolute(base)&&join(base,'bin','qwen.cmd'),
+      process.env.QWEN_INSTALL_LIB_DIR&&join(process.env.QWEN_INSTALL_LIB_DIR,'bin','qwen.cmd'),
+      isAbsolute(base)&&join(base,'qwen-code','bin','qwen.cmd')
+    ];
+    for(const shim of shims){
+      if(!shim||!isAbsolute(shim))continue;
+      const runtime=qwenStandaloneRuntime(shim);
+      if(runtime)yield runtime;
+    }
+  }
+  for(const dir of wingetLinks(local)){
+    const file=join(dir,id+'.exe');
+    if(isFile(file))yield {command:file,prefixArgs:[]};
+  }
 }

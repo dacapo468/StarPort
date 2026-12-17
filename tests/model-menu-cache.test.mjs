@@ -128,6 +128,20 @@ test('DeepSeek invalidates on CLI settings and desktop profile patches and rebui
   assert.equal(JSON.parse(readFileSync(f.file)).version,2);
 });
 
+test('DeepSeek known capabilities retain both channels and context limits after reloading the cache',async t=>{
+  const f=fixture(t,'deepseek'),first=f.registry();
+  const models=[
+    {id:'shared',provider:'deepseek-account',contextWindow:310000,effort:{source:'native',choices:[{value:'off'}],defaultLevel:'off'}},
+    {id:'shared',provider:'deepseek-official',contextWindow:420000}
+  ];
+  first.modelCatalog.loader=async()=>({source:'native',models});
+  await first.models('deepseek',f.dir);
+  await first.menu.writing;
+  const reread=f.registry();
+  reread.modelCatalog.loader=async()=>assert.fail('Known metadata should load from the cache');
+  assert.deepEqual(reread.knownModels('deepseek',reread.resolve('deepseek'),f.dir)?.models,models);
+});
+
 test('isolated HTTP menu returns stale immediately and notifies authenticated SSE clients on replacement',async t=>{
   const f=fixture(t),hub=createHub({dataDir:f.dir,port:0,mobilePort:0});
   hub.registry.configure('codex',{command:process.execPath,prefixArgs:[f.entry]});

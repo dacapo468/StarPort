@@ -112,7 +112,7 @@ test('Starport retains running task and rejects a second send until DeepSeek fin
     if(type==='message'&&message?.content.includes('I will return'))reached(structuredClone(message));
   },{deepseek:args=>runDeepseek({...args,options})});
   t.after(async()=>{await runner.close();store.close();rmSync(directory,{recursive:true,force:true});});
-  const chat=store.newChat({provider:'deepseek',workspace:process.cwd()});
+  const chat=store.newChat({provider:'deepseek',workspace:process.cwd(),options:{deepseek:options}});
   await runner.start(chat.id,'continuable');const done=runner.active.get(chat.id).done;
   const message=await preliminary;
   assert.equal(message.status,'running');assert.ok(runner.active.has(chat.id));

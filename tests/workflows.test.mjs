@@ -34,7 +34,7 @@ test('dispatch stores the named recipients for Chinese tasks with filenames and 
   const {store, workflows} = hub;
   const room = store.group('点名');
   for (const [id, name] of [['Gemini','Gemini'], ['Bob','Bob'], ['helper','小助手']]) {
-    const companion = workflows.createCompanion({name, provider:'codex'}, {id});
+    const companion = workflows.createCompanion({name, provider:'codex',model:'test-model'}, {id});
     workflows.addMember(room.id, companion.id);
   }
   for (const [text, recipients] of [
@@ -47,7 +47,7 @@ test('dispatch stores the named recipients for Chinese tasks with filenames and 
     ['"team lead"@Gemini.com', []],
     ['请＠Gemini看看@主模型', ['Gemini','main']],
   ]) {
-    const chat = store.newChat({group_id:room.id, provider:'codex', workspace:dataDir});
+    const chat = store.newChat({group_id:room.id, provider:'codex', workspace:dataDir,options:{codex:{model:'test-model'}}});
     const response = await fetch('http://127.0.0.1:' + port + '/api/chats/' + chat.id + '/dispatch', {
       method:'POST', headers:{'Content-Type':'application/json','X-Hub-Token':hub.token}, body:JSON.stringify({text})
     });
@@ -129,10 +129,10 @@ test('workflows: direct @dispatch, run cards, reply-to-run, ledger, approvals, s
   const call=async(path,method='GET',data)=>{const res=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Hub-Token':hub.token,Origin:base},body:data===undefined?undefined:JSON.stringify(data)});const json=await res.json();if(!res.ok)throw Object.assign(new Error(json.error),{status:res.status});return json;};
   const {store,workflows}=hub;
 
-  const cx=workflows.createCompanion({name:'码农',avatar:'🛠',role:'实现',persona:'认真',provider:'codex',access:'workspace'},{id:'cx'});
-  const cl=workflows.createCompanion({name:'审计',avatar:'⚖',role:'验收',provider:'claude'},{id:'cl'});
-  const ds=workflows.createCompanion({name:'推导者',provider:'deepseek'},{id:'ds'});
-  const chat=store.newChat({provider:'deepseek',workspace});
+  const cx=workflows.createCompanion({name:'码农',avatar:'🛠',role:'实现',persona:'认真',provider:'codex',model:'test-model',access:'workspace'},{id:'cx'});
+  const cl=workflows.createCompanion({name:'审计',avatar:'⚖',role:'验收',provider:'claude',model:'test-model'},{id:'cl'});
+  const ds=workflows.createCompanion({name:'推导者',provider:'deepseek',model:'test-model',service:'deepseek-account'},{id:'ds'});
+  const chat=store.newChat({provider:'deepseek',workspace,options:{deepseek:{model:'test-model',provider:'deepseek-account'}}});
 
   // Old clients may still send a planner preference, which has no effect.
   store.setSetting('workflows.settings',{planners:[{provider:'deepseek',model:'legacy'}]});
@@ -283,8 +283,8 @@ test('conversation memory restrictions preserve the user evidence requirement',{
   const call=async(path,method='GET',data)=>{const res=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Hub-Token':hub.token,Origin:base},body:data===undefined?undefined:JSON.stringify(data)});const json=await res.json();if(!res.ok)throw Object.assign(new Error(json.error),{status:res.status});return json;};
   const {store,workflows}=hub;
   store.memory.create({kind:'preference',title:'回答风格',content:'用户喜欢简洁的回答'},{confirmed:true});
-  workflows.createCompanion({name:'助手',provider:'codex',callTargets:[]},{id:'cx'});
-  const chat=store.newChat({provider:'codex',workspace});
+  workflows.createCompanion({name:'助手',provider:'codex',model:'test-model',callTargets:[]},{id:'cx'});
+  const chat=store.newChat({provider:'codex',workspace,options:{codex:{model:'test-model'}}});
   store.db.prepare('INSERT INTO chat_companion_memory VALUES(?,?,1,0)').run(chat.id,'cx');
   const dispatch=async text=>{const sent=await call('/chats/'+chat.id+'/dispatch','POST',{text});await until(()=>!workflows.runs.size,'run');return store.messageById(chat.id,sent.message.id);};
 
@@ -319,8 +319,8 @@ test('one-way @mentions: the companion gets only the message on its own desk, an
   const dataDir=mkdtempSync(join(tmpdir(),'hub-one-way-')),workspace=mkdtempSync(join(tmpdir(),'hub-one-way-ws-'));
   const hub=createHub({port:0,mobilePort:0,dataDir,registry,implementations});await hub.listen();t.after(()=>hub.close());
   const {store,workflows}=hub,room=store.group('评审室');
-  workflows.createCompanion({name:'评审',avatar:'🔍',provider:'codex'},{id:'rv'});workflows.addMember(room.id,'rv');
-  const chat=store.newChat({group_id:room.id,provider:'claude',workspace});store.updateChat(chat.id,{title:'标题里的背景 T3'});
+  workflows.createCompanion({name:'评审',avatar:'🔍',provider:'codex',model:'test-model'},{id:'rv'});workflows.addMember(room.id,'rv');
+  const chat=store.newChat({group_id:room.id,provider:'claude',workspace,options:{claude:{model:'test-model'}}});store.updateChat(chat.id,{title:'标题里的背景 T3'});
   store.message(chat.id,'user',null,'之前的背景 K9','complete');store.message(chat.id,'assistant','claude','对话模型的看法 M5','complete');
   const desk=table=>store.db.prepare(`SELECT * FROM ${table} WHERE companion_id='rv' AND chat_id=?`).get(chat.id);
   assert.equal(workflows.state().oneWay,true,'the page offers the switch only to a server that handles it');
@@ -398,10 +398,10 @@ test('exams: the model proposes, the user starts; seats answer blind and in para
   const base='http://127.0.0.1:'+hub.server.address().port;
   const call=async(path,method='GET',data)=>{const res=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Hub-Token':hub.token,Origin:base},body:data===undefined?undefined:JSON.stringify(data)});const json=await res.json();if(!res.ok)throw Object.assign(new Error(json.error),{status:res.status});return json;};
   const {store,workflows}=hub;
-  workflows.createCompanion({name:'解题人',avatar:'🛰',provider:'codex',access:'readonly'},{id:'sol'});
-  workflows.createCompanion({name:'推导者',avatar:'🐋',provider:'deepseek'},{id:'ds'});
+  workflows.createCompanion({name:'解题人',avatar:'🛰',provider:'codex',model:'test-model',access:'readonly'},{id:'sol'});
+  workflows.createCompanion({name:'推导者',avatar:'🐋',provider:'deepseek',model:'test-model',service:'deepseek-account'},{id:'ds'});
   await call('/context/preferences','PATCH',{revision:0,content:'偏好 PQ7X'});
-  const chat=store.newChat({provider:'claude',workspace});store.updateChat(chat.id,{title:'红队机密 TQ3X'});
+  const chat=store.newChat({provider:'claude',workspace,options:{claude:{model:'test-model'}}});store.updateChat(chat.id,{title:'红队机密 TQ3X'});
   store.message(chat.id,'user',null,'真值藏在 answers 里 KQ9X','complete');
   const turn=async text=>{const started=await hub.runner.start(chat.id,text,[]);await started.done;};
 
@@ -467,8 +467,8 @@ test('an empty desk reply shows the tool\'s reason on the run card, and desks ru
   const dataDir=mkdtempSync(join(tmpdir(),'hub-desk-notice-')),workspace=mkdtempSync(join(tmpdir(),'hub-desk-notice-ws-'));
   const hub=createHub({port:0,mobilePort:0,dataDir,registry,implementations});await hub.listen();t.after(()=>hub.close());
   const {store,workflows}=hub,room=store.group('科研');
-  workflows.createCompanion({name:'argon',provider:'antigravity',access:'workspace'},{id:'ag'});workflows.addMember(room.id,'ag');
-  const chat=store.newChat({group_id:room.id,provider:'codex',workspace});
+  workflows.createCompanion({name:'argon',provider:'antigravity',model:'test-model',access:'workspace'},{id:'ag'});workflows.addMember(room.id,'ag');
+  const chat=store.newChat({group_id:room.id,provider:'codex',workspace,options:{codex:{model:'test-model'}}});
   const sent=await workflows.dispatch(chat.id,{text:'@argon 写个脚本'});await until(()=>!workflows.runs.size,'run');
   const step=store.messageById(chat.id,sent.message.id).details.workflowRun.steps[0];
   assert.equal(step.status,'failed');assert.equal(step.error,'命令在无人值守的工位里被自动拒绝');assert.deepEqual(seen,[true]);
@@ -494,17 +494,17 @@ test('companions pick their tool\'s own 工作方式: every Claude mode, Codex �
     assert.equal(workflows.deskOptionsFor(workflows.companion(c.id)).fastMode,false);
   }
   assert.match(fields.claude[0].choices.find(c=>c.value==='acceptEdits').description,/Python/);
-  const codebuddy=workflows.createCompanion({name:'Kimi',provider:'codebuddy',options:{}},{id:'cb'});
+  const codebuddy=workflows.createCompanion({name:'Kimi',provider:'codebuddy',model:'test-model',options:{}},{id:'cb'});
   assert.equal(codebuddy.rawOptions.permissionMode,'');
   hub.runner.preferences.remember('codebuddy',{permissionMode:'bypassPermissions'});
   assert.equal(workflows.companion('cb').options.permissionMode,'bypassPermissions');
   assert.equal(workflows.companion('cb').rawOptions.permissionMode,'');
-  assert.deepEqual(workflows.createCompanion({name:'莉芙',provider:'claude',options:{permissionMode:'auto'}},{id:'cl'}).options,{permissionMode:'auto'});
+  assert.deepEqual(workflows.createCompanion({name:'莉芙',provider:'claude',model:'test-model',options:{permissionMode:'auto'}},{id:'cl'}).options,{permissionMode:'auto'});
   // An older companion has only a preset; reading it fills in the matching choices.
-  workflows.db.prepare('INSERT INTO companions VALUES(?,?,?,?)').run('old',JSON.stringify({name:'老伙伴',avatar:'·',role:'',persona:'',provider:'codex',model:'',effort:'',service:'',access:'readonly'}),'2026-01-01','2026-01-01');
+  workflows.db.prepare('INSERT INTO companions VALUES(?,?,?,?)').run('old',JSON.stringify({name:'老伙伴',avatar:'·',role:'',persona:'',provider:'codex',model:'test-model',effort:'',service:'',access:'readonly'}),'2026-01-01','2026-01-01');
   assert.deepEqual(workflows.companion('old').options,{mode:'chat',permissionMode:'read-only'});
   for(const id of ['cl','old'])workflows.addMember(room.id,id);
-  const chat=store.newChat({group_id:room.id,provider:'deepseek',workspace});
+  const chat=store.newChat({group_id:room.id,provider:'deepseek',workspace,options:{deepseek:{model:'test-model',provider:'deepseek-account'}}});
   await workflows.dispatch(chat.id,{text:'@莉芙 跑一下 python 脚本'});await until(()=>!workflows.runs.size,'claude run');
   await workflows.dispatch(chat.id,{text:'@老伙伴 看一下'});await until(()=>!workflows.runs.size,'codex run');
   assert.deepEqual(seen,[['claude','auto',null],['codex','ask','read-only']]);
@@ -532,9 +532,9 @@ test('while a companion works: others take @-requests alongside it, the chat mod
   const hub=createHub({port:0,mobilePort:0,dataDir,registry,implementations});
   await hub.listen();t.after(()=>{finishLong();return hub.close();});
   const {store,workflows,runner}=hub,room=store.group('并行室');workflows.deskPollMs=20;
-  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex'},{id:'a'});workflows.addMember(room.id,'a');
-  workflows.createCompanion({name:'乙',avatar:'🐙',provider:'codex'},{id:'b'});workflows.addMember(room.id,'b');
-  const chat=store.newChat({group_id:room.id,provider:'claude',workspace});
+  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex',model:'test-model'},{id:'a'});workflows.addMember(room.id,'a');
+  workflows.createCompanion({name:'乙',avatar:'🐙',provider:'codex',model:'test-model'},{id:'b'});workflows.addMember(room.id,'b');
+  const chat=store.newChat({group_id:room.id,provider:'claude',workspace,options:{claude:{model:'test-model'}}});
   const events=[],raw=workflows.broadcastRaw;workflows.broadcastRaw=(type,data)=>{events.push([type,data]);raw(type,data);};
   const working=id=>workflows.state().running.flatMap(run=>run.steps).filter(step=>step.companionId===id);
 
@@ -598,12 +598,12 @@ test('companion calls: the global switch and caller choose targets; calls run at
   const hub=createHub({port:0,mobilePort:0,dataDir,registry,implementations});await hub.listen();t.after(()=>hub.close());
   const {store,workflows,runner}=hub,room=store.group('调用室'),popups=[];workflows.deskPollMs=20;
   workflows.onFinished=info=>popups.push(info);
-  for(const [id,name] of [['a','甲'],['b','乙'],['c','丙']]){workflows.createCompanion({name,avatar:'🦉',provider:'codex'},{id});workflows.addMember(room.id,id);}
-  const chat=store.newChat({group_id:room.id,provider:'claude',workspace});
+  for(const [id,name] of [['a','甲'],['b','乙'],['c','丙']]){workflows.createCompanion({name,avatar:'🦉',provider:'codex',model:'test-model'},{id});workflows.addMember(room.id,id);}
+  const chat=store.newChat({group_id:room.id,provider:'claude',workspace,options:{claude:{model:'test-model'}}});
   const cards=()=>store.messages(chat.id).filter(m=>m.details?.workflowRun?.kind==='call').map(m=>m.details.workflowRun);
   const ask=async text=>{const started=await runner.start(chat.id,text);await started.done;await until(()=>!runner.active.has(chat.id)&&!workflows.runs.size,'turn and calls settle');return store.messageById(chat.id,started.assistant.id);};
 
-  const caller=workflows.createCompanion({name:'调用方',provider:'claude'},{id:'caller'});
+  const caller=workflows.createCompanion({name:'调用方',provider:'claude',model:'test-model'},{id:'caller'});
   store.setSetting('world.chatCompanions',{[chat.id]:caller.id});
   assert.equal(workflows.settings().companionCallsEnabled,true);
   assert.equal(workflows.callGrant(chat),null);
@@ -696,11 +696,11 @@ test('multi-mention turns block companion calls while preserving the attended na
   await hub.listen();
   const {store,workflows,runner}=hub,room=store.group('互调边界');
   for(const [id,name] of [['a','甲'],['b','乙'],['c','丙']]){
-    workflows.createCompanion({name,provider:'zcode'},{id});
+    workflows.createCompanion({name,provider:'zcode',model:'test-model'},{id});
     workflows.addMember(room.id,id);
   }
   workflows.saveSettings({companionCallMode:'auto'});
-  const chat=store.newChat({group_id:room.id,provider:'zcode',workspace:dataDir});
+  const chat=store.newChat({group_id:room.id,provider:'zcode',workspace:dataDir,options:{zcode:{model:'test-model'}}});
   const receipt=id=>store.messageById(chat.id,id);
   const settled=()=>!workflows.runs.size&&!runner.active.size;
   const dispatch=async text=>{
@@ -813,8 +813,8 @@ test('@主模型: only an explicit mention gives the conversation model a part; 
   const dataDir=mkdtempSync(join(tmpdir(),'hub-main-')),workspace=mkdtempSync(join(tmpdir(),'hub-main-ws-'));
   const hub=createHub({port:0,mobilePort:0,dataDir,registry,implementations});await hub.listen();t.after(()=>{finishLong();return hub.close();});
   const {store,workflows,runner}=hub,room=store.group('主模型室');workflows.deskPollMs=20;
-  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex'},{id:'a'});workflows.addMember(room.id,'a');
-  workflows.createCompanion({name:'乙',avatar:'Y',provider:'claude'},{id:'b'});workflows.addMember(room.id,'b');
+  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex',model:'test-model'},{id:'a'});workflows.addMember(room.id,'a');
+  workflows.createCompanion({name:'乙',avatar:'Y',provider:'claude',model:'test-model'},{id:'b'});workflows.addMember(room.id,'b');
   const chat=store.newChat({group_id:room.id,provider:'claude',workspace,options:{claude:{model:'sonnet'}}});
   store.setSetting('world.chatCompanions',{[chat.id]:'b'});
   const notices=[], broadcast=workflows.broadcastRaw;
@@ -928,7 +928,7 @@ test('global companions run concurrently across projects and snapshot the gear a
   workflows.updateCompanion('default_gemini',{model:'neon',effort:'xhigh'});
   const science=store.workbench.create({name:'科研',workspaces:[workspace]});
   const ai=store.workbench.create({name:'AI',workspaces:[workspace]});
-  const newChat=(project,title)=>store.newChat({project_id:project.id,project_bound:1,world_visible:0,provider:'codex',workspace,title});
+  const newChat=(project,title)=>store.newChat({project_id:project.id,project_bound:1,world_visible:0,provider:'codex',workspace,title,options:{codex:{model:'test-model'}}});
   const sciChat1=newChat(science,'推导一'),sciChat2=newChat(science,'推导二'),aiChat=newChat(ai,'AI日常');
 
   const d1=await workflows.dispatch(sciChat1.id,{text:'@Gemini 任务一'});
@@ -1005,9 +1005,9 @@ test('@companion dispatch and mounted workflow runs accept file & image attachme
 
   const {store,workflows}=hub;
   const room=store.group('AI房间');
-  workflows.createCompanion({name:'小克',avatar:'C',provider:'claude',access:'workspace'},{id:'c_claude',groupId:room.id});
-  workflows.createCompanion({name:'小码',avatar:'X',provider:'codex',access:'workspace'},{id:'c_codex',groupId:room.id});
-  const chat=store.newChat({group_id:room.id,provider:'deepseek',workspace});
+  workflows.createCompanion({name:'小克',avatar:'C',provider:'claude',model:'test-model',access:'workspace'},{id:'c_claude',groupId:room.id});
+  workflows.createCompanion({name:'小码',avatar:'X',provider:'codex',model:'test-model',access:'workspace'},{id:'c_codex',groupId:room.id});
+  const chat=store.newChat({group_id:room.id,provider:'deepseek',workspace,options:{deepseek:{model:'test-model',provider:'deepseek-account'}}});
 
   // Upload a 1x1 PNG image attachment + a Python source text attachment
   const png1x1='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

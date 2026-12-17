@@ -46,7 +46,7 @@ async function queueFixture(t) {
   const port = await hub.listen();
   assert.notEqual(port, 3210);
   const project = hub.store.workbench.create({ name: '等待队列验证', workspace: dir });
-  const chat = hub.store.newChat({ title: '等待队列验证', workspace: dir, provider: 'claude',
+  const chat = hub.store.newChat({options:{claude:{model:'fixture-model'}}, title: '等待队列验证', workspace: dir, provider: 'claude',
     project_id: project.id, project_bound: true, world_visible: false });
   await hub.runner.start(chat.id, '开始测试');
   const images = await Promise.all(['图一.png', '图二.png'].map(name => hub.attachments.upload({ name, data: png })));
@@ -232,7 +232,8 @@ for (const gesture of ['mouse', 'Space']) {
   });
 }
 
-test('Edge commits IME text once when another queue row changes during composition', edgeOptions, async t => {
+for (const missedStart of [false, true])
+test('Edge commits IME text once when another queue row changes during composition' + (missedStart ? ' without compositionstart' : ''), edgeOptions, async t => {
   const { browser, hub, chat, second } = await queueFixture(t);
   const { evaluate, wait, call, screenshot } = browser;
   await evaluate(`(() => {
@@ -241,6 +242,7 @@ test('Edge commits IME text once when another queue row changes during compositi
     editor.dispatchEvent(new Event('input'));
     editor.focus();
   })()`);
+  if (missedStart) await evaluate("window.addEventListener('compositionstart', e => e.stopImmediatePropagation(), {capture:true, once:true})");
   await call('Input.imeSetComposition', { text: 'nihao', selectionStart: 5, selectionEnd: 5 });
   await wait("composingEditor.value === 'nihao'");
   hub.store.queue.change(second, 'queued', { ...second.details, error: '隔离刷新' });

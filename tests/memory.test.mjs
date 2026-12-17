@@ -73,7 +73,7 @@ for(const provider of ['codex','claude','antigravity','deepseek'])test(provider+
   const s=new Store(':memory:'),calls=[];const runner=new Runner(s,registry,()=>{},{[provider]:async args=>{calls.push(args);const found=await args.contextTools.call('starport_memory_search',{kind:'preference'});args.memoryRead=found.items.length?await args.contextTools.call('starport_memory_read',{ids:[found.items[0].id],reason:'根据用户明确的语言偏好选择回答语言。'}):{items:[]};args.emit({type:'session',id:'native'});args.emit({type:'replace',text:'回答完成。'+trailer([{kind:'goal',title:'学习方向',content:'用户想长期学习数学。',evidence:'我想长期学习数学'}])});}});
   const expectedSession='native';
   try{
-    const chat=s.newChat({provider,workspace:process.cwd()}),pending=s.memory.create({...input,content:'do not send this pending memory'});const saved=s.memory.create(input,{confirmed:true});
+    const chat=s.newChat({options:{[provider]:{model:'fixture-model',...provider==='deepseek'?{provider:'fixture-service'}:{}}},provider,workspace:process.cwd()}),pending=s.memory.create({...input,content:'do not send this pending memory'});const saved=s.memory.create(input,{confirmed:true});
     await runner.start(chat.id,'我想长期学习数学');await until(()=>!runner.active.has(chat.id));assert.match(calls[0].memoryRead.items[0].content,/用户希望使用中文交流/);assert.doesNotMatch(calls[0].prompt,/用户希望使用中文交流|do not send/);
     assert.equal(s.lastAssistant(chat.id).content,'回答完成。');assert.equal(s.memory.list({view:'candidate'}).total,2);assert.equal(s.lastAssistant(chat.id).details.memory.ids[0],saved.id);
     await runner.start(chat.id,'继续');await until(()=>!runner.active.has(chat.id));assert.equal(calls[1].session,expectedSession);
@@ -97,7 +97,7 @@ test('confirming candidates keeps Antigravity native sessions without compaction
   runner.compactor.saveSettings({enabled:true,budgets:{antigravity:8},summarizers:[{provider:'deepseek',model:''}]});
   try{
     s.instructions.update(null,{revision:0,content:'全局固定偏好：直接给结论'});
-    const chat=s.newChat({provider:'antigravity',workspace:process.cwd()});
+    const chat=s.newChat({options:{antigravity:{model:'fixture-model'}},provider:'antigravity',workspace:process.cwd()});
     await runner.start(chat.id,'第一问：分析物理模型');await until(()=>!runner.active.has(chat.id));
     assert.equal(calls[0].session,undefined);
     assert.match(calls[0].prompt,/星港候选记忆约定/);
@@ -129,7 +129,7 @@ test('confirming candidates keeps Antigravity native sessions without compaction
 
 test('memory edits during an active task apply next turn without stopping it; failed replies produce no candidates',async()=>{
   const s=new Store(':memory:');let release,called=0;const wait=new Promise(resolve=>release=resolve),runner=new Runner(s,registry,()=>{},{codex:async({emit,prompt})=>{called++;emit({type:'context',context:{status:'ready',usedTokens:100,windowTokens:1000}});emit({type:'replace',text:'未完成'+trailer([{...input,evidence:'我希望用中文'}])});if(called===1)await wait;throw Error('failure');}});
-  try{const chat=s.newChat({workspace:process.cwd()}),row=s.memory.create(input,{confirmed:true});const initial=await runner.start(chat.id,'我希望用中文');await until(()=>called===1);s.memory.update(row.id,{revision:1,content:'变更后的偏好'});assert.equal(runner.state(chat.id).id,initial.id);assert.equal(runner.context(chat.id).usedTokens,100);release();await until(()=>!runner.active.has(chat.id));assert.equal(s.memory.list({view:'candidate'}).total,0);assert.equal(s.lastAssistant(chat.id).status,'error');}finally{release();await runner.close();s.close();}
+  try{const chat=s.newChat({options:{codex:{model:'fixture-model'}},workspace:process.cwd()}),row=s.memory.create(input,{confirmed:true});const initial=await runner.start(chat.id,'我希望用中文');await until(()=>called===1);s.memory.update(row.id,{revision:1,content:'变更后的偏好'});assert.equal(runner.state(chat.id).id,initial.id);assert.equal(runner.context(chat.id).usedTokens,100);release();await until(()=>!runner.active.has(chat.id));assert.equal(s.memory.list({view:'candidate'}).total,0);assert.equal(s.lastAssistant(chat.id).status,'error');}finally{release();await runner.close();s.close();}
 });
 
 test('memory API enforces origin/token, bounded inputs, revision conflicts and explicit confirmation',async()=>{
@@ -149,7 +149,7 @@ test('a preference delivered as guidance can become a candidate, while queued an
     setControl({inputMode:'steer',steer:async text=>{seen=text;return {delivery:'accepted'};}});await wait;
     emit({type:'replace',text:'收到。'+trailer([{...input,evidence:seen},{...input,content:'未送达的偏好',evidence:'这条草稿没有送达'}])});
   }});
-  try{const chat=s.newChat({workspace:process.cwd()});const run=await runner.start(chat.id,'初始任务');await until(()=>runner.state(chat.id)?.inputReady);await runner.guidance(chat.id,{text:'我希望以后用中文交流。',runId:run.id,clientId:'memory-guidance'});s.queue.add(chat.id,{text:'这条草稿没有送达',clientId:'unsent-draft'});s.queue.hold(chat.id,'test hold');release();await until(()=>!runner.active.has(chat.id));const items=s.memory.list({view:'candidate'}).items;assert.equal(items.length,1);assert.equal(items[0].evidence,seen);assert.equal(s.memory.epoch,0);}finally{release();await runner.close();s.close();}
+  try{const chat=s.newChat({options:{codex:{model:'fixture-model'}},workspace:process.cwd()});const run=await runner.start(chat.id,'初始任务');await until(()=>runner.state(chat.id)?.inputReady);await runner.guidance(chat.id,{text:'我希望以后用中文交流。',runId:run.id,clientId:'memory-guidance'});s.queue.add(chat.id,{text:'这条草稿没有送达',clientId:'unsent-draft'});s.queue.hold(chat.id,'test hold');release();await until(()=>!runner.active.has(chat.id));const items=s.memory.list({view:'candidate'}).items;assert.equal(items.length,1);assert.equal(items[0].evidence,seen);assert.equal(s.memory.epoch,0);}finally{release();await runner.close();s.close();}
 });
 
 test('metadata streaming remains invisible, regular Markdown is intact, and memory chrome is bilingual',()=>{

@@ -148,6 +148,7 @@ public/files.js
 public/gear-translations.js
 public/group-account.js
 public/group-window.css
+public/history-memory.js
 public/history-navigation.js
 public/hosting.js
 public/i18n.js
@@ -226,6 +227,8 @@ public/prompt-cache.js
 public/prompt-snippets.css
 public/prompt-snippets.js
 public/provider-catalog.js
+public/provider-setup.css
+public/provider-setup.js
 public/questions.js
 public/queue.js
 public/room-companions.js
@@ -1035,6 +1038,7 @@ scripts/release/public-snapshot.py
 scripts/release/smoke.mjs
 scripts/release/StarPort.iss
 scripts/release/unix-drill.sh
+scripts/release/windows-art.mjs
 scripts/release/windows-drill.ps1
 scripts/restart-hub.ps1
 scripts/restart-when-idle.mjs
@@ -1050,6 +1054,7 @@ scripts/windows-file-action.ps1
 scripts/windows/chrome.js
 scripts/windows/DesktopSession.cs
 scripts/windows/StarPort.cs
+scripts/windows/TaskbarPin.cs
 scripts/world_asset_cutout.py
 skill/harness-hub/agents/openai.yaml
 skill/harness-hub/scripts/open_hub.py
@@ -1154,6 +1159,8 @@ src/folders.mjs
 src/group-windows.mjs
 src/history-archives.mjs
 src/history-context.mjs
+src/history-memory-extract.mjs
+src/history-memory-scan.mjs
 src/history-worker.mjs
 src/history.mjs
 src/hosting.mjs
@@ -1217,8 +1224,11 @@ src/prompt-parts.mjs
 src/protocol-history.mjs
 src/provider-ids.mjs
 src/provider-preferences.mjs
+src/provider-setup-recipes.mjs
+src/provider-setup.mjs
 src/providers.mjs
 src/qr.mjs
+src/run-model.mjs
 src/runner.mjs
 src/sdk-usage.mjs
 src/server.mjs
@@ -1424,6 +1434,8 @@ tests/group-window.test.mjs
 tests/guidance-attachments.test.mjs
 tests/history-archives.test.mjs
 tests/history-context.test.mjs
+tests/history-memory-integration.test.mjs
+tests/history-memory-scan.test.mjs
 tests/history-picker-integration.test.mjs
 tests/history.test.mjs
 tests/i18n.test.mjs
@@ -1441,6 +1453,7 @@ tests/latex-selection-browser.test.mjs
 tests/latex-synctex-refine.test.mjs
 tests/latex-visual.test.mjs
 tests/latex.test.mjs
+tests/linux-release.test.mjs
 tests/live-patch.test.mjs
 tests/live-sync.test.mjs
 tests/local-history.test.mjs
@@ -1515,6 +1528,9 @@ tests/provider-discovery.test.mjs
 tests/provider-history-integration.test.mjs
 tests/provider-preferences-ui.test.mjs
 tests/provider-preferences.test.mjs
+tests/provider-setup-backend.test.mjs
+tests/provider-setup-browser.test.mjs
+tests/provider-setup-recipes.test.mjs
 tests/purge.test.mjs
 tests/qr.test.mjs
 tests/question-alerts.test.mjs
@@ -1544,6 +1560,7 @@ tests/subagents-ui-fixture.mjs
 tests/subagents.test.mjs
 tests/swarm-collab.test.mjs
 tests/swarm-worktree-safety.test.mjs
+tests/taskbar-welcome-browser.test.mjs
 tests/ui-fixture.mjs
 tests/ui-style-ratchet.test.mjs
 tests/usage-integration.test.mjs

@@ -1,4 +1,5 @@
 // Validation for companions, workflows and triggers, and the tool options a desk runs with.
+import { hasGearModel } from '../run-model.mjs';
 import { sanitizeBondPack } from '../../public/world/engine/bond-pack.js';
 import { PROVIDERS, providerDefinition, validateOptions } from '../providers.mjs';
 import { isCustomAcpProviderId, isProviderId } from '../provider-ids.mjs';
@@ -200,19 +201,23 @@ export function worldChatSettings(raw, gears, strict = false) {
   };
 }
 
-export function seatGearData(raw,companion){
+export function seatGearData(raw,companion,{allowUnselected=false}={}){
   if(raw===null)return null;
   if(!companion)throw fail('请先为席位选择伙伴');
   if(raw?.mode==='preset'){
     gearObject(raw,['mode','gearId']);
     const id=gearId(raw.gearId);
-    if(!companion.gears?.some(gear=>gear.id===id))throw fail('该伙伴没有这个档位');
+    const gear=companion.gears?.find(gear=>gear.id===id);
+    if(!gear)throw fail('该伙伴没有这个档位');
+    if(!allowUnselected&&!hasGearModel(gear,companion.provider))throw fail('请选择模型');
     return {mode:'preset',gearId:id};
   }
   if(raw?.mode==='adhoc'){
     gearObject(raw,['mode','provider','model','effort','service']);
     const provider=gearProvider(raw.provider,companion.provider),service=gearService(raw,provider);
-    return {mode:'adhoc',...(raw.provider?{provider}:{}),...gearFields(raw,provider),...(service?{service}:{})};
+    const tuning=gearFields(raw,provider);
+    if(!allowUnselected&&!hasGearModel({...tuning,service},provider))throw fail('请选择模型');
+    return {mode:'adhoc',...(raw.provider?{provider}:{}),...tuning,...(service?{service}:{})};
   }
   throw fail('席位档位无效');
 }
@@ -237,20 +242,29 @@ export function companionData(raw={},old=null,{allowLegacyGears=false}={}){
   if(avatarImage&&(!/^[\w.\-\u4e00-\u9fa5 ()]{1,160}\.(?:png|webp|jpe?g|gif)$/i.test(avatarImage)||avatarImage.includes('..')))throw fail('头像图片文件名无效');
   const tuning={model:text(next.model,200,'模型'),effort,service:gearService(next,fallbackProvider)};
   const previousGears=old?orderedCompanionGears(old):[];
-  const legacyImport=!old&&raw.gearVersion!==2;
+  const legacyImport=allowLegacyGears&&!old;
+  const legacyFormat=!old&&raw.gearVersion!==2;
   let gears;
   if(Object.hasOwn(raw,'gears')){
     gears=companionGears(raw.gears,fallbackProvider);
-    if(legacyImport){
+    if(legacyFormat&&(tuning.model||legacyImport)){
       if(gears.length>6)throw fail('常用档最多 6 个');
       gears=orderedCompanionGears({provider:fallbackProvider,...tuning,gears});
     }
   }else if(old){
     const [first,...rest]=previousGears;
     gears=first?[{id:first.id,name:first.name,provider:fallbackProvider,model:tuning.model,effort:tuning.effort,
-      ...(tuning.service?{service:tuning.service}:{})},...rest]:[];
+      ...(tuning.service?{service:tuning.service}:{})},...rest]:tuning.model?orderedCompanionGears({provider:fallbackProvider,...tuning}):[];
   }else{
-    gears=orderedCompanionGears({provider:fallbackProvider,...tuning});
+    gears=tuning.model||legacyImport?orderedCompanionGears({provider:fallbackProvider,...tuning}):[];
+  }
+  if(!legacyImport){
+    for(const gear of gears){
+      if(hasGearModel(gear,fallbackProvider))continue;
+      const previous=previousGears.find(item=>item.id===gear.id);
+      if(!previous||gear.model!==(previous.model||'')||gear.name!==previous.name||gear.provider!==previous.provider||
+        gear.effort!==previous.effort||(gear.service||'')!==(previous.service||''))throw fail('请选择模型');
+    }
   }
   const first=gears[0]||{provider:fallbackProvider,model:'',effort:'',service:''};
   const provider=first.provider;
@@ -267,7 +281,6 @@ export function companionData(raw={},old=null,{allowLegacyGears=false}={}){
   return {callTargets:callTargets===null?null:[...new Set(callTargets)],name:text(next.name,40,'名字',true),avatar:text(next.avatar,16,'头像')||'·',avatarImage,role:text(next.role,80,'角色'),persona:text(next.persona,4000,'性格'),
     provider,model:first.model,effort:first.effort,service:first.service||'',access,options,
     gearVersion:2,gears,...worldChatSettings(next,gears),
-    ...(old?.pendingDefaultGear&&!Object.hasOwn(raw,'gears')&&provider===old.provider?{pendingDefaultGear:true}:{}),
     bondPack:sanitizeBondPack(next.bondPack,{strict:Object.hasOwn(raw,'bondPack')}),...(old?.builtinKey?{builtinKey:old.builtinKey}:{})};
 }
 export function memberConfigData(raw={},fallback={},existingOverride=null){

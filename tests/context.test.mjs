@@ -38,7 +38,7 @@ test('Codex adapter forwards latest context and capacity independently of cumula
 });
 const registry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({}),record:()=>{}};
 test('context persists per native session, streams during execution, and invalidates on model, workspace, failure or reset',async()=>{
-  const store=new Store(':memory:'),chat=store.newChat({workspace:process.cwd()}),events=[];
+  const store=new Store(':memory:'),chat=store.newChat({options:{codex:{model:'fixture-model'}},workspace:process.cwd()}),events=[];
   let fail=false;
   const fake=async({provider,emit})=>{emit({type:'session',id:provider+'-native'});emit({type:'context',context:contextSample({usedTokens:provider==='codex'?300:900,windowTokens:1000,basis:'test'})});emit({type:'replace',text:'answer'});if(fail)throw new Error('failed');};
   const runner=new Runner(store,registry,(type,data)=>events.push({type,data}),{codex:fake,claude:fake});
@@ -47,10 +47,10 @@ test('context persists per native session, streams during execution, and invalid
     assert.equal(runner.context(chat.id).usedTokens,null);await run();
     assert.equal(runner.context(chat.id).percent,30);
     assert.equal(events.filter(e=>e.type==='message').at(-1).data.context.percent,30);
-    store.updateChat(chat.id,{provider:'claude'});assert.equal(runner.context(chat.id).usedTokens,null);await run();assert.equal(runner.context(chat.id).percent,90);
+    store.updateChat(chat.id,{provider:'claude',options:{...store.chat(chat.id).options,claude:{model:'fixture-model'}}});assert.equal(runner.context(chat.id).usedTokens,null);await run();assert.equal(runner.context(chat.id).percent,90);
     store.updateChat(chat.id,{provider:'codex'});assert.equal(runner.context(chat.id).percent,30);
     store.updateChat(chat.id,{options:{codex:{model:'changed'}}});assert.equal(runner.context(chat.id).usedTokens,null);
-    store.updateChat(chat.id,{options:{codex:{}}});assert.equal(runner.context(chat.id).percent,30);
+    store.updateChat(chat.id,{options:{codex:{model:'fixture-model'}}});assert.equal(runner.context(chat.id).percent,30);
     store.updateChat(chat.id,{workspace:resolve('tests')});assert.equal(runner.context(chat.id).usedTokens,null);
     store.updateChat(chat.id,{workspace:process.cwd()});assert.equal(runner.context(chat.id).percent,30);
     fail=true;await run();assert.equal(runner.context(chat.id).usedTokens,null);
@@ -61,7 +61,7 @@ test('context persists per native session, streams during execution, and invalid
 });
 
 test('a new native session discards the previous session usage before its first fresh report',async()=>{
-  const store=new Store(':memory:'),chat=store.newChat({workspace:process.cwd()});
+  const store=new Store(':memory:'),chat=store.newChat({options:{codex:{model:'fixture-model'}},workspace:process.cwd()});
   let turn=0,release,reached;
   const fake=async({emit})=>{
     emit({type:'session',id:++turn===1?'first-native':'replacement-native'});

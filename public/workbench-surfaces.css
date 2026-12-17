@@ -380,6 +380,39 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .history-destination label { font-size: 12px; margin: 0; white-space: nowrap; }
 .history-destination select, .history-destination input { flex: 1; min-width: 0; }
 .history-feedback { padding: 0 28px; font-size: 12px; }
+.history-memory { margin: 0 28px 8px; }
+.scan-actions, .scan-progress, .scan-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.scan-actions, .scan-progress { justify-content: space-between; }
+.history-dialog .scan-actions label, .history-dialog .scan-scope label {
+  display: flex; align-items: center; gap: 9px; margin: 0; font-size: 13px; cursor: pointer;
+}
+.history-dialog fieldset { border: 0; min-inline-size: 0; padding: 0; margin: 0; }
+.history-dialog .scan-settings { margin-top: 14px; font-size: 13px; }
+.scan-model { display: grid; align-items: start; grid-template-columns: 1fr 1.45fr 1fr; gap: 10px; margin-top: 8px; }
+.scan-model > *, .scan-filters > * { min-width: 0; }
+.scan-hint { margin: 8px 0 0; font-size: 12px; line-height: 1.65; }
+.scan-progress { font-size: 12px; line-height: 1.6; margin-top: 12px; }
+.scan-progress > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:root dialog.sp-dialog .scan-progress select { inline-size: min(180px, 100%); }
+#history-scan-dialog { width: min(700px, calc(100vw - 24px)); }
+#history-scan-dialog .history-body { padding: 6px 28px 14px; }
+#history-scan-dialog .dialog-footer { flex-wrap: wrap; align-items: center; }
+#history-scan-dialog .dialog-footer > span { margin-right: auto; font-size: 12px; }
+#history-scan-dialog .scan-progress { padding: 0 28px; flex: none; }
+#history-scan-dialog .scan-filters select { flex: 1; min-inline-size: 0; }
+.scan-list { margin-top: 10px; max-height: 29dvh; overflow: auto; border-block: 1px solid var(--line); }
+.scan-choice { padding: 10px 4px; overflow-wrap: anywhere; }
+.scan-choice small { display: block; margin-top: 3px; font-size: 11px; }
+.scan-choice:hover { background: color-mix(in srgb,var(--ink-link) 7%,transparent); }
+@media (max-width: 650px) {
+  .history-memory { margin: 14px 16px 8px; }
+  #history-scan-dialog .history-body, #history-scan-dialog .scan-progress { padding-inline: 16px; }
+  .scan-model { grid-template-columns: 1fr; gap: 6px; }
+  .scan-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scan-filters label { grid-column: 1 / -1; }
+  .history-memory > .scan-actions { align-items: flex-start; flex-direction: column; }
+  .scan-progress > span { flex-basis: 100%; }
+}
 .history-result:empty, .history-errors:empty { display: none; }
 .history-errors { max-height: 90px; overflow: auto; }
 .history-dialog .dialog-footer { padding-top: 16px; }

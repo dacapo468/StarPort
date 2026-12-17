@@ -8,10 +8,18 @@ import test from 'node:test';
 import { createHub } from '../src/server.mjs';
 import { withTx } from '../src/intimacy.mjs';
 import { createPluginTextAI } from '../src/plugin-text-ai.mjs';
-import { createWorldLightChat, LIGHT_CHAT_ACTIONS, parseLightChatReply } from '../src/world-light-chat.mjs';
+import { createWorldLightChat, LIGHT_CHAT_ACTIONS, parseLightChatReply, selectLightChatGear } from '../src/world-light-chat.mjs';
 import { localLightChat } from '../public/world/engine/light-chat-fallback.js';
 import { deepseekDesktopRuntime } from '../src/deepseek-desktop.mjs';
 import { completeDeepseekText } from '../scripts/deepseek-text-inference.cjs';
+
+test('light chat only uses gears with a selected model', () => {
+  const pending = { id: 'default', name: '默认档', provider: 'ollama', model: '' };
+  const selected = { id: 'chosen', name: '自选', provider: 'ollama', model: 'qwen3-mini' };
+  assert.equal(selectLightChatGear({ gears: [pending] }).gear, undefined);
+  assert.equal(selectLightChatGear({ gears: [pending, selected] }).gear, selected);
+  assert.equal(selectLightChatGear({ gears: [pending, selected], worldChatProfileId: pending.id }).gear, undefined);
+});
 
 test('local light chat matches explicit bilingual cues, varies short replies and respects boundaries', () => {
   const examples = [
@@ -95,14 +103,15 @@ test('DeepSeek uses the selected LLM route with an empty tool catalog and reject
       yield { type: 'finish', reason: { kind: 'stop' } };
     }
   };
-  const input = { automatic: true, systemPrompt: '短句', prompt: '坐会儿？' };
+  const input = { automatic: true, model: 'deepseek-flash', systemPrompt: '短句', prompt: '坐会儿？' };
   const selection = { provider: 'deepseek-account', model: 'deepseek-pro' };
-  const run = fields => completeDeepseekText(llm, selection.provider, selection, { ...input, ...fields });
+  const run = fields => completeDeepseekText(llm, selection.provider, { ...input, ...fields });
   assert.deepEqual(await run(), { text: '过来坐。', model: 'deepseek-flash', effort: 'off' });
   assert.deepEqual(calls[0], { provider: 'deepseek-account', model: 'deepseek-flash', system: '短句',
     messages: [{ role: 'user', content: [{ type: 'text', text: '坐会儿？' }] }],
     tools: [], maxTokens: 160, reasoningEffort: 'off' });
-  assert.equal((await run({ automatic: false, effort: 'high' })).model, 'deepseek-pro');
+  assert.equal((await run({ automatic: false, model: 'deepseek-pro', effort: 'high' })).model, 'deepseek-pro');
+  assert.equal(await run({model:''}), null);
   toolResponse = true;
   assert.equal(await run(), null);
 });
@@ -145,7 +154,8 @@ test('installed DeepSeek Desktop LLM emits a tool-free wire request via the nati
     ]));
     const ai = createPluginTextAI({ root: dataDir, dataDir, registry: { resolve: () => desktopRuntime },
       env: { DSH_HOME: dataDir, STARPORT_DSH_FIXTURE_KEY: 'loopback-test-key', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });
-    const input = { provider: 'deepseek', automatic: true, systemPrompt: '短句。', prompt: '来聊聊。' };
+    const input = { provider: 'deepseek', service: 'deepseek-official', model: 'deepseek-v4-flash',
+      automatic: true, systemPrompt: '短句。', prompt: '来聊聊。' };
     const result = await ai.run(input);
     assert.equal(result?.text, '在呢。');
     assert.equal(result.model, 'deepseek-v4-flash');
@@ -210,7 +220,7 @@ test('HTTP light chat uses no agent, keeps short client-session memory and prese
   const gears = [
     { id: 'work', name: '工作档', provider: 'codex', model: 'gpt-5.5', effort: 'high' },
     { id: 'quick', name: 'Mini', provider: 'ollama', model: 'qwen3-mini', effort: 'on' },
-    { id: 'catalog', name: '本地', provider: 'ollama', model: '', effort: 'on' }
+    { id: 'catalog', name: '本地', provider: 'ollama', model: 'qwen3:32b', effort: 'on' }
   ];
   const role = await request('/api/companions', { groupId: room.id, name: '妮妮', gearVersion: 2, gears,
     persona: 'private work persona', bondPack: { schemaVersion: 1, personality: 'tsundere' } }, 'POST', 201);
@@ -293,7 +303,7 @@ test('HTTP light chat uses no agent, keeps short client-session memory and prese
   await patch({ worldChatProfileId: 'catalog', worldChatEffort: '' });
   assert.equal((await chat('缺省模型')).model, 'qwen3:32b');
   await patch({ gears: [gears[2]], worldChatProfileId: '' });
-  assert.equal((await chat('自动找轻量模型')).model, 'qwen3-mini:4b');
+  assert.equal((await chat('使用已选模型')).model, 'qwen3:32b');
   reply = { content: '模型说要调用工具', tool_calls: [{ function: { name: 'Read' } }] };
   assert.equal((await chat('只接收文字')).source, 'local');
   unavailable = true;
@@ -318,7 +328,7 @@ test('HTTP light chat uses no agent, keeps short client-session memory and prese
 test('timeout, disconnect and formal takeover cancel inference without accepting late replies', async () => {
   let mode = 'late', busy = false, receipts = 0;
   const jobs = [];
-  const companion = { id: 'role', name: '测试', gears: [{ id: 'default', provider: 'ollama' }] };
+  const companion = { id: 'role', name: '测试', gears: [{ id: 'default', provider: 'ollama', model: 'qwen-mini' }] };
   const service = createWorldLightChat({
     workflows: { companion: () => companion },
     intimacy: {
@@ -430,9 +440,9 @@ test('formal HTTP runs and live collaboration desks block light chat across conv
   const origin = 'http://127.0.0.1:' + await hub.listen();
   const { store, workflows } = hub;
   const lounge = store.group('客厅'), office = store.group('书房');
-  const chat = store.newChat({ group_id: office.id, provider: 'codex', workspace: dataDir });
+  const chat = store.newChat({ group_id: office.id, provider: 'codex', workspace: dataDir, options: { codex: { model: 'test-model' } } });
   const companion = (id, name) => workflows.createCompanion({ name, gearVersion: 2, gears: [
-    { id: 'formal', name: '工作', provider: 'codex' }, { id: 'quick', name: 'Mini', provider: 'ollama', model: 'qwen-mini' }
+    { id: 'formal', name: '工作', provider: 'codex', model: 'test-model' }, { id: 'quick', name: 'Mini', provider: 'ollama', model: 'qwen-mini' }
   ] }, { id }).id;
   const erwin = companion('erwin', '主脑'), levi = companion('levi', '执行');
   async function post(path, data, status = 200) {

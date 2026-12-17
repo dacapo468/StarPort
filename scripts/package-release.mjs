@@ -169,11 +169,15 @@ async function windowsInstaller(app, output) {
     process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'Inno Setup 6', 'ISCC.exe'),
     process.env['ProgramFiles(x86)'] && join(process.env['ProgramFiles(x86)'], 'Inno Setup 6', 'ISCC.exe')];
   const compiler = candidates.find(path => path && existsSync(path));
-  if (!compiler) throw Error('Inno Setup 6 is required. Set STARPORT_ISCC or use --payload-only for the Windows ZIP.');
+  if (!compiler) throw Error('Inno Setup 6.7.3 is required. Set STARPORT_ISCC or use --payload-only for the Windows ZIP.');
   const chinese = await input(join(downloads, 'innosetup', 'ChineseSimplified.isl'),
     'https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl',
     'sha256', '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278', 'hex');
-  command(compiler, [`/DAppVersion=${version}`, `/DPayload=${app}`, `/DChineseMessages=${chinese}`, `/O${dirname(output)}`,
+  const { renderWizard, maxInstallDirLength } = await import('./release/windows-art.mjs');
+  await renderWizard(dirname(output));
+  const dirLimit = maxInstallDirLength(readdirSync(app, { recursive: true }));
+  command(compiler, [`/DAppVersion=${version}`, `/DPayload=${app}`, `/DMaxDirLength=${dirLimit}`,
+    `/DChineseMessages=${chinese}`, `/DArtwork=${dirname(output)}`, `/O${dirname(output)}`,
     `/F${basename(output, '.exe')}`, join(root, 'scripts', 'release', 'StarPort.iss')]);
 }
 

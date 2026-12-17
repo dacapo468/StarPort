@@ -51,7 +51,7 @@ test('composer controls in isolated Edge', { skip: !existsSync(edge), timeout: 1
     gears: Array.from({ length: count }, (_, index) => ({
       id: index === 0 ? 'primary' : 'gear-' + index,
       name: index === 0 ? 'A very long gear name' : 'Review ' + index,
-      provider, model: 'fixture-model-' + provider
+      provider, model: 'fixture-model-' + provider, ...(provider === 'deepseek' ? {service:'fixture-service'} : {})
     }))
   }, { id });
   const lead = makePerson('comp_lead', long, 'codex', 'chatgpt.png');

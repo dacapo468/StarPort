@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-case "${1:-}" in ''|--purge) ;; *) printf '%s\n' 'Usage: uninstall.sh [--purge]' >&2; exit 1;; esac
+case "$#:${1:-}" in 0:|1:--purge) ;; *) printf '%s\n' 'Usage: uninstall.sh [--purge]' >&2; exit 1;; esac
 prefix="$HOME/.local/opt"
 target="$prefix/starport"
 if [ ! -d "$target" ]; then
@@ -16,12 +16,23 @@ app="$target/app"
 release=
 if [ -L "$target" ]; then
     release=$(readlink "$target")
-    case "$release" in "$prefix"/.starport-release.*) ;; *) printf '%s\n' 'Unexpected Starport installation link.' >&2; exit 1;; esac
+    case "$release" in
+        "$prefix"/.starport-release.??????) ;;
+        *) printf '%s\n' 'Unexpected Starport installation link.' >&2; exit 1 ;;
+    esac
+    case "${release#"$prefix"/}" in */*) exit 1 ;; esac
+    test ! -L "$release"
 fi
 operation=stop
 if [ "${1:-}" = --purge ]; then operation=purge; fi
 "$app/runtime/node" "$app/scripts/package-control.mjs" "$operation"
-data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-rm -f -- "$HOME/.local/bin/starport" "$data_home/applications/starport.desktop" "$data_home/icons/hicolor/512x512/apps/starport.png"
+for name in desktop menu command icon; do
+    record="$target/integrations/$name"
+    [ -f "$record.path" ] && [ -f "$record.entry" ] || continue
+    path=$(cat -- "$record.path")
+    if [ -f "$path" ] && [ ! -L "$path" ] && cmp -s -- "$path" "$record.entry"; then
+        rm -f -- "$path"
+    fi
+done
 rm -rf -- "$target"
 if [ -n "$release" ]; then rm -rf -- "$release"; fi

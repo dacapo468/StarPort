@@ -70,7 +70,7 @@ test('the branch route opens a new chat whose first turn carries the copied hist
   const hub=createHub({port:0,dataDir,registry,implementations});await hub.listen();t.after(()=>hub.close());
   const base='http://127.0.0.1:'+hub.server.address().port;
   const call=async(path,method='GET',data)=>{const res=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Hub-Token':hub.token,Origin:base},body:data===undefined?undefined:JSON.stringify(data)});const json=await res.json();if(!res.ok)throw Object.assign(new Error(json.error),{status:res.status});return json;};
-  const {store,runner}=hub,chat=store.newChat({provider:'codex',workspace,title:'原对话'});
+  const {store,runner}=hub,chat=store.newChat({provider:'codex',workspace,title:'原对话',options:{codex:{model:'fixture-model'}}});
   const ask=async(chatId,text)=>{await call('/chats/'+chatId+'/messages','POST',{text});await runner.active.get(chatId)?.done;};
   await ask(chat.id,'甲问题');await ask(chat.id,'乙问题');
   const first=store.messages(chat.id).find(m=>m.role==='assistant');

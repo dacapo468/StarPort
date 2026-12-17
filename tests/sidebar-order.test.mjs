@@ -170,7 +170,7 @@ test('HTTP activity changes sidebar order in state and background live status, t
   };
   const post=(path,data)=>fetch(base+'/api'+path,{method:'POST',headers,body:JSON.stringify(data)});
   const room=hub.store.group('activity');
-  const [a,b,c]=['a','b','c'].map(title=>hub.store.newChat({group_id:room.id,title,workspace:process.cwd()}));
+  const [a,b,c]=['a','b','c'].map(title=>hub.store.newChat({group_id:room.id,title,workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}));
   const ranks=rows=>[a,b,c].map(({id})=>rows.find(row=>row.id===id).sort_order);
   assert.equal((await post('/chats/'+a.id+'/move',{before:b.id})).status,200);
   assert.equal((await post('/chats/'+c.id+'/move',{before:null})).status,200);

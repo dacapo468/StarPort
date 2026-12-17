@@ -283,7 +283,15 @@
       editor.replaceChildren(...[
         floating ? heading() : null, back, picker.node, errorNotice,
         el('button', { type: 'button', class: 'secondary-button small-action collab-gear-apply',
-          text: tr('应用'), onclick: () => selectGear({ mode: 'adhoc', ...picker.value() }) })
+          text: tr('应用'), onclick: () => {
+            const tuning = picker.value();
+            if (!globalThis.StarportUI.hasModel(tuning)) {
+              errorNotice.textContent = tr(tuning.model ? '请选择模型服务' : '请选择模型');
+              errorNotice.hidden = false;
+              return;
+            }
+            return selectGear({ mode: 'adhoc', ...tuning });
+          } })
       ].filter(Boolean));
       if (inlineEditor?.editor === editor) {
         inlineEditor.tuning = initial;
@@ -296,7 +304,7 @@
       temporaryPicker = null;
       const option = (name, tuning, current, choose, temporary = false) => {
         const summary = tuning ? [
-          providerLabel(tuning), tuning.model || tr('默认模型'), tuning.effort && tr('思考 {effort}', { effort: effortName(tuning.effort) })
+          providerLabel(tuning), tuning.model || tr('请选择模型'), tuning.effort && tr('思考 {effort}', { effort: effortName(tuning.effort) })
         ].filter(Boolean).join(' · ') : tr('选择厂商与模型');
         return el('button', {
           type: 'button', class: 'collab-gear-option' + (temporary ? ' temporary' : ''), 'aria-pressed': String(current), onclick: choose

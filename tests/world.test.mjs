@@ -22,6 +22,9 @@ import { CHAT_STATUS_ORDER, CHAT_STATUS_LABELS, resolveWorldChatStatus,
   isFileEditActivityItem, messageHasFileEdit, patchHasFileEdit, stableCompanionIdentity } from '../public/world/catalog.js';
 import { resolvePersonality } from '../public/world/engine/bond-pack.js';
 
+const selectedOptions = provider => ({ [provider]: { model: 'test-model',
+  ...(provider === 'deepseek' ? { provider: 'deepseek-account' } : {}) } });
+
 test('world entry, immersion and TeX navigation do not request page fullscreen or lock Escape', () => {
   for (const path of ['world-dock.js', 'world/main.js', 'latex/main.js']) {
     const source = readFileSync(new URL('../public/' + path, import.meta.url), 'utf8');
@@ -226,7 +229,7 @@ test('projects supply multiple working folders and history resolves renamed conv
   })).json();
   assert.deepEqual(project.workspaces, [dirA, dirB]);
   const create = (provider, title, workspaces) => fetch(`${base}/workbench/chats`, {
-    method: 'POST', headers, body: JSON.stringify({ project_id: project.id, provider, title,
+    method: 'POST', headers, body: JSON.stringify({ project_id: project.id, provider, title, options: selectedOptions(provider),
       ...(workspaces ? { follow_project: false, workspaces } : {}) }),
   }).then(r => r.json());
   const c1 = await create('claude', '哈密顿量推导');
@@ -263,7 +266,7 @@ test('projects supply multiple working folders and history resolves renamed conv
   assert.match(lastReply3.content, /能垒正比于 L/, 'reads sibling chat across different project working folder');
 
   // Switch the first conversation's provider.
-  await fetch(`${base}/chats/${c1.id}`, { method: 'PATCH', headers, body: JSON.stringify({ provider: 'deepseek' }) });
+  await fetch(`${base}/chats/${c1.id}`, { method: 'PATCH', headers, body: JSON.stringify({ provider: 'deepseek', options: selectedOptions('deepseek').deepseek }) });
   await fetch(`${base}/chats/${c1.id}/messages`, { method: 'POST', headers, body: JSON.stringify({ text: '继续算有限温修正' }) });
   while (hub.runner.active.has(c1.id)) await new Promise(r => setTimeout(r, 20));
   const snap1 = await (await fetch(`${base}/chats/${c1.id}`, { headers })).json();
@@ -445,6 +448,7 @@ test('the nine-companion VRM pack seeds vendor defaults, then supports activatio
       ['Qwen', 'qwen', '', 'qwen.png'],
       ['Grok', 'grok', '', 'grok.png'],
       ['MiniMax', 'mcode', '', 'minimax.png'],
+      ['Hunyuan', 'codebuddy', '', 'hunyuan.png'],
     ]
   );
   const builtinFaceRes = await fetch(base + '/api/world/companion-avatar?name=chatgpt.png', { headers });
@@ -463,7 +467,7 @@ test('the nine-companion VRM pack seeds vendor defaults, then supports activatio
   // 2. Complete first chat with Claude and Kimi -> activates ONLY claude & kimi!
   for (const prov of ['claude', 'kimi']) {
     const chat = await (await fetch(base + (prov === 'claude' ? '/api/workbench/chats' : '/api/chats'), {
-      method: 'POST', headers, body: JSON.stringify({ provider: prov, workspace: dataDir }),
+      method: 'POST', headers, body: JSON.stringify({ provider: prov, workspace: dataDir, options: selectedOptions(prov) }),
     })).json();
     await fetch(`${base}/api/chats/${chat.id}/messages`, {
       method: 'POST', headers, body: JSON.stringify({ text: '你好' }),
@@ -511,9 +515,9 @@ test('the nine-companion VRM pack seeds vendor defaults, then supports activatio
 
   // Deleted default companion does NOT resurrect automatically on normal GET, only when /seed is requested
   const metaAfterDel = await (await fetch(base + '/api/world/companions', { headers })).json();
-  assert.equal(metaAfterDel.companions.length, 8);
+  assert.equal(metaAfterDel.companions.length, DEFAULT_COMPANION_SPECS.length - 1);
   const reseeded = await (await fetch(base + '/api/world/companions/seed', { method: 'POST', headers, body: '{}' })).json();
-  assert.equal(reseeded.companions.length, 9);
+  assert.equal(reseeded.companions.length, DEFAULT_COMPANION_SPECS.length);
 });
 
 test('file-read & file-write detection and live /api/world/state work snapshot', async t => {
@@ -607,7 +611,7 @@ test('file-read & file-write detection and live /api/world/state work snapshot',
   const base = `http://127.0.0.1:${port}`;
   const headers = { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json' };
   const chat = await (await fetch(base + '/api/chats', {
-    method: 'POST', headers, body: JSON.stringify({ provider: 'claude' }),
+    method: 'POST', headers, body: JSON.stringify({ provider: 'claude', options: selectedOptions('claude') }),
   })).json();
   await fetch(`${base}/api/chats/${chat.id}/messages`, {
     method: 'POST', headers, body: JSON.stringify({ text: '请修改 README.md' }),
@@ -807,7 +811,7 @@ test('single-scene layout, roster and global companion settings persist through 
   await fetch(base + '/api/world/companions', { headers });
   for (const prov of ['claude', 'deepseek', 'grok']) {
     const chat = await (await fetch(base + '/api/chats', {
-      method: 'POST', headers, body: JSON.stringify({ provider: prov }),
+      method: 'POST', headers, body: JSON.stringify({ provider: prov, options: selectedOptions(prov) }),
     })).json();
     await fetch(`${base}/api/chats/${chat.id}/messages`, {
       method: 'POST', headers, body: JSON.stringify({ text: 'hi' }),
@@ -923,13 +927,19 @@ test('provider connection, portrait uploads, placement and live work share the s
   })).json();
   const connected = ['antigravity', 'codex', 'claude', 'codebuddy', 'mcode'];
   const initial = await sync(connected);
+  assert.ok(initial.companions.every(companion => companion.gears.length === 0));
+  hub.store.db.prepare("UPDATE companions SET data=json_set(data,'$.pendingDefaultGear',json('true')) WHERE id=?")
+    .run('default_gemini');
+  await fetch(base + '/api/state', { headers });
+  await sync(connected);
+  assert.deepEqual(hub.workflows.companion('default_gemini').gears, []);
   assert.deepEqual(initial.activatedProviders, []);
   assert.deepEqual(initial.sceneResidents, []);
   assert.deepEqual(initial.companions.map(c => c.builtinKey), DEFAULT_COMPANION_SPECS.map(spec => spec.id),
     'MiniMax contributes the fourth default VRM required to seed the pack');
   for (const provider of connected) {
     const chat = await (await fetch(base + '/api/chats', {
-      method: 'POST', headers, body: JSON.stringify({ provider }),
+      method: 'POST', headers, body: JSON.stringify({ provider, options: selectedOptions(provider) }),
     })).json();
     const reply = await hub.runner.start(chat.id, 'Hello');
     await reply.done;
@@ -986,10 +996,11 @@ test('provider connection, portrait uploads, placement and live work share the s
   assert.equal(roomState2.layout.residents.find(r => r.companionId === 'default_gemini').mode, 'stroll');
 
   // 5. Chat <-> Companion binding reports companionId in live activeWork snapshot
+  hub.workflows.updateCompanion('default_gemini', { model: 'test-model' });
   const chat = await (await fetch(base + '/api/chats', {
     method: 'POST',
     headers,
-    body: JSON.stringify({ provider: 'antigravity', companionId: 'default_gemini' }),
+    body: JSON.stringify({ provider: 'antigravity', companionId: 'default_gemini', options: selectedOptions('antigravity') }),
   })).json();
   await fetch(base + '/api/world/chat-companion', {
     method: 'POST',
@@ -1093,7 +1104,7 @@ test('Little Planet defaults initialize chat folders and later edits stay indepe
   const promoted = await planetFolder('PATCH', { primary: dirB });
   sameList(promoted.folders, [dirB, dirA]);
   const chat1 = await (await fetch(`${base}/api/chats`, {
-    method:'POST', headers, body:JSON.stringify({ provider:'codex', workspaces:promoted.folders }),
+    method:'POST', headers, body:JSON.stringify({ provider:'codex', workspaces:promoted.folders, options:selectedOptions('codex') }),
   })).json();
   assert.equal(chat1.workspace.toLowerCase(), dirB.toLowerCase());
   sameList(chat1.workspaces, [dirB, dirA]);
@@ -1185,7 +1196,7 @@ test('the scene places only activated companions and persists manual ordering', 
   const base = `http://127.0.0.1:${port}`;
   const headers = { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json' };
   for (const provider of ['codebuddy', 'codex', 'claude']) {
-    const chat = hub.store.newChat({ provider, workspace: dataDir });
+    const chat = hub.store.newChat({ provider, workspace: dataDir, options: selectedOptions(provider) });
     await (await hub.runner.start(chat.id, 'Hello')).done;
   }
 
@@ -1931,7 +1942,7 @@ test('queue steer, edit and delete support screenshot attachments and tool trace
   const chat = await (await fetch(`${base}/api/chats`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ provider: 'claude', workspace: process.cwd() }),
+    body: JSON.stringify({ provider: 'claude', workspace: process.cwd(), options: selectedOptions('claude') }),
   })).json();
 
   await fetch(`${base}/api/chats/${chat.id}/messages`, {
@@ -2133,7 +2144,7 @@ async function activationFixture(t, dataDir, implementation) {
     assert.ok(response.ok, await response.clone().text());
     return response.json();
   };
-  const chat = (provider, group_id = null) => hub.store.newChat({ provider, workspace: dataDir, group_id });
+  const chat = (provider, group_id = null) => hub.store.newChat({ provider, workspace: dataDir, group_id, options: selectedOptions(provider) });
   const send = async (provider, text = 'hello', metadata = {}, groupId) =>
     (await hub.runner.start(chat(provider, groupId).id, text, [], metadata)).done;
   const state = (id = 'default') => call('world/state?roomId=' + id);
@@ -2181,15 +2192,18 @@ test('only successful human turns welcome companions, including final-answer-onl
   const imported = chat('grok');
   hub.store.db.prepare('INSERT INTO history_imports VALUES(?,?,?,?)').run('grok', 'import-1', imported.id, imported.created);
   hub.store.message(imported.id, 'assistant', 'grok', 'from history');
+  const verified = [];
+  hub.runner.registry.record = (id, ok) => { if (ok) verified.push(id); };
   await send('claude', 'fail-turn');
   await send('codex', 'blank-turn');
+  assert.deepEqual(verified, [], 'failed and empty replies must not verify a connection');
   const aborting = chat('deepseek');
   const entered = new Promise(resolve => { arrived = resolve; });
   const reply = await hub.runner.start(aborting.id, 'abort-turn');
   await Promise.race([entered, reply.done.then(() => assert.fail('Abort fixture did not start'))]);
   await hub.runner.stop(aborting.id);
   await reply.done;
-  const desk = hub.workflows.newDesk(chat('kimi'), { provider: 'kimi', title: 'Maintenance', options: {}, meta: { compaction: true } });
+  const desk = hub.workflows.newDesk(chat('kimi'), { provider: 'kimi', title: 'Maintenance', options: { model: 'test-model' }, meta: { compaction: true } });
   await (await hub.runner.start(desk.id, 'summarize', [], { desk: true, background: true, bare: true })).done;
   await send('qwen', 'system job', { systemTurn: true });
   await send('zcode', 'background job', { background: true });
@@ -2203,6 +2217,7 @@ test('only successful human turns welcome companions, including final-answer-onl
   assert.ok(factoryOrder.includes('default_codebuddy') && factoryOrder.length === 10 && !factoryOrder.includes('default_ollama'));
   for (const { provider, id, avatarImage } of specs) {
     await send(provider, 'hello');
+    assert.equal(verified.at(-1), provider);
     expected.push(id);
     assert.deepEqual(await roster(), expected);
     assert.equal(hub.workflows.companion(id).avatarImage, avatarImage);
@@ -2218,6 +2233,32 @@ test('only successful human turns welcome companions, including final-answer-onl
   await call('world/companions/sync-connected', 'POST', { providers: ['claude', 'mcode'] });
   assert.deepEqual(await roster(), expected.filter(id => !['default_claude', 'default_minimax'].includes(id)));
   assert.equal(hub.workflows.companion('default_minimax'), null);
+});
+
+test('an existing default pack adds only Hunyuan and respects prior deletion', async t => {
+  const id = 'default_codebuddy';
+  for (const deleted of [false, true]) await t.test(deleted ? 'deleted' : 'missing', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'starport-hunyuan-upgrade-'));
+    const old = new Store(join(dir, 'hub.sqlite'));
+    old.setSetting('world.defaultCompanionsSeeded', true);
+    if (deleted) old.setSetting('world.deletedDefaultCompanions', [id]);
+    old.close();
+    const { hub, call, send, roster } = await activationFixture(t, dir, async ({ emit }) => {
+      emit({ type: 'replace', text: 'Hello from Hunyuan' });
+    });
+    const expected = deleted ? [] : [id];
+    await hub.plugins.queue;
+    assert.deepEqual(hub.workflows.workbenchOrder(), expected);
+    assert.deepEqual((await call('world/companions')).companions.map(c => c.id), expected);
+    assert.deepEqual(await roster(), []);
+    if (deleted) return;
+    const companion = hub.workflows.companion(id);
+    assert.equal(companion.name, 'Hunyuan');
+    assert.deepEqual(companion.gears, []);
+    await send('codebuddy');
+    assert.deepEqual(await roster(), [id]);
+    assert.deepEqual(hub.workflows.companion(id).gears, []);
+  });
 });
 
 test('MiniMax is restored by default seeding and appears after activation', async t => {
@@ -2269,9 +2310,10 @@ test('bound and @ replies activate the exact companion across vendors and respec
   });
   await call('world/companions/seed', 'POST', {});
   const one = await call('companions', 'POST', { name: 'One', provider: 'claude', gearVersion: 2, gears: [
-    { id: 'native', name: 'Native', provider: 'claude' }, { id: 'second', name: 'Second', provider: 'codex' },
+    { id: 'native', name: 'Native', provider: 'claude', model: 'test-model' },
+    { id: 'second', name: 'Second', provider: 'codex', model: 'test-model' },
   ] });
-  const two = await call('companions', 'POST', { name: 'Two', provider: 'claude' });
+  const two = await call('companions', 'POST', { name: 'Two', provider: 'claude', model: 'test-model' });
   const bound = chat('codex');
   await call('world/chat-companion', 'POST', { chatId: bound.id, companionId: one.id });
   await (await hub.runner.start(bound.id, 'hello', [], {companionId:one.id,gearId:'second'})).done;
@@ -2323,7 +2365,7 @@ test('old activation settings, complete replies and saved placements survive mig
 test('Ollama conversations activate only an explicitly selected companion', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'starport-ollama-provider-'));
   const { hub, call, send, roster } = await activationFixture(t, dir, async ({ emit }) => emit({ type: 'replace', text: 'OK' }));
-  const local = hub.store.newChat({ provider: 'ollama', workspace: dir });
+  const local = hub.store.newChat({ provider: 'ollama', workspace: dir, options: selectedOptions('ollama') });
   await (await hub.runner.start(local.id, 'hello')).done;
   const reply = hub.store.messages(local.id).at(-1);
   assert.equal(reply.status, 'complete');
@@ -2333,7 +2375,7 @@ test('Ollama conversations activate only an explicitly selected companion', asyn
   await call('world/companions/seed', 'POST', {});
   assert.equal(hub.workflows.companion('default_ollama'), null);
   assert.deepEqual(await roster(), []);
-  const qwen = await call('companions', 'POST', { name: 'Qwen Local', provider: 'ollama' });
+  const qwen = await call('companions', 'POST', { name: 'Qwen Local', provider: 'ollama', model: 'test-model' });
   await send('ollama', 'hello', { companionId: qwen.id });
   assert.deepEqual(await roster(), [qwen.id]);
 });

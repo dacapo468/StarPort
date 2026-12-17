@@ -209,7 +209,7 @@ async function runWorker(id, launch, workingDirectory) {
 
 export async function readSdkUsage(id, runtime, cwd, root, options = {}) {
   if (!Object.hasOwn(loadSdk, id)) return { status: 'unavailable', reason: '该工具未提供额度查询' };
-  if (!runtime) return { status: 'unavailable', reason: '未找到原工具，请先在连接与数据中配置' };
+  if (!runtime) return { status: 'unavailable', reason: '未找到原工具，请先在AI接入中配置' };
   let workingDirectory;
   try {
     const launch = await configuredLaunch(runtime);

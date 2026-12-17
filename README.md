@@ -6,7 +6,7 @@
 
 **All your AI, under one roof.**
 
-An open-source, local-first desktop workspace that unifies AI coding CLIs, cross-vendor collaboration architectures, and a cozy virtual world for your AI companions.
+An open-source, local-first desktop workspace where AI companions from different coding CLIs share context, work together, and come home to Little Planet.
 
 English · [简体中文](README.zh-CN.md)
 
@@ -54,7 +54,7 @@ Different models shine at different jobs. Assign any companion and preset to any
 - **Prompt snippets & quick input**: Save reusable named prompts and insert them into the composer in one click.
 - **Built-in desktop tools**: Four themes (**Clear Sky**, **Azure**, **Starport**, **Deep Space**), LaTeX & PDF preview, Focus Timer, and built-in music player.
 
-### Little Planet — A Virtual World for Your Companions
+### Little Planet — A Home for Your Companions
 Companions you talk with move into **Little Planet** — a shared virtual space with daily interactions, mini-games, growing bond levels, animated memories, and a live desk clock synced with the workbench Focus Timer. The world is open to extend through plugins so you and your companions can keep adding new objects and interactions together.
 
 <table>
@@ -108,7 +108,7 @@ On Windows, you can also double-click `Start StarPort.cmd`.
 
 ## Supported AI Tools
 
-Open **Settings → Connections & data** to detect installed CLIs or set executable paths. Each tool uses its own local login and permission model; when calling cloud models, the context needed for that request is sent to the selected provider. Full adapter definitions live in [src/providers.mjs](src/providers.mjs).
+Open **Settings → AI access** to detect installed CLIs or set executable paths. Each tool uses its own local login and permission model; when calling cloud models, the context needed for that request is sent to the selected provider. Full adapter definitions live in [src/providers.mjs](src/providers.mjs).
 
 | Status | Tools |
 | --- | --- |

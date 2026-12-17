@@ -47,7 +47,9 @@ function gestures(page) {
   const view = () => page.js(`(() => {
     const max = ${maximized};
     const { innerWidth: width, innerHeight: height } = window;
-    const { availWidth, availHeight } = screen;
+    // screen is reported in DIPs, while the page uses zoomed CSS pixels.
+    const scale = window.outerWidth / innerWidth;
+    const availWidth = screen.availWidth / scale, availHeight = screen.availHeight / scale;
     // The first maximized resize can still include the native frame margins.
     if (max && (width > availWidth || height > availHeight ||
         Math.abs(width - availWidth) > 2 || Math.abs(height - availHeight) > 2)) return null;
@@ -246,6 +248,10 @@ export async function verifyWindowsCaption(t, exe) {
       await tex.expectActions();
       await tex.expectView(childNormal);
     }
+    await child.js(`window.captionReset = false;
+      chrome.webview.addEventListener('message', ({data}) => { if (data.zoom === 1) captionReset = true; });
+      window.__STARPORT_ZOOM__('resetZoom')`);
+    await waitFor(() => child.js('captionReset'), 'popup reset to 100%');
     const dpr = await child.js('devicePixelRatio');
     await child.js('for (let i = 0; i < 10; i++) window.__STARPORT_ZOOM__("zoomIn")');
     await waitFor(async () => Math.abs(await child.js('devicePixelRatio') / dpr - 1.5) < 0.002, '150% WebView zoom');

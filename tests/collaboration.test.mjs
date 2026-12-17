@@ -65,8 +65,15 @@ test('two group users run all four providers on their own linked computers and n
     emit({type:'replace',text:runtime.privateCredential.endsWith('alice')?'Alice agent reply':'Bob agent reply'});
   }]));
   const fa=await temp(),fb=await temp();const wa=await link(base,a,fa,registry('alice'),implementations),wb=await link(base,b,fb,registry('bob'),implementations);workers.push(wa.worker,wb.worker);t.after(async()=>{for(const worker of workers)await worker.close();});
+  const url='/rooms/'+room.id+'/invoke',before=(await a.send('/rooms/'+room.id+'/messages')).messages;
+  for(const [provider,options] of [['codex',{}],['deepseek',{model:'fixture-model',provider:'  '}]]){
+    const response=await a.raw(url,'POST',{content:'Unselected model',clientId:'unselected-'+provider,provider,options,workspaceId:'workspace-one'});
+    assert.equal(response.status,409);
+    assert.deepEqual(await response.json(),{error:'请选择模型'});
+  }
+  assert.deepEqual((await a.send('/rooms/'+room.id+'/messages')).messages,before);
   for(const provider of ['codex','claude','antigravity','deepseek']){
-    for(const api of [a,b]){const job=await api.send('/rooms/'+room.id+'/invoke','POST',{content:'帮我完成测试',clientId:provider+'-'+api.user.id,provider,workspaceId:'workspace-one',options:{model:'fixture-model'}});await until(async()=>{const state=await api.send('/jobs/'+job.id);if(state.status==='error')throw Error(state.error);return state.status==='complete';});}
+    for(const api of [a,b]){const job=await api.send('/rooms/'+room.id+'/invoke','POST',{content:'帮我完成测试',clientId:provider+'-'+api.user.id,provider,workspaceId:'workspace-one',options:{model:'fixture-model',...(provider==='deepseek'?{provider:'deepseek-account'}:{})}});await until(async()=>{const state=await api.send('/jobs/'+job.id);if(state.status==='error')throw Error(state.error);return state.status==='complete';});}
   }
   assert.equal(observed.length,8);assert.ok(observed.every(row=>row.cwd===fa?row.credential.endsWith('alice'):row.cwd===fb&&row.credential.endsWith('bob')));
   assert.ok(observed.every(row=>!row.prompt.includes('private-test-token')));
@@ -85,13 +92,13 @@ test('mobile approvals and stop reach the existing runner while other group memb
     await gate;if(signal.aborted)throw Object.assign(Error('已停止'),{canceled:true});emit({type:'replace',text:'审批已收到'});
   };
   const {worker}=await link(base,a,await temp(),registry('alice'),{codex:implementation});t.after(()=>worker.close());
-  const job=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'审批测试',clientId:'approve-job',provider:'codex',workspaceId:'workspace-one'});
+  const job=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'审批测试',clientId:'approve-job',provider:'codex',workspaceId:'workspace-one',options:{model:'fixture-model'}});
   await until(async()=>!!(await a.send('/jobs/'+job.id)).approvals?.length);
   assert.equal((await b.send('/jobs/'+job.id)).approvals,undefined);
   assert.equal((await b.raw('/jobs/'+job.id+'/actions','POST',{clientId:'not-owner',action:'stop'})).status,403);
   await a.send('/jobs/'+job.id+'/actions','POST',{clientId:'approval-answer',action:'approval',requestId:'request-one',decision:'accept'});
   await until(async()=>(await a.send('/jobs/'+job.id)).status==='complete');assert.equal(answer.decision,'accept');
-  const next=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'等待停止',clientId:'stop-job',provider:'codex',workspaceId:'workspace-one'});
+  const next=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'等待停止',clientId:'stop-job',provider:'codex',workspaceId:'workspace-one',options:{model:'fixture-model'}});
   await until(async()=>(await a.send('/jobs/'+next.id)).status==='running');await a.send('/jobs/'+next.id+'/actions','POST',{clientId:'stop-action',action:'stop'});
   await until(async()=>(await a.send('/jobs/'+next.id)).status==='interrupted');assert.ok(stopped>=1);
 });
@@ -110,7 +117,7 @@ test('logging into a desktop binds the same Starport account and persists only a
   const saved=JSON.parse(await readFile(join(directory,'collaboration-link.json'),'utf8'));assert.equal(saved.password,undefined);assert.ok(saved.token);assert.ok(!JSON.stringify(result).includes(saved.token));
   const state=await a.send('/state');assert.equal(state.binding.deviceId,result.deviceId);
   await waitForProviders(a,result.deviceId,['antigravity']);
-  const job=await a.send('/rooms/'+room.id+'/invoke','POST',{clientId:'local-desktop-call',content:'hi',provider:'antigravity',workspaceId:state.devices[0].workspaces[0].id});await until(async()=>(await a.send('/jobs/'+job.id)).status==='complete');
+  const job=await a.send('/rooms/'+room.id+'/invoke','POST',{clientId:'local-desktop-call',content:'hi',provider:'antigravity',workspaceId:state.devices[0].workspaces[0].id,options:{model:'fixture-model'}});await until(async()=>(await a.send('/jobs/'+job.id)).status==='complete');
 });
 
 test('remote group context quotes peers and cannot accept executable or permission flags in model selection',()=>{
@@ -282,7 +289,7 @@ test('group jobs reach the native child transports with caller runtime and no pr
   const nativeRegistry={resolve:provider=>({command:process.execPath,prefixArgs:[resolve('tests/fixtures/collaboration-native.mjs'),provider,'alice']}),probe:async()=>({installed:true,loggedIn:true}),models:async()=>({models:[]}),record:()=>{}};
   const {worker}=await link(base,a,folder,nativeRegistry,{},100);t.after(()=>worker.close());
   for(const provider of ['codex','claude','antigravity','deepseek','qoder','qodercn']){
-    const job=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'Native transport check',clientId:'native-'+provider,provider,workspaceId:'workspace-one'});
+    const job=await a.send('/rooms/'+room.id+'/invoke','POST',{content:'Native transport check',clientId:'native-'+provider,provider,workspaceId:'workspace-one',options:{model:'fixture-model',...(provider==='deepseek'?{provider:'deepseek-account'}:{})}});
     const result=await until(async()=>{const state=await a.send('/jobs/'+job.id);if(state.status==='error')throw Error(provider+': '+state.error);return state.status==='complete'&&state;},100);
     assert.equal(result.message.content.trim(),provider+' alice native reply');
     const observed=JSON.parse(await readFile(join(folder,provider+'.json'),'utf8'));assert.equal(observed.owner,'alice');assert.equal(observed.cwd,folder);assert.match(observed.prompt,/Native transport check/);

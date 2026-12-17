@@ -27,7 +27,7 @@ async function fixture(provider){
     if(calls.length===1)await release.promise;
     emit({type:'replace',text:'Final '+calls.length});
   }},attachments);
-  const chat=store.newChat({provider,workspace:process.cwd()});
+  const chat=store.newChat({provider,workspace:process.cwd(),options:{[provider]:{model:'fixture-model'}}});
   return {store,attachments,runner,chat,release,calls,steered,async close(){release.resolve();await runner.close();store.close();}};
 }
 

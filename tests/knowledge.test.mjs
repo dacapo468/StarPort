@@ -25,7 +25,7 @@ function fixture(){
 test('folders hang on a project, a conversation or a companion, and leave with them',()=>{
   const {store}=fixture();
   try{
-    const papers=folder('papers'),notes=folder('notes'),room=store.workbench.create({name:'对偶'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:folder('work')});
+    const papers=folder('papers'),notes=folder('notes'),room=store.workbench.create({name:'对偶'}),chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,workspace:folder('work')});
     const added=store.knowledge.add('project',room.id,papers);
     assert.equal(added.name,papers.split(/[\\/]/).pop());
     store.knowledge.add('chat',chat.id,notes);store.knowledge.add('companion','painter',notes);
@@ -59,7 +59,7 @@ test('a drive, the home folder, Starport data and missing paths cannot become kn
 test('a turn reads its project, conversation and working companion folders, and nothing in exam or Starport desks',()=>{
   const {store}=fixture();
   try{
-    const outer=folder('outer',{'work/':''}),work=join(outer,'work'),room=store.workbench.create({name:'Room'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:work,title:'Chat'});
+    const outer=folder('outer',{'work/':''}),work=join(outer,'work'),room=store.workbench.create({name:'Room'}),chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,workspace:work,title:'Chat'});
     const shared=folder('shared'),own=folder('own'),skills=folder('skills');
     store.knowledge.add('project',room.id,shared);store.knowledge.add('chat',chat.id,own);store.knowledge.add('chat',chat.id,shared);
     store.knowledge.add('companion','painter',skills);
@@ -79,7 +79,7 @@ test('a turn reads its project, conversation and working companion folders, and 
 test('the prompt lists each folder with its top level; a resumed session hears only of changes',()=>{
   const {store}=fixture();
   try{
-    const papers=folder('papers',{'b.pdf':'','a.md':'','notes/':'','.hidden':''}),room=store.workbench.create({name:'对偶'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:folder('work')});
+    const papers=folder('papers',{'b.pdf':'','a.md':'','notes/':'','.hidden':''}),room=store.workbench.create({name:'对偶'}),chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,workspace:folder('work')});
     store.knowledge.add('project',room.id,papers);
     const {folders}=store.knowledge.forRun(chat),text=store.knowledge.sessionPrompt(folders,null);
     assert.match(text,/星港知识库/);assert.ok(text.includes(papers));assert.match(text,/项目「对偶」/);
@@ -97,7 +97,7 @@ test('the runner gives the tool the folders and the prompt, and repeats the list
   const registry={resolve:()=>({command:process.execPath,prefixArgs:[],externalTools:{workspace:'x',tools:[]}}),probe:async()=>({}),record(){}};
   const runner=new Runner(store,registry,()=>{},{codex:async args=>{calls.push(args);args.emit({type:'session',id:'native-1'});args.emit({type:'replace',text:'ok'});args.emit({type:'final-answer',text:'ok'});}});
   try{
-    const work=folder('work'),papers=folder('papers',{'a.md':''}),room=store.workbench.create({name:'Room'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:work});
+    const work=folder('work'),papers=folder('papers',{'a.md':''}),room=store.workbench.create({name:'Room'}),chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,workspace:work});
     store.knowledge.add('project',room.id,papers);
     const turn=async text=>{await runner.start(chat.id,text);await runner.active.get(chat.id)?.done;return calls.at(-1);};
     const first=await turn('one');
@@ -142,14 +142,14 @@ test('HTTP lists a conversation with its project folders and manages companion f
   const port=await hub.listen();t.after(()=>hub.close());
   const base='http://127.0.0.1:'+port+'/api/knowledge',headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};
   const call=(path,method='GET',body)=>fetch(base+path,{method,headers,...body?{body:JSON.stringify(body)}:{}});
-  const room=hub.store.workbench.create({name:'Room'}),chat=hub.store.newChat({project_id:room.id,project_bound:1,workspace:folder('work')}),papers=folder('papers');
+  const room=hub.store.workbench.create({name:'Room'}),chat=hub.store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,workspace:folder('work')}),papers=folder('papers');
   assert.equal((await fetch(base+'?scope=room&owner='+room.id)).status,401);
   assert.equal((await call('','POST',{scope:'project',owner:room.id,path:papers})).status,201);
   const listed=await (await call('?scope=chat&owner='+chat.id)).json();
   assert.deepEqual(listed.folders,[]);assert.equal(listed.inherited.name,'Room');assert.equal(listed.inherited.folders[0].canonical,papers);
   assert.equal((await call('','POST',{scope:'project',owner:room.id,path:'relative'})).status,400);
   assert.equal((await call('?scope=chat&owner=missing')).status,404);
-  hub.workflows.createCompanion({name:'画师',provider:'codex'},{id:'painter'});
+  hub.workflows.createCompanion({model:'fixture-model',name:'画师',provider:'codex'},{id:'painter'});
   const added=await (await call('','POST',{scope:'companion',owner:'painter',path:papers})).json();
   assert.equal((await (await call('?scope=companion&owner=painter')).json()).folders[0].id,added.id);
   assert.equal((await call('/'+added.id,'DELETE')).status,200);

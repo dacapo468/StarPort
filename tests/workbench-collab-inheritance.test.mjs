@@ -171,6 +171,20 @@ test('seat cleanup and backup restore handle companion, project and template cha
   assert.equal(source.records.lastCollabSeats()[p.id],undefined);
 });
 
+test('backup restore keeps a historical empty seat pending until its gear is completed',async t=>{
+  const source=fixture(t),dest=fixture(t);
+  const partner=source.partner('Pending');
+  await source.preferences(null,{assignments:{reviewer_1:partner.id},seatGears:{reviewer_1:chosen('first')}});
+  source.store.db.prepare("UPDATE companions SET data=json_set(data,'$.gears[0].model','') WHERE id=?").run(partner.id);
+  dest.store.import(source.store.export());
+  const {records,workflows}=dest;
+  assert.deepEqual(records.resolvedSeats(templateId).seatGears,{reviewer_1:chosen('first')});
+  assert.throws(()=>workflows.snapshotSpec(partner.id,chosen('first')),/请选择模型/);
+  const restored=workflows.companion(partner.id);
+  workflows.updateCompanion(partner.id,{gears:[{...restored.gears[0],model:'selected-model'},restored.gears[1]]});
+  assert.equal(workflows.snapshotSpec(partner.id,chosen('first')).model,'selected-model');
+});
+
 test('restart holds both queue versions and only old rows resolve the current seats',async t=>{
   const {store,runner,workflows,records,chat,partner,mount}=fixture(t);
   const conversation=chat(), first=partner('First'), second=partner('Second');

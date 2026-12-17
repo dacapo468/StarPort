@@ -27,10 +27,10 @@ function fixture(t,implementation=async({emit})=>reply(emit,'已完成')){
   const attachments=new Attachments(store,workspace);runner.attachments=attachments;
   const workflows=new Workflows({store,runner,dataDir:workspace,registry});
   t.after(async()=>{await workflows.close();await runner.close();store.close();rmSync(workspace,{recursive:true,force:true});});
-  const room=store.group('协作测试'),chat=store.newChat({group_id:room.id,workspace});
+  const room=store.group('协作测试'),chat=store.newChat({group_id:room.id,workspace,options:{codex:{model:'test-model'}}});
   const route=(method,path,data)=>workflows.handle(method,`/api${path}`,async()=>data);
   const request=async(...args)=>(await route(...args)).data;
-  const companion=(id,name=id,provider='codex')=>workflows.createCompanion({name,provider},{id}).id;
+  const companion=(id,name=id,provider='codex')=>workflows.createCompanion({name,provider,model:'test-model',...(provider==='deepseek'?{service:'deepseek-account'}:{})},{id}).id;
   const mount=(collabId,assignments,extra={})=>request('PUT',`/chats/${chat.id}/collab`,{collabId,assignments,...extra});
   const run=(text,attachments)=>route('POST',`/chats/${chat.id}/collab/run`,{text,attachments});
   async function finish({data}){
@@ -387,7 +387,7 @@ test('collaboration seats use the companion template or the tool-wide permission
   const seen=[];
   const f=fixture(t,async({emit,options})=>{seen.push(options.permissionMode);reply(emit,'验收：通过\n完成复核');});
   const {workflows,room,runner,request,mount,run,finish}=f;
-  const cb=workflows.createCompanion({name:'Kimi',provider:'codebuddy'},{id:'cb'}).id;
+  const cb=workflows.createCompanion({name:'Kimi',provider:'codebuddy',model:'test-model'},{id:'cb'}).id;
   const template=await request('POST','/collaborations',customReview());
   await mount(template.id,{reviewer:cb});
   // A stale scene override does not replace the active permission.
@@ -934,7 +934,7 @@ test('invalid desk parents cannot supply evidence from generated desk prompts',a
   const otherDesk=store.newChat({workspace:chat.workspace,options:{desk:{parentChatId:chat.id}}});
   store.message(otherDesk.id,'user',null,generated);
   for(const parentChatId of [undefined,'missing-parent',otherDesk.id]){
-    const desk=store.newChat({workspace:chat.workspace,options:{desk:{parentChatId}}});
+    const desk=store.newChat({workspace:chat.workspace,options:{codex:{model:'test-model'},desk:{parentChatId}}});
     const started=await runner.start(desk.id,generated,[],{desk:true,memory:{read:true,propose:true}});
     await started.done;
     const finished=store.messageById(desk.id,started.assistant.id);
@@ -1027,7 +1027,7 @@ test('HTTP migrates a single-mount chat and runs All hands and a custom collabor
   try {
     ensureSchema(legacy.db);
     room=legacy.group('HTTP 协作');
-    chat=legacy.newChat({group_id:room.id,workspace:dataDir});
+    chat=legacy.newChat({group_id:room.id,workspace:dataDir,options:{codex:{model:'test-model'}}});
     legacy.db.exec('DROP TABLE collaboration_mounts');
     legacy.db.exec(`CREATE TABLE collaboration_mounts (
       id TEXT PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
@@ -1065,7 +1065,7 @@ test('HTTP migrates a single-mount chat and runs All hands and a custom collabor
   assert.equal(original.active,false);
   const seats={};
   for(const id of ['commander','scout','auditor','builder','inspector','reviewer']){
-    seats[id]=(await request('POST','/companions',{name:id,provider:'codex'},201)).id;
+    seats[id]=(await request('POST','/companions',{name:id,provider:'codex',model:'test-model'},201)).id;
   }
   const add=(collabId,assignments)=>request('POST',`/chats/${chat.id}/collabs`,{collabId,assignments},201);
   const hands=await add('builtin_all_hands',{auditor:seats.auditor});
@@ -1533,9 +1533,9 @@ test('running Erwin & Levi can queue a Claude chat followed by All hands and exe
   const workflows=new Workflows({store,runner,broadcast:(event,data)=>broadcastEvents.push([event,data]),dataDir:workspace,registry:customRegistry});
   t.after(async()=>{releaseFirst.resolve();await workflows.close();await runner.close();store.close();rmSync(workspace,{recursive:true,force:true});});
 
-  const room=store.group('队列切换测试'),chat=store.newChat({group_id:room.id,provider:'codex',workspace});
-  const erwin=workflows.createCompanion({name:'Gemini',provider:'codex'},{id:'c_erwin'}).id;
-  const levi=workflows.createCompanion({name:'ChatGPT',provider:'codex'},{id:'c_levi'}).id;
+  const room=store.group('队列切换测试'),chat=store.newChat({group_id:room.id,provider:'codex',workspace,options:{codex:{model:'test-model'}}});
+  const erwin=workflows.createCompanion({name:'Gemini',provider:'codex',model:'test-model'},{id:'c_erwin'}).id;
+  const levi=workflows.createCompanion({name:'ChatGPT',provider:'codex',model:'test-model'},{id:'c_levi'}).id;
   const claudeGear={id:'opus-high',name:'Opus 高',provider:'claude',model:'claude-opus-4-6',effort:'high'};
   const claude=workflows.createCompanion({name:'Claude',provider:'claude',gears:[claudeGear]},{id:'c_claude'}).id;
   const route=(method,path,data)=>workflows.handle(method,`/api${path}`,async()=>data);
@@ -1610,9 +1610,9 @@ test('chat run can queue collaboration and workflow tasks, switch targets via ed
   const workflows=new Workflows({store,runner,broadcast:(event,data)=>events.push([event,data]),dataDir:workspace,registry});
   t.after(async()=>{releaseChat.resolve();await workflows.close();await runner.close();store.close();rmSync(workspace,{recursive:true,force:true});});
 
-  const room=store.group('混合队列'),chat=store.newChat({group_id:room.id,provider:'codex',workspace});
-  const erwin=workflows.createCompanion({name:'Erwin',provider:'codex'},{id:'c_e'}).id;
-  const levi=workflows.createCompanion({name:'Levi',provider:'codex'},{id:'c_l'}).id;
+  const room=store.group('混合队列'),chat=store.newChat({group_id:room.id,provider:'codex',workspace,options:{codex:{model:'test-model'}}});
+  const erwin=workflows.createCompanion({name:'Erwin',provider:'codex',model:'test-model'},{id:'c_e'}).id;
+  const levi=workflows.createCompanion({name:'Levi',provider:'codex',model:'test-model'},{id:'c_l'}).id;
   const wf=workflows.createWorkflow({name:'回归流',stages:[{name:'检查',positions:[{id:'p1',name:'检查员',task:'核对'}]}]});
   const wfMount=workflows.createMount(chat.id,{workflowId:wf.id,assignments:{p1:levi}});
   const erwinMount=workflows.saveCollabMount(chat.id,{collabId:'builtin_erwin_levi',assignments:{erwin,levi}});
@@ -2119,8 +2119,8 @@ test('queued back-to-back collaborations broadcast each consumed user message an
   const workflows = new Workflows({ store, runner, dataDir: workspace, registry, broadcast });
   t.after(async () => { releaseFirst.resolve(); await workflows.close(); await runner.close(); store.close(); rmSync(workspace, { recursive: true, force: true }); });
   const room = store.group('协作SSE'), chat = store.newChat({ group_id: room.id, workspace });
-  const lead = workflows.createCompanion({ name: 'lead', provider: 'codex' }, { id: 'lead' }).id;
-  const worker = workflows.createCompanion({ name: 'worker', provider: 'codex' }, { id: 'worker' }).id;
+  const lead = workflows.createCompanion({ name: 'lead', provider: 'codex',model:'test-model' }, { id: 'lead' }).id;
+  const worker = workflows.createCompanion({ name: 'worker', provider: 'codex',model:'test-model' }, { id: 'worker' }).id;
   const mountId = workflows.saveCollabMount(chat.id, { collabId: 'builtin_erwin_levi', assignments: { erwin: lead, levi: worker } }).id;
 
   await workflows.handle('POST', `/api/chats/${chat.id}/collab/run`, async () => ({ text: '第一条指令', mountId }));
@@ -2162,7 +2162,7 @@ test('running and queued Erwin & Levi rounds keep distinct adapters, gears and d
     ['ThirdLead','codex','third-lead','medium'],['ThirdWorker','codex','third-worker','low']
   ];
   for(const [id,provider,model,effort] of lineup)
-    f.workflows.createCompanion({name:id,provider,gearVersion:2,gears:[{id:'main',name:'常用',model,effort}]},{id});
+    f.workflows.createCompanion({name:id,provider,gearVersion:2,gears:[{id:'main',name:'常用',model,effort,...(provider==='deepseek'?{service:'deepseek-account'}:{})}]},{id});
   const collabId='builtin_erwin_levi';
   const mount=await f.mount(collabId,{erwin:'Claude',levi:'Sol'});
   const initial=await f.run('一次');

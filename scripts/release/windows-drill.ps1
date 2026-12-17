@@ -13,7 +13,9 @@ if ($Port -le 3211 -or $Port -ge 65534) { throw 'Use an isolated port above 3211
 
 $release = if ($ReleaseDirectory) { (Resolve-Path $ReleaseDirectory).Path } else { Join-Path $Repository 'output\release' }
 $drill = Join-Path $release ('windows-drill-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff'))
-$installation = Join-Path $drill 'StarPort install'
+# Keep the actual install path short even when the evidence directory is deeply nested.
+$installation = Join-Path ([IO.Path]::GetTempPath()) ('StarPort install ' + [IO.Path]::GetRandomFileName())
+if (Test-Path -LiteralPath $installation) { throw 'Temporary installation directory already exists.' }
 $dirOverride = Join-Path $drill 'DIR override'
 $infOverride = Join-Path $drill 'INF override'
 $overrideInf = Join-Path $drill 'redirect.inf'
@@ -97,6 +99,12 @@ function Install-StarPort($version, [string[]]$destination, $silent = '/VERYSILE
     $marker = Get-Content -LiteralPath (Join-Path $installation 'starport-release.json') -Raw | ConvertFrom-Json
     if ($marker.version -cne $version) { throw "Installed payload version is '$($marker.version)', expected '$version'." }
     if (-not (Test-Path $menu)) { throw 'Installer did not register the Start menu shortcut.' }
+    if ($CandidateVersion) {
+        $folder = (New-Object -ComObject Shell.Application).Namespace((Split-Path -Parent $menu))
+        $appIdOnLink = $folder.ParseName('StarPort.lnk').ExtendedProperty('System.AppUserModel.ID')
+        if ($appIdOnLink -cne 'StarPort.Desktop') { throw 'Start menu shortcut and taskbar identities differ.' }
+        if (Test-Path -LiteralPath $desktopLink) { throw 'Setup ignored /TASKS="" and created a desktop link.' }
+    }
     Require-NoSecondInstallation
     Write-Host "Verified uninstall entry for StarPort $version at $installation."
 }
@@ -155,7 +163,10 @@ function Release-ReadOnlyAcl {
         $script:aclDenied = $false
     }
 }
-if ((Test-Path $registry) -or (Test-Path $menu)) { throw 'An installed Starport or a drill shortcut already exists.' }
+$desktopLink = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'StarPort.lnk'
+if ((Test-Path $registry) -or (Test-Path $menu) -or (Test-Path -LiteralPath $desktopLink)) {
+    throw 'An installed Starport or a shortcut already exists.'
+}
 Require-FreePorts
 $defaultData = Join-Path $env:LOCALAPPDATA 'StarPort'
 Write-Host "Default data directory exists: $(Test-Path -LiteralPath $defaultData). Drill data: $data"

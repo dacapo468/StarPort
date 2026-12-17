@@ -200,8 +200,8 @@ test('a direct reply owns its live and historical companion calls', { skip: !exi
   workflows.deskPollMs = 20;
   const project = store.workbench.create({ name: '伙伴调用验收', workspace: dir });
   const chat = store.newChat({ project_id: project.id, project_bound: 1, world_visible: 0, provider: 'claude', title: '主伙伴调用', workspace: dir });
-  workflows.createCompanion({ name: '测试执行', provider: 'codex' }, { id: 'call_worker' });
-  workflows.createCompanion({ name: '测试复核', provider: 'codex' }, { id: 'call_reviewer' });
+  workflows.createCompanion({model:'fixture-model', name: '测试执行', provider: 'codex' }, { id: 'call_worker' });
+  workflows.createCompanion({model:'fixture-model', name: '测试复核', provider: 'codex' }, { id: 'call_reviewer' });
   const lead = workflows.createCompanion({ name: '测试主伙伴', provider: 'claude', avatarImage: 'claude.png',
     gearVersion: 2, gears: [{ id: 'lead_gear', name: '主档位', provider: 'claude', model: 'test-model' }]
   }, { id: 'call_lead' });

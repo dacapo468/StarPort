@@ -78,11 +78,12 @@ function createFixture(t, implementation, { workspaceDir = null, chatSubPath = '
   });
 
   const room = store.group('蜂群测试');
-  const chat = store.newChat({ group_id: room.id, workspace: chatWorkspace });
+  const chat = store.newChat({ group_id: room.id, workspace: chatWorkspace, options: { codex: { model: 'test-model' } } });
   const route = (method, path, data) => workflows.handle(method, `/api${path}`, async () => data);
   const request = async (...args) => (await route(...args)).data;
   const companion = (id, name = id, provider = 'codex', access = 'workspace', extra = {}) =>
-    workflows.createCompanion({ name, provider, access, ...extra }, { id }).id;
+    workflows.createCompanion({ name, provider, access, model: 'test-model',
+      ...(provider === 'deepseek' ? { service: 'deepseek-account' } : {}), ...extra }, { id }).id;
   const mount = (collabId, assignments, extra = {}) =>
     request('PUT', `/chats/${chat.id}/collab`, { collabId, assignments, ...extra });
   const run = (text, extra = {}) =>

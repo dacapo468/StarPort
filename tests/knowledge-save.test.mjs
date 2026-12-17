@@ -18,7 +18,7 @@ function fixture(){
   store.knowledge.companionName=id=>names[id]??null;
   const now=new Date().toISOString();
   for(const id of Object.keys(names))store.db.prepare('INSERT INTO companions(id,data,created,updated) VALUES(?,?,?,?)').run(id,JSON.stringify({name:names[id]}),now,now);
-  const work=folder('work'),room=store.workbench.create({name:'对偶'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:work,title:'Chat'});
+  const work=folder('work'),room=store.workbench.create({name:'对偶'}),chat=store.newChat({project_id:room.id,project_bound:1,workspace:work,title:'Chat',options:{codex:{model:'fixture-model'}}});
   store.setSetting('world.chatCompanions',{[chat.id]:'painter'});
   const papers=folder('papers'),notes=folder('notes'),art=folder('art'),scouting=folder('scouting');
   store.knowledge.add('project',room.id,papers);store.knowledge.add('chat',chat.id,notes);
@@ -124,7 +124,7 @@ test('the runner hands the save tools to a conversation turn, which saves only w
     const asked=await turn('把 fig.png 存到画师的知识库');
     assert.equal(asked.result.saved,join(f.art,'fig.png'));
     // A desk for a call never saves, whatever the conversation said.
-    const desk=f.store.newChat({workspace:f.work,options:{codex:{},desk:{parentChatId:f.chat.id,companionId:'painter',call:true}}});
+    const desk=f.store.newChat({workspace:f.work,options:{codex:{model:'fixture-model'},desk:{parentChatId:f.chat.id,companionId:'painter',call:true}}});
     await runner.start(desk.id,'把 fig.png 存到知识库',[],{desk:true,memory:{read:true}});await runner.active.get(desk.id)?.done;
     assert.equal(seen.at(-1).names.includes('starport_knowledge_save'),false);
   }finally{await runner.close();f.store.close();}

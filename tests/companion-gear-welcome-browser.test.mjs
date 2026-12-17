@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -15,7 +15,8 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await mkdir(output, { recursive: true });
   const connected = new Set();
   const registry = {
-    list: async () => Object.values(PROVIDERS).map(p => ({ ...p, installed: connected.has(p.id), loggedIn: connected.has(p.id) })),
+    list: async () => Object.values(PROVIDERS).map(p => ({ ...p, installed: connected.has(p.id),
+      ...p.id === 'ollama' ? {version:connected.has(p.id) ? '1' : '', hasModels:connected.has(p.id)} : {loggedIn:connected.has(p.id)} })),
     resolve: () => ({ command: process.execPath, prefixArgs: [] }),
     probe: async () => ({ loggedIn: true }),
     record() {}
@@ -99,9 +100,10 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const assertText = (selector, text) => wait(textOf(selector) + ' === ' + q(text));
   const pendingLabel = '.welcome-companion-card.pending .welcome-companion-waiting';
   const createCompanion = '.welcome-connection-links > .room-text-action';
-  const connectTool = '.welcome-connection-guide .primary-button';
+  const connectTool = '.setup-lead button';
   const defaultOrder = workflows.workbenchOrder();
-  assert.equal(defaultOrder.length, 9);
+  assert.equal(defaultOrder.length, 10);
+  assert.equal(defaultOrder.at(-1), 'default_codebuddy');
   const assertCards = async (order, ready, label) => {
     const cards = await evaluate(`[...document.querySelectorAll('.welcome-companion-grid > .welcome-companion-card')]
       .map(card => [card.dataset.companionId, card.classList.contains('pending'),
@@ -135,6 +137,14 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     await settleTheme();
     const file = resolve(reviewDir, name + '.png');
     await screenshot(file);
+    const clip = await evaluate(`(() => {
+      const r = document.querySelector('.setup-dialog[open]')?.getBoundingClientRect();
+      if (r && r.left > 24) return {x:r.left-24,y:r.top-24,width:r.width+48,height:r.height+48,scale:2};
+    })()`);
+    if (clip) {
+      const {data} = await call('Page.captureScreenshot',{format:'png',fromSurface:true,clip});
+      await writeFile(resolve(reviewDir,name+'-detail.png'), Buffer.from(data,'base64'));
+    }
     t.diagnostic(file);
   };
   await call('Page.addScriptToEvaluateOnNewDocument', { source: `
@@ -150,17 +160,34 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   ` });
   await viewport(1440, 950);
   await call('Page.navigate', { url: origin });
-  await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector(".welcome-connection-guide")');
+  await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector(".setup-grid")');
   await wait('!!document.querySelector(".first-theme-dialog[open]")');
   await click('.first-theme-dialog [data-theme-choice="port"]');
   await wait('!document.querySelector(".first-theme-dialog[open]")');
   await evaluate('applyLanguage("zh")');
+  await wait('document.querySelector(".setup-card[data-provider=codex] .setup-need")?.textContent.includes("Codex")');
+  assert.equal(await evaluate('document.querySelector(".setup-card[data-provider=codebuddy] strong").textContent'), 'Hunyuan');
   assert.equal(await count(connectTool), 1);
-  assert.equal(await count(createCompanion), 0);
-  await assertCards(defaultOrder, [], '请选择模型');
+  assert.equal(await count(createCompanion), 1);
+  const setupIds = await evaluate('[...document.querySelectorAll(".setup-card")].map(el => el.dataset.provider)');
+  assert.deepEqual(setupIds.sort(), Object.keys(PROVIDERS).sort());
+  assert.equal(await count('.welcome-companion-grid'), 0);
+  assert.deepEqual(await evaluate(`[
+    { installed:true, loggedIn:false, verification:{ok:true} },
+    { installed:true, status:'check-failed', loggedIn:true },
+    { installed:true, status:'installed', version:'1', id:'ollama', hasModels:false },
+    { installed:true, status:'installed', version:'1', id:'ollama', hasModels:true },
+    { installed:true, loggedIn:true, retired:true },
+    { installed:true, status:'installed', version:'1', custom:true },
+    { installed:true, status:'installed', version:'1', id:'mcode' },
+    { installed:true, verification:{ok:true} }
+  ].map(StarportSetup.connected)`), [false,false,false,true,false,true,false,true]);
   await evaluate('applyLanguage("en"); StarportTheme.set("sea")');
-  for (const width of [390, 600, 1280, 1281, 1282, 1440, 1920]) await assertGrid(width, 850);
-  await assertGrid(390, 850);
+  for (const width of [320, 600, 850, 1280, 1281, 1282, 1440, 1920, 390]) {
+    await viewport(width, 850);
+    await paint();
+    assert.ok(await evaluate(`[...document.querySelectorAll('.setup-card, #welcome')].every(el => el.scrollWidth <= el.clientWidth + 1)`), 'Setup fits at ' + width);
+  }
   await settleTheme();
   if (reviewDir) await mkdir(reviewDir, { recursive: true });
   await reviewShot('sea-en-390x850-zero-ready');
@@ -173,20 +200,214 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   })()`);
   assert.ok(buttonBounds.top >= 0 && buttonBounds.bottom <= buttonBounds.welcomeBottom && buttonBounds.hittable,
     JSON.stringify(buttonBounds));
-  await assertCards(defaultOrder, [], 'Select a model');
+  await assertText('.setup-card[data-provider=codex] .setup-need', 'Codex');
   await viewport(1440, 950);
   await evaluate('applyLanguage("zh"); StarportTheme.set("port")');
   await picture('welcome-empty-spaceport.png');
-  await click(card(first.id) + ' .welcome-companion-pick');
-  await wait('!!document.querySelector("#agent-desk-dialog[open]")');
-  await evaluate('StarportUI.closeDialog()');
-  await click('.welcome-connection-guide .primary-button');
+  await reviewShot('port-zh-zero');
+  await evaluate('StarportTheme.set("light")');
+  await reviewShot('light-zh-zero');
+  await evaluate('StarportTheme.set("deep-space")');
+  await reviewShot('deep-space-zh-zero');
+  // Keep the production catalog. Stub only the local probes, never the UI.
+  await evaluate(`(() => {
+    window.realFetch = window.fetch;
+    window.launches = [];
+    window.setupState = {};
+    window.fetch = (url, options) => {
+      if (['launch','prepare','environment'].some(op=>url==='/api/providers/setup/'+op)) launches.push(url);
+      if (url === '/api/providers/setup/check') {
+        const {id} = JSON.parse(options.body);
+        return Promise.resolve(Response.json({...provider(id),...setupState[id]}));
+      }
+      return realFetch(url, options);
+    };
+  })()`);
+  const primary = '.setup-dialog[open] .primary-button';
+  const recheck = '.setup-dialog .setup-probe';
+  const guideState = expected => wait(`document.querySelector('.setup-dialog[open]')?.dataset.state === '${expected}' &&
+    !document.querySelector('.setup-dialog .setup-probe:disabled')`);
+  const openGuide = async id => {
+    await click('.setup-card[data-provider=' + id + ']');
+    await guideState('missing');
+  };
+  for (const id of setupIds) {
+    await openGuide(id);
+    assert.equal(await count('.setup-dialog .setup-steps, .setup-dialog code'),0);
+    assert.equal(await count('.setup-dialog a.primary-button[href^="https://"][target="_blank"]'),1);
+    if (id === 'codex') {
+      await reviewShot('deep-space-install');
+      await evaluate('StarportTheme.set("port")');
+      await reviewShot('port-install');
+    }
+    if (id === 'deepseek') {
+      await evaluate('StarportTheme.set("sea")');
+      await reviewShot('sea-install');
+      await evaluate('setupState.deepseek = {installed:true,loggedIn:null,version:"1.0.0"}');
+      await click(recheck);
+      await guideState('pending');
+      await assertText(primary,'选择模型');
+      assert.equal(await evaluate('provider("deepseek").verification?.ok === true'),false);
+      assert.equal(await count('.setup-services li'),2);
+      assert.equal(await evaluate('document.querySelector(".setup-hint").textContent.includes("API Key")'),false);
+      await reviewShot('deepseek-connect');
+      for (const width of [320,390,430]) {
+        await viewport(width,850);
+        await paint();
+        assert.ok(await evaluate(`[...document.querySelectorAll('.setup-dialog[open], .setup-dialog .dialog-footer, .setup-dialog .dialog-body')]
+          .every(el => el.scrollWidth <= el.clientWidth + 1)`));
+        if (width === 430) await reviewShot('deepseek-430');
+      }
+      await viewport(1440,950);
+      await evaluate('setupState.deepseek = {installed:false,version:""}');
+      await click(recheck);
+      await guideState('missing');
+    }
+    await escape();
+  }
+  await evaluate('setupState.deepseek = {installed:true,status:"installed",version:"1.0.0",loggedIn:null}');
+  for (const [service, keyRequired] of [['deepseek-account',false],['deepseek-official',true]]) {
+    await evaluate(`StarportSetup.open('deepseek',{origin:'gear',selection:{model:'flash',service:${q(service)}}})`);
+    await guideState('pending');
+    assert.equal(await evaluate('document.querySelector(".setup-hint").textContent.includes("API Key")'),keyRequired);
+    assert.equal(await count('.setup-hint a[href="https://platform.deepseek.com/api_keys"]'),keyRequired ? 1 : 0);
+    await escape();
+  }
+  await evaluate('setupState.deepseek = {installed:false,status:"missing",version:""}');
+  // Check that missing and connected never share a signal color on any theme.
+  await openGuide('claude');
+  const dot = () => evaluate('getComputedStyle(document.querySelector(".setup-result"),"::before").backgroundColor');
+  for (const theme of ['sea','port','deep-space','light']) {
+    await evaluate('StarportTheme.set('+q(theme)+')');
+    await settleTheme();
+    const missingDot = await dot();
+    await reviewShot(theme+'-missing');
+    for (const [key,patch] of [
+      ['pending',{installed:true,status:'installed',version:'2.1.0',loggedIn:null}],
+      ['connected',{verification:{ok:true}}],
+      ['login',{loggedIn:false}],
+      ['error',{status:'check-failed',error:'Git Bash not found'}],
+      ['missing',{installed:false,status:'missing',version:'',verification:null,error:''}]
+    ]) {
+      await evaluate('setupState.claude='+q(patch));
+      await click(recheck);
+      await guideState(key);
+      if (key === 'connected') assert.notEqual(await dot(), missingDot);
+      if (key === 'error') assert.equal(await count('.setup-hint a[href^="https://git-scm.com/"]'),1);
+      if (key === 'pending' || key === 'error') await reviewShot(theme+'-'+key);
+    }
+  }
+  await escape();
+  // A focus event while an old check is in flight must trigger a fresh check.
+  await evaluate(`(() => {
+    window.fastProbe = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== '/api/providers/setup/check') return fastProbe(url,options);
+      window.fetch = fastProbe;
+      return new Promise(resolve => {
+        window.finishProbe = () => resolve(Response.json(provider('kimi')));
+      });
+    };
+  })()`);
+  await click('.setup-card[data-provider=kimi]');
+  await wait('!!window.finishProbe');
+  assert.equal(await evaluate('document.querySelector(".setup-dialog").dataset.state'),'checking');
+  await evaluate(`(async () => {
+    setupState.kimi = {installed:true,loggedIn:null};
+    window.dispatchEvent(new Event('focus'));
+    await new Promise(done => setTimeout(done,300));
+    finishProbe();
+  })()`);
+  await guideState('pending');
+  await evaluate('setupState.kimi = {installed:false,loggedIn:false}');
+  await click(recheck);
+  await guideState('missing');
+  await escape();
+  await evaluate('setupState.opencode = {missingCommand:"/old/opencode",status:"missing"}');
+  await openGuide('opencode');
+  assert.equal(await evaluate('document.querySelector(".setup-path input").value'),'/old/opencode');
+  assert.equal(await evaluate('document.querySelector(".setup-path").open'),true);
+  await escape();
+  await openGuide('ollama');
+  for (const [key,patch] of [
+    ['offline',{installed:true}], ['empty',{version:'1',hasModels:false}],
+    ['pending',{hasModels:true}], ['connected',{verification:{ok:true}}],
+    ['error',{status:'check-failed',error:'probe failed'}],
+    ['missing',{installed:false,status:'missing',version:'',verification:null}]
+  ]) {
+    await evaluate('setupState.ollama = '+q(patch));
+    await click(recheck);
+    await guideState(key);
+  }
+  await escape();
+  await evaluate('StarportTheme.set("light")');
+  await click(connectTool);
   await wait('!!document.querySelector("#settings-dialog[open]")');
-  await evaluate('document.querySelector("#settings-dialog").close()');
+  await wait('document.querySelectorAll("#connection-list .setup-actions").length === ' + setupIds.length);
+  await assertText('#settings-tab-connections','AI接入');
+  assert.equal(await count('#settings-general #export-all, #settings-general .about'),2);
+  await reviewShot('settings-setup');
+  await click('#connection-list [data-provider=claude] .setup-actions');
+  await guideState('missing');
+  await click('.setup-path summary');
+  await evaluate('document.querySelector(".setup-path input").value="unfinished"');
+  await click(recheck);
+  await guideState('missing');
+  assert.equal(await evaluate('document.querySelector(".setup-path input").value'),'unfinished');
+  await evaluate('document.querySelector(".setup-path input").value=""');
+  await reviewShot('light-path');
+  await evaluate(`(() => {
+    window.fetch = (url, options) => {
+      if (url !== '/api/providers/setup/path' || options.method !== 'POST') return fastProbe(url,options);
+      window.savedPath=JSON.parse(options.body);
+      const {id,...configured} = savedPath;
+      const active = configured.command ? configured : {command:'/automatic/claude',prefixArgs:[]};
+      return Promise.resolve(Response.json({...provider(id),installed:true,status:'installed',loggedIn:false,
+        paths:{configured:configured.command ? configured : null,active,programs:[
+          {command:'/automatic/claude',prefixArgs:[],path:'/automatic/claude',active:!configured.command},
+          {command:'/other/claude',prefixArgs:[],path:'/other/claude',active:configured.command === '/other/claude'}
+        ]}}));
+    };
+    document.querySelector(".setup-path input").value='"/custom tools/claude"';
+  })()`);
+  await click('.setup-path button');
+  await guideState('login');
+  assert.deepEqual(await evaluate('savedPath'),{id:'claude',command:'/custom tools/claude',prefixArgs:[]});
+  await click('.setup-programs summary');
+  assert.equal(await evaluate('document.querySelector(".setup-programs .sp-mono").textContent'),'/custom tools/claude');
+  await click('.setup-programs .setup-program-choice[title="/other/claude"]');
+  await guideState('login');
+  assert.equal(await evaluate('savedPath.command'),'/other/claude');
+  await click('.setup-programs .room-text-action');
+  await guideState('login');
+  assert.equal(await evaluate('savedPath.command'),'');
+  await evaluate('window.fetch=fastProbe; setupState.claude={installed:false,status:"missing",command:""}');
+  await click(recheck);
+  await guideState('missing');
+  await escape();
+  await evaluate('document.querySelector("#settings-dialog").close(); StarportTheme.set("sea")');
+  await openGuide('codex');
+  await evaluate('setupState.codex = {installed:true,loggedIn:false,version:"0.178.0"}; window.dispatchEvent(new Event("focus"))');
+  await guideState('login');
+  await assertText(primary,'登录指南');
+  await reviewShot('sea-login');
   connected.add('codex');
+  await evaluate('setupState.codex.loggedIn = true');
+  await click(recheck);
+  await guideState('pending');
+  await assertText(primary,'选择模型');
+  assert.equal(await evaluate('launches.length'),0);
+  await evaluate('window.fetch = realFetch');
+  await click('.setup-dialog .primary-button');
+  await wait('!!document.querySelector(' + q(gearDialog) + ')');
+  assert.deepEqual(workflows.companion(first.id).gears, []);
+  assert.equal(await evaluate('document.querySelector(".companion-gear-fields select[aria-label=模型]").value'), '');
+  await click(gearDialog + ' button[type="submit"]');
+  assert.deepEqual(workflows.companion(first.id).gears, []);
+  await saveGear('First', 'gpt-5');
   await evaluate('refreshList()');
   await wait(pill('.composer-provider-name') + '?.textContent === "ChatGPT"');
-  assert.equal(await count('.welcome-connection-guide'), 0);
+  assert.equal(await count('.setup-grid'), 0);
   assert.equal(await count(createCompanion), 1);
   await assertCards(defaultOrder, [first.id], '请选择模型');
   assert.equal(workflows.companion(first.id).gears.length, 1);
@@ -214,30 +435,21 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
 
   connected.add('claude');
   await evaluate('refreshList()');
-  const claude = workflows.companion('default_claude');
+  const claude = await request('companions/default_claude', 'PATCH', {gears:[
+    {id:'claude',provider:'claude',name:'Claude Code',model:'claude-sonnet-4-6',effort:''}
+  ]});
   const placeholder = { id: 'default', name: '默认档', provider: 'codex', model: '', effort: '' };
-  await request('companions/' + first.id, 'PATCH', { gears: [placeholder] });
+  // Simulate an upgrade from a version that created a blank default on detection.
+  store.db.prepare("UPDATE companions SET data=json_set(data,'$.gears',json(?),'$.model','') WHERE id=?")
+    .run(JSON.stringify([placeholder]), first.id);
+  await evaluate("StarportWorkflows.load({fresh:true});");
   const firstGearLabel = card(first.id) + ' .welcome-companion-gear';
-  const sidebarGear = '#companion-gears .companion-gear-list-trigger';
-  const popupGear = '#room-provider-popover [data-companion-id="' + first.id + '"] .gear-person-pick small';
-  const assertPlaceholder = async (label, action) => {
-    await assertText(firstGearLabel, label);
-    await assertText('#composer-provider .composer-provider-gear', label);
-    await assertText(sidebarGear, label);
-    await assertText(createCompanion, action);
-    const titles = await evaluate(`[${[firstGearLabel, '#composer-provider', sidebarGear].map(selector =>
-      'document.querySelector(' + q(selector) + ')').join(',')}].flatMap(node =>
-      [node.title, node.getAttribute('aria-label')]).filter(Boolean)`);
-    assert.ok(titles.every(title => !title.includes('默认档')));
-    await click('#composer-provider');
-    await assertText(popupGear, label);
-    assert.equal(await evaluate('document.querySelector(' + q(popupGear) + ').title'), label);
-    await escape();
-  };
+  const pendingGear = card(first.id) + ' .welcome-companion-waiting';
   await assertText(card(claude.id) + ' .welcome-companion-gear', 'Claude Code');
+  await assertText(pendingGear, '请选择模型');
   await click(card(first.id) + ' .welcome-companion-pick');
-  await assertSelection(first.id, '请选择模型');
-  await assertPlaceholder('请选择模型', '创建新伙伴');
+  await wait('!!document.querySelector(' + q(gearDialog) + ')');
+  await evaluate('StarportUI.closeDialog()');
   for (const theme of ['port', 'sea', 'deep-space']) {
     await evaluate('StarportTheme.set(' + q(theme) + ')');
     await settleTheme();
@@ -258,20 +470,66 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     await request('companions/' + claude.id, 'PATCH', { gears: claude.gears });
     await assertText(card(claude.id) + ' .welcome-companion-gear', 'Claude Code');
   }
-  await assertCards(defaultOrder, [first.id, claude.id], '请选择模型');
+  await assertCards(defaultOrder, [claude.id], '请选择模型');
   await viewport(390, 850);
   await evaluate('applyLanguage("en")');
-  await assertPlaceholder('Select a model', 'Create new companion');
+  await assertText(pendingGear, 'Select a model');
+  await assertText(createCompanion, 'Create new companion');
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
   await viewport(1440, 950);
   await evaluate('applyLanguage("zh")');
-  await assertText(firstGearLabel, '请选择模型');
-  await click(firstGearLabel);
+  await assertText(pendingGear, '请选择模型');
+  await click(pendingGear);
   await wait(`!!document.querySelector(${q(gearDialog + ' input[name="gearName"]')})`);
-  assert.equal(await evaluate('document.querySelector(' + q(gearDialog + ' input[name="gearName"]') + ').value'), 'Codex');
+  assert.equal(await evaluate('document.querySelector(' + q(gearDialog + ' input[name="gearName"]') + ').value'), '');
   assert.equal(await count('.gear-actions-menu'), 0);
+  // Installation from a gear editor must not replace the editor or reset its draft.
+  await evaluate(`(() => {
+    const dialog = document.querySelector('#agent-desk-dialog');
+    const [provider, model] = dialog.querySelectorAll('.companion-gear-fields select');
+    provider.value = 'kimi';
+    provider.dispatchEvent(new Event('change',{bubbles:true}));
+    model.value = '__custom__';
+    model.dispatchEvent(new Event('change',{bubbles:true}));
+    for (const [input,value] of [[dialog.querySelector('[aria-label="模型 ID"]'),'private-model'],
+      [dialog.querySelector('[name=gearName]'),'unfinished']]) {
+      input.value=value;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    window.fetch = (url, options) => {
+      if (url === '/api/providers/setup/check') return Promise.resolve(Response.json({...window.testTool,installed:true,loggedIn:true}));
+      return realFetch(url, options);
+    };
+  })()`);
+  await evaluate('window.testTool = provider("kimi")');
+  const gearLink = gearDialog+' .setup-links button';
+  await assertText(gearLink,'检测接入');
+  assert.equal(await evaluate(`[...document.querySelectorAll('#agent-desk-dialog button')].some(b => b.textContent === '查询剩余用量' && !b.hidden)`),false);
+  await reviewShot('gear-missing');
+  await click(gearLink);
+  await guideState('pending');
+  await escape();
+  await assertText(gearLink,'验证连接');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('#agent-desk-dialog [aria-label="模型 ID"], #agent-desk-dialog [name=gearName]')].map(n=>n.value)`),['private-model','unfinished']);
+  await evaluate('window.fetch = realFetch; Object.assign(provider("kimi"),testTool)');
   await saveGear('Codex starter', 'gpt-5');
   await assertSelection(first.id, 'Codex starter');
+  await evaluate(`(() => {
+    const p = currentProvider();
+    window.originalProvider = {...p};
+    p.installed = false;
+    document.querySelector('#prompt').value = 'unsent draft';
+    window.fetch = (url, options) => {
+      if (url === '/api/providers/setup/check') return Promise.resolve(Response.json({...p,installed:false}));
+      return realFetch(url,options);
+    };
+    return sendMessage('unsent draft');
+  })()`);
+  await guideState('missing');
+  await reviewShot('send-recovery');
+  await escape();
+  assert.equal(await evaluate('document.querySelector("#prompt").value'),'unsent draft');
+  await evaluate('window.fetch = realFetch; Object.assign(currentProvider(),originalProvider); document.querySelector("#prompt").value=""; renderWelcome()');
   await assertText(firstGearLabel, 'Codex starter');
   assert.equal(workflows.companion(first.id).gears[0].id, placeholder.id);
   await request('companions/' + first.id, 'PATCH', { gears: presets });
@@ -386,7 +644,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await evaluate('applyLanguage("zh"); newChat()');
   const gemini = 'default_gemini';
   await assertCards(expected, [first.id, claude.id], '请选择模型');
-  await click(card(gemini) + '.pending .welcome-companion-pick');
+  await click(card(gemini) + '.pending .welcome-companion-waiting');
   await saveGear('Gemini via Codex', 'gpt-5');
   await assertSelection(gemini, 'Gemini via Codex');
   await assertCards(expected, [first.id, claude.id, gemini], '请选择模型');
@@ -429,6 +687,28 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   assert.equal(workflows.lastDirectGearIds(true).default?.[first.id], undefined);
   await request('companions/' + first.id, 'PATCH', { gears: [] });
   assert.deepEqual((await request('chats/' + b.id)).chat.companionGears, {});
+  // With no factory companion, the tool name alone must not create a usable target.
+  connected.clear();
+  connected.add('ollama');
+  await viewport(1440, 900);
+  await evaluate('refreshList()');
+  await wait('[...document.querySelectorAll(".welcome-connection-links button")].some(b=>b.textContent.includes("Ollama"))');
+  await evaluate('[...document.querySelectorAll(".welcome-connection-links button")].find(b=>b.textContent.includes("Ollama")).click()');
+  await wait('!!document.querySelector("#agent-desk-dialog[open] .primary-button")');
+  await click('#agent-desk-dialog[open] button[type=submit]');
+  await wait('!!document.querySelector("#agent-desk-dialog[open] select[aria-label=Model]")');
+  await evaluate(`(() => {
+    const form = document.querySelector('#agent-desk-dialog[open]');
+    const select = form.querySelector('select[aria-label=Model]');
+    select.value = '__custom__';
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+    const input = form.querySelector('input[aria-label="Model ID"]');
+    input.value = 'chosen:7b';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await click('#agent-desk-dialog[open] button[type=submit]');
+  await wait('StarportAgentsRoom.activeCompanion()?.name === "Ollama" && currentId() === "ollama"');
+  assert.equal(await evaluate('StarportAgentsRoom.activeCompanion().gears.length'), 1);
   assert.deepEqual(await evaluate('JSON.parse(sessionStorage.getItem("starport-test-console-errors") || "[]")'), []);
   assert.deepEqual(browser.errors, []);
 });

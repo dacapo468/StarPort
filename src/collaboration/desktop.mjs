@@ -4,6 +4,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { Store } from '../storage.mjs';
 import { Runner } from '../runner.mjs';
 import { validateOptions } from '../providers.mjs';
+import { requireSelectedModel } from '../run-model.mjs';
 import { redact,restrictToCurrentUser } from '../process.mjs';
 import { collaborationUrl } from './server.mjs';
 
@@ -227,6 +228,7 @@ export class DesktopWorker {
       const selected=this.link.workspaces.find(row=>row.id===job.workspaceId);if(!selected)throw Error('工作目录尚未由电脑主人开放');
       if(!existsSync(selected.path)||!statSync(selected.path).isDirectory()||realpathSync(selected.path)!==selected.path)throw Error('已开放的工作目录已移动或改变，请在电脑上重新连接');
       const options=remoteOptions(job.provider,job.options,this.link.execution);
+      requireSelectedModel(job.provider,options);
       const chat=this.store.newChat({provider:job.provider,workspace:selected.path,title:'群聊 · '+job.id.slice(0,8),options:{[job.provider]:options}});active.chatId=chat.id;
       await this.runner.start(chat.id,groupPrompt(job),[],{disableContextTools:true,systemTurn:true});const run=this.runner.active.get(chat.id);if(run)await run.done;
       clearTimeout(active.flushTimer);active.flushTimer=null;this.schedule(this.snapshot());await this.drain(active);

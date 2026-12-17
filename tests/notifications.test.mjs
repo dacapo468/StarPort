@@ -47,8 +47,8 @@ async function fixture({language='zh',native=true,implementations,hubOptions={mu
   const port=await hub.listen(),base='http://127.0.0.1:'+port,headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};
   const api=async(path,method='GET',data)=>{const response=await fetch(base+'/api'+path,{method,headers,body:data?JSON.stringify(data):undefined});return {status:response.status,data:await response.json()};};
   const room=hub.store.group('科研');
-  const chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:dataDir,title:'计算衍生论'});
-  const other=hub.store.newChat({provider:'codex',workspace:dataDir,title:'拓扑序数值验证'});
+  const chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:dataDir,title:'计算衍生论',options:{codex:{model:'fixture-model'}}});
+  const other=hub.store.newChat({provider:'codex',workspace:dataDir,title:'拓扑序数值验证',options:{codex:{model:'fixture-model'}}});
   // An open page: its event stream, and what it reports about itself.
   const page=async(client)=>{
     const controller=new AbortController(),response=await fetch(base+'/api/events?client='+client,{headers,signal:controller.signal});
@@ -155,7 +155,7 @@ test('nothing is shown for the chat in front of the user, a stopped task, a desk
     await until(()=>!f.hub.runner.active.has(f.other.id));
     assert.equal(f.notifier.shown.length,3,'a stop the user pressed is not news');
 
-    const desk=f.hub.store.newChat({provider:'codex',workspace:process.cwd(),title:'[工位] 甲',options:{desk:{parentChatId:f.chat.id}}});
+    const desk=f.hub.store.newChat({provider:'codex',workspace:process.cwd(),title:'[工位] 甲',options:{codex:{model:'fixture-model'},desk:{parentChatId:f.chat.id}}});
     const deskRun=await f.hub.runner.start(desk.id,'工位任务',[],{desk:true});await deskRun.done;
     await until(()=>!f.hub.runner.active.has(desk.id));
     assert.equal(f.notifier.shown.length,3,'workflow desks report through their run card');
@@ -252,7 +252,7 @@ for(const outcome of ['done','failed','partial','stopped']){
     t.after(()=>{slow.resolve();return f.close();});
     const {workflows}=f.hub;
     for(const [id,name,provider] of [['a','甲','codex'],['b','乙','claude']]){
-      workflows.createCompanion({name,provider},{id});workflows.addMember(f.chat.group_id,id);
+      workflows.createCompanion({name,provider,model:'fixture-model',...(provider==='deepseek'?{service:'deepseek-account'}:{})},{id});workflows.addMember(f.chat.group_id,id);
     }
     const started=await workflows.dispatch(f.chat.id,{text:'@甲 核对 @乙 复核'});
     const run=workflows.runs.get(started.message.details.workflowRun.id);
@@ -287,7 +287,7 @@ for(const outcome of ['done','failed','partial','stopped']){
     t.after(()=>{release.resolve();return f.close();});
     const {workflows}=f.hub,chatId=f.chat.id;
     for(const [id,name] of [['lead','指挥'],['worker','执行']]){
-      workflows.createCompanion({name,provider:'codex'},{id});workflows.addMember(f.chat.group_id,id);
+      workflows.createCompanion({name,provider:'codex',model:'fixture-model'},{id});workflows.addMember(f.chat.group_id,id);
     }
     const path='/chats/'+chatId+'/collab';
     const mount=await f.api(path,'PUT',{collabId:'builtin_erwin_levi',assignments:{erwin:'lead',levi:'worker'}});
@@ -391,8 +391,8 @@ test('an @-message notifies once everyone named is done, not when 主模型 fini
   t.after(()=>{companionDone.resolve();return hub.close();});
   await hub.listen();
   const {store,workflows}=hub,room=store.group('点名室');workflows.deskPollMs=20;
-  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex'},{id:'a'});workflows.addMember(room.id,'a');
-  const chat=store.newChat({group_id:room.id,provider:'claude',workspace:dataDir,title:'汇总'});
+  workflows.createCompanion({name:'甲',avatar:'🦉',provider:'codex',model:'fixture-model'},{id:'a'});workflows.addMember(room.id,'a');
+  const chat=store.newChat({group_id:room.id,provider:'claude',workspace:dataDir,title:'汇总',options:{claude:{model:'fixture-model'}}});
   const sent=await workflows.dispatch(chat.id,{text:'@甲 查资料 @主模型 同时汇总'});
   const step=who=>store.messageById(chat.id,sent.message.id).details.workflowRun.steps.find(s=>s.companionId===who);
   await until(()=>step('main')?.status==='done'&&!hub.runner.active.has(chat.id));
@@ -446,10 +446,10 @@ for(const outcome of ['background','child-failed','watching','stopped']){
     const page=await f.page('page-companion-calls');
     t.after(async()=>{page.close();allowMainEnd.resolve();await f.close();});
     const {store,runner,workflows,notifications}=f.hub;
-    const checker=workflows.createCompanion({name:'复核',provider:'deepseek',callTargets:[]});
-    const worker=workflows.createCompanion({name:'执行',provider:'codex',callTargets:[checker.id]});
-    const lead=workflows.createCompanion({name:'发起',provider:'claude',callTargets:[worker.id]});
-    const chat=store.newChat({title:'搭档回归',provider:'claude',workspace:f.dataDir});
+    const checker=workflows.createCompanion({name:'复核',provider:'deepseek',model:'fixture-model',service:'deepseek-account',callTargets:[]});
+    const worker=workflows.createCompanion({name:'执行',provider:'codex',model:'fixture-model',callTargets:[checker.id]});
+    const lead=workflows.createCompanion({name:'发起',provider:'claude',model:'fixture-model',callTargets:[worker.id]});
+    const chat=store.newChat({title:'搭档回归',provider:'claude',workspace:f.dataDir,options:{claude:{model:'fixture-model'}}});
     await page.report({focused:true,visible:true,chatId:outcome==='watching'?chat.id:f.other.id});
     const turn=await runner.start(chat.id,'请调用伙伴检查搭档调用',[],{companionId:lead.id});
     if(outcome==='stopped')await stopChildStarted.promise;

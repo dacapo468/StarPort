@@ -32,7 +32,7 @@ async function fixture(){
   const hub=createHub({port:0,dataDir,registry,implementations:{codex},notifier,muteAlerts:false});
   hub.notifications.report('fixture-language',{language:'zh'});
   await hub.listen();
-  const room=hub.store.group('科研'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:dataDir,title:'计算衍生论'});
+  const room=hub.store.group('科研'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:dataDir,title:'计算衍生论',options:{codex:{model:'fixture-model'}}});
   return {hub,notifier,chat,dataDir,close:()=>hub.close()};
 }
 
@@ -79,7 +79,7 @@ test('permission requests, desks and a chat the user is looking at raise no ques
     await rejected.done;await until(()=>!f.hub.runner.active.has(f.chat.id));
     f.notifier.shown.length=0;
 
-    const desk=f.hub.store.newChat({provider:'codex',workspace:f.dataDir,options:{codex:{},desk:{parentChatId:f.chat.id,companionId:'x'}}});
+    const desk=f.hub.store.newChat({provider:'codex',workspace:f.dataDir,options:{codex:{model:'fixture-model'},desk:{parentChatId:f.chat.id,companionId:'x'}}});
     const unattended=await f.hub.runner.start(desk.id,'请向我提问',[],{desk:true});
     await until(()=>f.hub.runner.state(desk.id)?.approvals.length===1);
     assert.equal(f.notifier.shown.length,0);

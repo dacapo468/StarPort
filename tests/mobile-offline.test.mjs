@@ -233,7 +233,7 @@ async function browser(t) {
 test('phone history prepends keep their anchor and refresh preserves the paged offline cache',
   { skip: !existsSync(edge), timeout: 30000 }, async t => {
     const { hub, root, device } = await fixture(t);
-    const chat = hub.store.newChat({ project_bound: true, world_visible: false, title: 'Paged offline history', workspace: process.cwd() });
+    const chat = hub.store.newChat({ project_bound: true, world_visible: false, options: {codex:{model:'fixture-model'}}, title: 'Paged offline history', workspace: process.cwd() });
     for (let i = 0; i < 36; i++) {
       const text = i % 2 ? 'A longer line of conversation.\n'.repeat(180) : 'Short message';
       hub.store.message(chat.id, 'user', 'codex', i + ': ' + text);
@@ -298,7 +298,7 @@ test('phone viewport preserves cached history, cancels a waiting draft, resends 
   { skip: !existsSync(edge), timeout: 50000 }, async t => {
     const { hub, root, device, admin, request } = await fixture(t);
     const project = hub.store.workbench.create({name: 'Offline test project'});
-    const chat = hub.store.newChat({ project_bound: true, world_visible: false, project_id: project.id, title: 'Cached test conversation', workspace: process.cwd() });
+    const chat = hub.store.newChat({ project_bound: true, world_visible: false, project_id: project.id, options:{codex:{model:'fixture-model'}}, title: 'Cached test conversation', workspace: process.cwd() });
     const other = hub.store.newChat({ project_bound: true, world_visible: false, project_id: project.id, title: 'Uncached test conversation', workspace: process.cwd() });
     hub.store.message(chat.id, 'user', 'codex', 'Previously synced message');
     const { call, evaluate, responses, queueRequests } = await browser(t);
@@ -379,8 +379,8 @@ test('phone viewport preserves cached history, cancels a waiting draft, resends 
 test('a deleted conversation leaves a cancellable failure and does not delay later offline sends',
   { skip: !existsSync(edge), timeout: 50000 }, async t => {
     const { hub, root, device, request } = await fixture(t);
-    const deleted = hub.store.newChat({ project_bound: true, world_visible: false, title: 'Conversation to delete', workspace: process.cwd() });
-    const remaining = hub.store.newChat({ project_bound: true, world_visible: false, title: 'Available conversation', workspace: process.cwd() });
+    const deleted = hub.store.newChat({ project_bound: true, world_visible: false, options: {codex:{model:'fixture-model'}}, title: 'Conversation to delete', workspace: process.cwd() });
+    const remaining = hub.store.newChat({ project_bound: true, world_visible: false, options: {codex:{model:'fixture-model'}}, title: 'Available conversation', workspace: process.cwd() });
     const { call, evaluate, responses } = await browser(t);
     await call('Network.enable');
     await call('Page.enable');
@@ -508,7 +508,7 @@ test('mobile workbench freezes cross-provider gears for both immediate queueing 
 
 test('draft versions are idempotent, scoped, and a late send cannot clear a newer edit', async t => {
   const { hub, desktop, request } = await fixture(t);
-  const chat = hub.store.newChat({ project_bound: true, world_visible: false });
+  const chat = hub.store.newChat({ project_bound: true, world_visible: false, options: { codex: { model: 'fixture-model' } } });
   const hidden = hub.store.newChat({ project_bound: false });
   const http = (path, method = 'GET', body) => fetch(desktop + '/api/workbench/' + path, {
     method, headers: { 'X-Hub-Token': hub.token }, body: body && JSON.stringify(body)
@@ -592,7 +592,8 @@ test('manual mobile reconnect waits for the current stream and sync, then report
 test('separate Edge profiles synchronize drafts and language and preserve composing and late sends',
   { skip: !existsSync(edge), timeout: 55000 }, async t => {
     const { hub, desktop, root, device } = await fixture(t);
-    const chat = hub.store.newChat({ project_bound: true, world_visible: false, title: 'Mobile drafts' });
+    hub.workflows.createCompanion({ name: 'Mobile draft partner', provider: 'codex', model: 'gpt-5' });
+    const chat = hub.store.newChat({ project_bound: true, world_visible: false, title: 'Mobile drafts', provider: 'codex', options: { codex: { model: 'gpt-5' } } });
     const id = JSON.stringify(chat.id);
     const desk = await browser(t), phone = await browser(t);
     const artifact = process.env.STARPORT_MOBILE_SCREENSHOTS;

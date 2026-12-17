@@ -45,12 +45,8 @@ test('Codex catalogs retain per-model native defaults, descriptions and none wit
   assert.throws(()=>validateEffort(catalog,{model:'missing-model',effort:'high'}),/未找到「missing-model」.*暂未确认/);
 });
 
-test('DeepSeek preserves explicit Off, scopes saved effort to provider and model, and disambiguates catalogs',()=>{
-  const saved={provider:'a',model:'one',reasoningEffort:'max'};
-  assert.equal(resolveDeepseekSelection({},saved).reasoningEffort,'max');
-  assert.equal(resolveDeepseekSelection({model:'two'},saved).reasoningEffort,undefined);
-  assert.equal(resolveDeepseekSelection({provider:'b'},saved).reasoningEffort,undefined);
-  assert.equal(resolveDeepseekSelection({model:'two',effort:'off'},saved).reasoningEffort,'off');
+test('DeepSeek preserves explicit Off and disambiguates model capabilities by channel',()=>{
+  assert.equal(resolveDeepseekSelection({provider:'a',model:'two',effort:'off'}).reasoningEffort,'off');
   const catalog={models:[{id:'same',provider:'a',effort:effortChoices(['off','high'])},{id:'same',provider:'b',effort:effortChoices(['low'])}]};
   assert.doesNotThrow(()=>validateEffort(catalog,{provider:'a',model:'same',effort:'off'}));
   assert.throws(()=>validateEffort(catalog,{provider:'b',model:'same',effort:'off'}),/不支持/);

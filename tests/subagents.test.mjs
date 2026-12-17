@@ -67,7 +67,7 @@ test('duplicate events preserve clocks; only confirmed completions count as comp
   assert.equal(rows[1].status,'error');assert.equal(rows[2].status,'complete');assert.equal(rows[2].endedAt,500);
 });
 test('runner broadcasts child progress, saves it for reload, and settles stopped children',async()=>{
-  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd()}),events=[];
+  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd(),options:{antigravity:{model:'fixture-model'}}}),events=[];
   const registry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({}),record:()=>{}};
   const runner=new Runner(store,registry,(type,data)=>events.push({type,data:structuredClone(data)}),{antigravity:async({emit})=>{
     emit({type:'subagent',id:'a',task:'find operators',startedAt:start,updatedAt:start+1000,status:'running'});
@@ -81,7 +81,7 @@ test('runner broadcasts child progress, saves it for reload, and settles stopped
 });
 test('history recovery is bounded by the next turn and persists completed native children',async t=>{
   const f=fixture(t);f.summary(child,parent,'CASCADE_RUN_STATUS_IDLE',0);
-  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd()});
+  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd(),options:{antigravity:{model:'fixture-model'}}});
   const message=store.message(chat.id,'assistant','antigravity','done','complete',{sessionId:parent});
   store.db.prepare('UPDATE messages SET created=? WHERE id=?').run(new Date(start-1000).toISOString(),message.id);
   const runner=new Runner(store,{},()=>{});runner.subagentReader=f.reader;
@@ -90,7 +90,7 @@ test('history recovery is bounded by the next turn and persists completed native
 });
 
 test('runner polls native children during a quiet parent turn and does not manufacture activity on reread',{timeout:15000},async t=>{
-  const f=fixture(t),store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd()});
+  const f=fixture(t),store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd(),options:{antigravity:{model:'fixture-model'}}});
   let finish;
   const sessionEmitted=Promise.withResolvers();
   const observed=[Promise.withResolvers(),Promise.withResolvers()];

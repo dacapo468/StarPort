@@ -210,7 +210,7 @@ test('a replaced CLI during preflight starts one turn with the new program',asyn
   registerFixtureProviders(hub.store,f);
   await hub.listen();
   try{
-    const room=hub.store.group('upgrade-preflight'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory});
+    const room=hub.store.group('upgrade-preflight'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory,options:{codex:{model:'fixture-model'}}});
     const resolveAttachments=hub.attachments.resolve.bind(hub.attachments);
     hub.attachments.resolve=async ids=>{
       const resolved=await resolveAttachments(ids);
@@ -234,7 +234,7 @@ test('running turns finish on the old process; the next turn resumes through the
   const port=await hub.listen();
   try{
     hub.workflows.saveSettings({companionCallsEnabled:false});
-    const room=hub.store.group('upgrade-fixture'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory});
+    const room=hub.store.group('upgrade-fixture'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory,options:{codex:{model:'fixture-model'}}});
     const first=await hub.runner.start(chat.id,'slow fixture prompt');
     for(let tries=0;tries<40;tries++){
       try{if(readFileSync(f.calls,'utf8').includes('turn/start turn-one'))break;}catch{}
@@ -264,7 +264,7 @@ test('an upgrade after session binding still resumes once before adapter submiss
   await hub.listen();
   try{
     hub.workflows.saveSettings({companionCallsEnabled:false});
-    const room=hub.store.group('upgrade-final'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory});
+    const room=hub.store.group('upgrade-final'),chat=hub.store.newChat({group_id:room.id,provider:'codex',workspace:f.directory,options:{codex:{model:'fixture-model'}}});
     const first=await hub.runner.start(chat.id,'first fixture prompt');
     await first.done;
     hub.runner.prompts.text=async()=>{

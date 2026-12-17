@@ -1810,8 +1810,11 @@ test('gearVersion 2 seats allow cross-provider temporary gear selection and guar
   selects[0].value = 'claude';
   selects[0].onchange?.();
   await settle();
-  selects[1].value = '';
+  selects[1].value = '__custom__';
   selects[1].onchange?.();
+  const model = controls(editor, 'input').find(input => !input.hidden);
+  model.value = 'opus';
+  model.oninput();
 
   delete f.data.crossProviderGears;
   await withClass(editor, 'collab-gear-apply')[0].click();

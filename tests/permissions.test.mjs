@@ -54,7 +54,7 @@ test('permission changes persist per chat, do not affect siblings, and cannot ch
   let finish;
   const registry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({nativeAutoReview:true}),record:()=>{},list:async()=>[]};
   const hub=createHub({port:0,dataDir:mkdtempSync(join(tmpdir(),'starport-permissions-')),registry,implementations:{codex:async()=>new Promise(resolve=>finish=resolve)}});
-  const group=hub.store.group('Independent'),a=hub.store.newChat({group_id:group.id,workspace:process.cwd()}),b=hub.store.newChat({group_id:group.id,workspace:process.cwd()});
+  const group=hub.store.group('Independent'),a=hub.store.newChat({group_id:group.id,workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}),b=hub.store.newChat({group_id:group.id,workspace:process.cwd()});
   const port=await hub.listen();t.after(()=>hub.close());const url=`http://127.0.0.1:${port}/api/chats/${a.id}`,headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};
   const patch=body=>fetch(url,{method:'PATCH',headers,body:JSON.stringify({options:body})});
   assert.equal((await patch({permissionMode:'auto-review'})).status,200);
@@ -65,7 +65,7 @@ test('permission changes persist per chat, do not affect siblings, and cannot ch
   assert.equal((await patch({permissionMode:'ask',sandbox:'danger-full-access'})).status,200);assert.equal(hub.store.chat(a.id).options.codex.sandbox,'workspace-write');
 });
 test('unsupported native auto-review fails before a message or model run is created',async()=>{
-  const store=new Store(':memory:'),chat=store.newChat({workspace:process.cwd(),options:{codex:{permissionMode:'auto-review'}}});let called=false;
+  const store=new Store(':memory:'),chat=store.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-model',permissionMode:'auto-review'}}});let called=false;
   const runner=new Runner(store,{resolve:()=>({command:process.execPath}),probe:async()=>({nativeAutoReview:false,version:'1.2.3'})},()=>{},{codex:async()=>called=true});
   await assert.rejects(()=>runner.start(chat.id,'Test'),/Codex 1\.2\.3.*app-server.*暂不支持自动审核/);assert.equal(called,false);assert.equal(store.messages(chat.id).length,0);assert.equal(runner.active.size,0);store.close();
 });

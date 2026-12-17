@@ -93,7 +93,7 @@ test('context API recalculates saved usage after settings/native changes without
     const base='http://127.0.0.1:'+await hub.listen(),html=await (await fetch(base)).text();
     const headers={'X-Hub-Token':html.match(/name="hub-token" content="([^"]+)"/)[1]};
     hub.workflows.saveSettings({companionCallsEnabled:false});
-    const chat=hub.store.newChat({workspace:process.cwd()});hub.store.setSetting('context.settings',{budgets:{codex:500}});
+    const chat=hub.store.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});hub.store.setSetting('context.settings',{budgets:{codex:500}});
     await hub.runner.start(chat.id,'fictional question');await hub.runner.active.get(chat.id).done;
     const messages=hub.store.messages(chat.id),session=hub.store.session(chat.id,'codex');
     const read=async suffix=>(await fetch(base+'/api/chats/'+chat.id+'/context'+suffix,{headers})).json();

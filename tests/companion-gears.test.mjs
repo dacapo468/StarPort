@@ -72,8 +72,9 @@ function putLegacyMember(store,table,scope,companion,config) {
 }
 
 test('gear records enforce their field boundary, order, unique names and IDs, and size', () => {
-  assert.equal(companionData({ name: 'Legacy' }).gears.length, 1);
+  assert.deepEqual(companionData({ name: 'Unconfigured' }).gears, []);
   assert.deepEqual(companionData(person).gears, [first, review]);
+  assert.throws(() => companionData({ ...person, gears: [{ ...review, model: '  ' }] }), invalid);
   assert.deepEqual(companionData({ ...person, gearVersion: 2, gears: [] }).gears, []);
   for (const gears of [
     [{ ...review, provider: 'unknown' }], [{ ...review, options: {} }], [{ ...review, access: 'full' }],
@@ -84,6 +85,24 @@ test('gear records enforce their field boundary, order, unique names and IDs, an
   ]) assert.throws(() => companionData({ ...person, gears }), invalid);
   assert.deepEqual(companionData({ provider: 'claude' }, { ...person, gears: [{ ...review, provider: undefined }] }).gears,
     [{ ...first, provider: 'claude' }, review]);
+});
+
+test('DeepSeek gear and seat choices require a channel even when the model ID is known', () => {
+  const gear = { id: 'ds', name: 'Flash', provider: 'deepseek', model: 'flash', effort: '' };
+  const partner = { name: 'DeepSeek', provider: 'deepseek', gearVersion: 2, gears: [gear] };
+  const seat = { mode: 'preset', gearId: gear.id };
+  const override = { mode: 'adhoc', model: gear.model };
+  assert.throws(() => companionData(partner), /请选择模型/);
+  assert.throws(() => seatGearData(seat, partner), /请选择模型/);
+  assert.throws(() => seatGearData(override, partner), /请选择模型/);
+  const legacy = companionData(partner, null, { allowLegacyGears: true });
+  assert.deepEqual(companionData({ name: 'Renamed' }, legacy).gears, [gear]);
+  for (const service of ['deepseek-account', 'deepseek-official']) {
+    const saved = companionData({ gears: [{ ...gear, service }] }, legacy);
+    assert.equal(saved.gears[0].service, service);
+    assert.deepEqual(seatGearData(seat, saved), seat);
+    assert.equal(seatGearData({ ...override, service }, partner).service, service);
+  }
 });
 
 test('removing the last gear cleans conversation history, seats and portable templates atomically', t => {
@@ -122,21 +141,53 @@ test('legacy built-in classification examines stored settings and preserves used
     store.db.prepare('INSERT INTO companions VALUES(?,?,?,?)').run(id,JSON.stringify(data),'before','before');
   };
   insert('default_chatgpt'); insert('default_gemini',{model:'legacy'});
+  insert('default_codebuddy',{name:'混元'});
   insert('default_claude');insert('default_deepseek',{gears:[{...review,provider:'deepseek'}]});
   workflows.addMember(room.id,'default_claude');
   world.ensureDefaultCompanions({force:true,avatars:[],portraits:[]});
+  assert.deepEqual(workflows.companion('default_codebuddy').gears,[]);
   assert.deepEqual(workflows.companion('default_chatgpt').gears,[]);
-  assert.equal(workflows.companion('default_chatgpt').pendingDefaultGear,true);
   const renamed=workflows.updateCompanion('default_chatgpt',{name:'GPT',provider:'codex'});
-  assert.equal(renamed.pendingDefaultGear,true);
+  assert.deepEqual(renamed.gears,[]);
   assert.equal(workflows.companion('default_gemini').gears[0].model,'legacy');
   assert.equal(workflows.companion('default_claude').gears.length,1);
   assert.equal(workflows.companion('default_deepseek').gears.length,2);
   world.syncConnectedProviders(['codex']);
-  assert.equal(workflows.companion('default_chatgpt').gears.length,1);
+  assert.deepEqual(workflows.companion('default_chatgpt').gears,[]);
+  assert.equal(world.activateWorkbenchCompanion({provider:'codex',companionId:'default_chatgpt'}),true);
+  assert.ok(store.setting('workbench.personalRoster',[]).includes('default_chatgpt'));
+  assert.deepEqual(workflows.companion('default_chatgpt').gears,[]);
   workflows.updateCompanion('default_chatgpt',{gears:[]});
   world.syncConnectedProviders([]);world.syncConnectedProviders(['codex']);
   assert.deepEqual(workflows.companion('default_chatgpt').gears,[]);
+});
+
+test('old empty gears can only be completed in place and cannot launch a turn', t => {
+  const { workflows, mounts, project, chat, store, bind, lead } = workbenchFixture(t);
+  const person = workflows.createCompanion({ name: '旧伙伴' });
+  const placeholder = { ...first, model: '', effort: '' };
+  store.db.prepare("UPDATE companions SET data=json_set(data,'$.gears',json(?)) WHERE id=?")
+    .run(JSON.stringify([placeholder]), person.id);
+  store.db.prepare('INSERT INTO last_direct_gears VALUES(?,?,?)').run(project.id,person.id,first.id);
+  assert.deepEqual(workflows.updateCompanion(person.id,{name:'改名'}).gears,[placeholder]);
+  assert.throws(()=>workflows.updateCompanion(person.id,{gears:[{...placeholder,name:'新档名'}]}),/请选择模型/);
+  assert.throws(()=>workflows.rememberWorkbenchGear(project.id,person.id,first.id),/请选择模型/);
+  assert.throws(()=>workflows.snapshotSpec(person.id,undefined,chat),/请选择模型/);
+  assert.throws(()=>workflows.snapshotSpec(person.id,{mode:'adhoc',model:' '},chat),/请选择模型/);
+  assert.throws(()=>bind(person,first.id),/请选择模型/);
+
+  const mount=mounts.saveMount(chat.id,{collabId:'builtin_all_hands',
+    assignments:{commander:lead.id,builder:person.id,inspector:lead.id}});
+  assert.match(mounts.view(mount).blockers.join(' '),/请选择模型/);
+  assert.throws(()=>mounts.saveMount(chat.id,{mountId:mount.id,seatGears:{
+    builder:{mode:'adhoc',model:''}
+  }}),/请选择模型/);
+
+  const completed=workflows.updateCompanion(person.id,{gears:[{...placeholder,model:'chosen-model'}]});
+  assert.equal(completed.gears[0].id,first.id);
+  assert.equal(workflows.snapshotSpec(person.id,undefined,chat).model,'chosen-model');
+  assert.equal(bind(person,first.id).options.codex.model,'chosen-model');
+  assert.deepEqual(mounts.view(mount).blockers,[]);
 });
 
 test('preset and temporary gears reject known foreign models and support custom IDs', () => {
@@ -149,7 +200,7 @@ test('preset and temporary gears reject known foreign models and support custom 
   for (const [provider, model] of [['claude', 'gateway/custom-v2'], ['codex', 'gpt-research-preview'],
     ['antigravity', 'claude-sonnet-4-6'], ['ollama', 'gpt-oss:20b']]) {
     const base = { name: 'Tester', provider };
-    assert.equal(companionData({ ...base, gears: [{ ...review, provider, model }] }).gears[1].model, model);
+    assert.equal(companionData({ ...base, gears: [{ ...review, provider, model }] }).gears[0].model, model);
     assert.equal(seatGearData({ ...adhoc, model }, base).model, model);
   }
 });
@@ -182,7 +233,7 @@ test('mount patches keep other roles, leave the old roster alone and clear stale
     assert.throws(() => patch({ seatGears: { inspector: invalidGear } }), invalid);
   }
   assert.throws(() => patch({ seatGears: { bogus: null } }), invalid);
-  const replacement = workflows.createCompanion({ name: 'Claude', provider: 'claude' });
+  const replacement = workflows.createCompanion({ name: 'Claude', provider: 'claude', model: 'sonnet' });
   assert.deepEqual(patch({ assignments: { inspector: replacement.id } }).seatGears.inspector, firstSeat);
   patch({ seatGears: { builder: adhoc } });
   workflows.updateCompanion(partner.id, { provider: 'claude' });
@@ -722,7 +773,7 @@ test('equal gears support cross-provider presets, promotion, deletion fallback, 
 test('reconciling a gear across Claude, Qoder and Antigravity preserves only explicit room readonly access', t => {
   const { workflows, store, room } = fixture(t);
   const gear = { id: 'changing', name: '跨厂档', provider: 'claude', model: 'sonnet', effort: '' };
-  const buddy = workflows.createCompanion({ name: '跨厂伙伴', provider: 'claude', options: {}, gears: [gear] });
+  const buddy = workflows.createCompanion({ name: '跨厂伙伴', provider: 'claude', model: 'sonnet', options: {}, gears: [gear] });
   const writable = store.group('可写');
   workflows.addMember(room.id, buddy.id);
   workflows.addMember(writable.id, buddy.id);
@@ -783,7 +834,7 @@ for(const provider of ['ollama','deepseek']){
     const {bundles:[bundle]}=templates.importLegacyTemplateBundle({format:'starport-room-template',version:1,template:{
       name:'Legacy preset',members:[{slotId:'slot_a',config:{name:'Readonly',provider:'claude',model:'sonnet',
         access:'readonly',options:{permissionMode:'dontAsk'},gears:[
-          {id:'custom',name:'Cross provider',provider,model:'test-model'},
+          {id:'custom',name:'Cross provider',provider,model:'test-model',...(provider==='deepseek'?{service:'cloud'}:{})},
           {id:'agy',name:'Antigravity',provider:'antigravity',model:'gemini-3-pro'},
         ]}}],
     }});

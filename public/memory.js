@@ -10,7 +10,8 @@ globalThis.StarportMemory=(()=>{
   const kinds={fact:'基本信息',preference:'偏好',goal:'长期目标',value:'价值观',knowledge:'共同知识'};
   const labels={confirmed:'已确认',candidate:'候选记忆',profile:'用户画像'};
   const reviewReasons={
-    manual_review:'提交时项目开着手动审核',global_scope:'全局记忆需要你确认',same_title:'提交时项目中已有同名记忆',
+    manual_review:'提交时项目开着手动审核',global_scope:'全局记忆需要你确认',same_title:'同一范围内已有同名记忆',
+    history_scan:'从导入的历史对话中提炼，需核对原话',
     pending_update:'提交时同一条记忆已有待审更新',stale_revision:'提交时原记忆版本已过期',missing_revision:'提交时没带可核验的原记忆版本',
     user_edited:'提交时原记忆已有你的手动编辑',sync_conflict:'提交时存在同步冲突',legacy_project:'提交时旧项目缺少手动审核设置',backup:'从备份恢复'
   };
@@ -230,7 +231,7 @@ globalThis.StarportMemory=(()=>{
   }
   function settings(){
     const details=el('details',{class:'memory-settings'});details.append(translated('summary','记忆设置'));
-    for(const [key,label]of [['enabled','跨助手共享已确认记忆'],['capture','从新对话提出候选记忆'],['search','允许助手按需检索历史对话']]){
+    for(const [key,label]of [['enabled','跨助手共享已确认记忆'],['capture','允许从新对话和手动选择的历史对话提炼候选记忆'],['search','允许助手按需检索历史对话']]){
       const input=el('input',{type:'checkbox','data-memory-setting':key,checked:snapshot?.[key]??true});
       input.onchange=async()=>{input.disabled=true;try{await api('/memories/config','PATCH',{[key]:input.checked});await refresh();}catch(error){input.checked=!input.checked;toast(error.message);}finally{input.disabled=false;}};
       details.append(el('label',{},[input,translated('span',label)]));

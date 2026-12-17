@@ -39,9 +39,9 @@ test('only the owner edits or dissolves a group, and all members see validated m
 test('dissolution preserves history, cancels queued work, stops running work, and restores with a fresh invite',async t=>{
   const {store,a,b,c,room}=await setup();t.after(()=>store.close());
   const registration=store.registerDevice(a.user.id,{name:'测试电脑'}),device=store.device(registration.token);
-  const publication={workspaces:[{id:'workspace',name:'测试目录'}],providers:[{id:'codex',name:'Codex',available:true,models:[]}]};
+  const publication={workspaces:[{id:'workspace',name:'测试目录'}],providers:[{id:'codex',name:'Codex',available:true,models:[{id:'fixture'}]}]};
   store.poll(device,{bootId:'boot',published:publication});store.bind(a.user.id,{deviceId:device.id});
-  const options={content:'测试调用',provider:'codex',workspaceId:'workspace'};
+  const options={content:'测试调用',provider:'codex',workspaceId:'workspace',options:{model:'fixture'}};
   const running=store.invoke(a.user.id,room.id,{...options,clientId:'running'});
   const queued=store.invoke(a.user.id,room.id,{...options,clientId:'queued'});
   const claim=store.poll(device,{bootId:'boot',published:publication}).job;store.start(device,claim.id,{claimToken:claim.claimToken});

@@ -142,7 +142,7 @@ test('Runner persists final answer separately while retaining all raw commentary
   const runner=new Runner(store,registry,()=>{},{deepseek:async({emit})=>{
     emit({type:'delta',text:'Checking\n\nFinal'});emit({type:'activity',item:{id:'intro',kind:'text',text:'Checking'}});emit({type:'final-answer',text:'Final'});
   }});t.after(async()=>{await runner.close();store.close();rmSync(directory,{recursive:true,force:true});});
-  const chat=store.newChat({provider:'deepseek',workspace:process.cwd()});await runner.start(chat.id,'hi');await runner.active.get(chat.id).done;
+  const chat=store.newChat({options:{deepseek:{model:'fixture-model',provider:'fixture-service'}},provider:'deepseek',workspace:process.cwd()});await runner.start(chat.id,'hi');await runner.active.get(chat.id).done;
   const saved=store.messages(chat.id).at(-1);assert.equal(saved.details.finalAnswer,'Final');assert.equal(saved.content,'Checking\n\nFinal');assert.equal(saved.details.activity[0].text,'Checking');
 });
 
@@ -152,7 +152,7 @@ test('Codex child notifications survive a companion desk run and reload with nes
   const registry={resolve:()=>runtime,probe:async()=>({}),record:()=>{}};
   const runner=new Runner(store,registry,()=>{},{codex:args=>runCodex({...args,emit:event=>{events.push(event);args.emit(event);}})});
   t.after(async()=>{await runner.close();store.close();});
-  const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{desk:{call:true}}});
+  const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'},desk:{call:true}}});
   await runner.start(chat.id,'fixture');
   await runner.active.get(chat.id)?.done;
   assert.equal(events.filter(event=>event.type==='replace').at(-1).text,'Parent final answer');

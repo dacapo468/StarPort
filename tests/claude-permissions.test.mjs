@@ -38,9 +38,9 @@ test('saved permissions reach a resumed native session and lowering permissions 
   const registry={resolve:()=>base.runtime,probe:async()=>({loggedIn:true}),record:()=>{},list:async()=>Object.values(PROVIDERS)};
   const hub=createHub({port:0,dataDir:mkdtempSync(join(tmpdir(),'starport-claude-permissions-')),registry,
     implementations:{claude:args=>runClaude({...args,makeQuery:nativeQuery(options=>observed.push(options))})}});
-  const chat=hub.store.newChat({provider:'claude',workspace:process.cwd(),options:{claude:{permissionMode:'acceptEdits'}}});
-  const other=hub.store.newChat({provider:'claude',workspace:process.cwd()});
-  const partner=hub.workflows.createCompanion({name:'Speed test',avatar:'S',avatarImage:'speed.png',provider:'claude',options:{fastMode:true}});
+  const chat=hub.store.newChat({provider:'claude',workspace:process.cwd(),options:{claude:{model:'sonnet',permissionMode:'acceptEdits'}}});
+  const other=hub.store.newChat({provider:'claude',workspace:process.cwd(),options:{claude:{model:'sonnet'}}});
+  const partner=hub.workflows.createCompanion({name:'Speed test',avatar:'S',avatarImage:'speed.png',provider:'claude',model:'sonnet',options:{fastMode:true}});
   hub.store.setSetting('world.chatCompanions',{[chat.id]:partner.id});
   const port=await hub.listen();t.after(()=>hub.close());
   const url=`http://127.0.0.1:${port}/api/chats/${chat.id}`,headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};

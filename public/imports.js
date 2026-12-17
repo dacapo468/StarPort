@@ -142,6 +142,7 @@ globalThis.StarportImports = (() => {
 
     const status = el('p', { class: 'history-result', role: 'status' });
     const errors = el('div', { class: 'history-errors', role: 'status' });
+    const memoryScan = globalThis.StarportHistoryMemory?.mount({ sources, dialog });
 
     dialog.replaceChildren(
       el('div', { class: 'dialog-heading' }, [
@@ -169,6 +170,7 @@ globalThis.StarportImports = (() => {
           group,
           groupName
         ]),
+        memoryScan?.node,
         el('div', { class: 'history-feedback' }, [status, errors])
       ]),
       el('div', { class: 'dialog-footer' }, [cancel, submit])
@@ -355,6 +357,7 @@ globalThis.StarportImports = (() => {
       if (source.value === 'starport') { dialog.close(); globalThis.StarportTransfer.openImport(); return; }
       if (!sources.has(source.value)) return;
       sourceId = source.value;
+      memoryScan?.reset();
       generation++;
       previewGeneration++;
       selected.clear();
@@ -382,7 +385,10 @@ globalThis.StarportImports = (() => {
         status.textContent = t('请填写新项目名称');
         return;
       }
+      const model = memoryScan?.snapshot();
+      const importedIds = [];
       busy = true;
+      memoryScan?.lock(true);
       stop = false;
       generation++;
       loading = false;
@@ -409,6 +415,7 @@ globalThis.StarportImports = (() => {
           try {
             const result = await api('/workbench/history/' + encodeURIComponent(sourceId) + '/import', 'POST', { id: row.id, project_id: groupId });
             result.status === 'skipped' ? skipped++ : imported++;
+            if (result.status === 'imported') importedIds.push(result.chatId);
             selected.delete(row.id);
             row.importedChatId = result.chatId;
             const visible = rows.find(r => r.id === row.id);
@@ -429,10 +436,15 @@ globalThis.StarportImports = (() => {
           skipped,
           failed
         });
+        if (model && importedIds.length && !stop) {
+          try { await memoryScan.start(importedIds, model); }
+          catch (e) { errors.append(el('p', { class: 'error-note', text: notice(e.message) })); }
+        }
       } catch (e) {
         status.textContent = notice(e.message);
       } finally {
         busy = false;
+        memoryScan?.lock(false);
         cancel.hidden = true;
         renderRows();
         await refresh().catch(e => toast(e.message));

@@ -11,6 +11,7 @@ import {createHub} from '../src/server.mjs';
 const gate=()=>{let resolve;return {promise:new Promise(r=>resolve=r),resolve:()=>resolve()};};
 const until=async check=>{for(let i=0;i<200;i++){if(check())return;await new Promise(r=>setTimeout(r,5));}throw Error('Fixture did not reach expected state');};
 const registry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({loggedIn:true}),list:async()=>[],record:()=>{}};
+const selected=(provider='codex')=>({[provider]:{model:'fixture-model',...(provider==='deepseek'?{provider:'deepseek-account'}:{})}});
 function fixture(provider='codex',failure=false){
   const store=new Store(':memory:'),release=gate(),calls=[],steered=[];
   const runner=new Runner(store,registry,()=>{},{[provider]:async({emit,setControl,prompt,session,signal})=>{
@@ -18,10 +19,80 @@ function fixture(provider='codex',failure=false){
     if(calls.length===1){await release.promise;if(signal.aborted)throw Object.assign(Error('stopped'),{canceled:true});if(failure)throw Error('native failure');}
     emit({type:'replace',text:'Final '+calls.length});
   }});
-  const chat=store.newChat({provider,workspace:process.cwd()});
+  const chat=store.newChat({provider,workspace:process.cwd(),options:selected(provider)});
   return {store,runner,chat,release,calls,steered,async close(){release.resolve();await runner.close();store.close();}};
 }
 const add=(f,text,id=randomUUID())=>f.runner.enqueue(f.chat.id,{text,clientId:id,runId:f.runner.state(f.chat.id)?.id}).queued;
+
+test('missing final model or DeepSeek channel stops direct sends and preserves legacy queued drafts',async()=>{
+  const store=new Store(':memory:'),calls=[];
+  let probes=0;
+  const runner=new Runner(store,{...registry,probe:async()=>{probes++;return {loggedIn:true};}},()=>{}, {
+    deepseek:async({options,emit})=>{calls.push(options);emit({type:'replace',text:'Selected model replied'});}
+  });
+  const missing={status:409,message:'请选择模型'};
+  try{
+    const empty=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'  '}}});
+    await assert.rejects(runner.start(empty.id,'Choose a model'),missing);
+    assert.throws(()=>runner.enqueue(empty.id,{text:'Unselected',clientId:'unselected'}),missing);
+    assert.deepEqual(store.queue.list(empty.id),[]);
+    const chat=store.newChat({provider:'deepseek',workspace:process.cwd(),options:{deepseek:{model:'fixture-model'}}});
+    await assert.rejects(runner.start(chat.id,'Choose a channel'),missing);
+    const row=store.queue.add(chat.id,{text:'Legacy queued message',clientId:'legacy'});
+    await assert.rejects(runner.dispatchQueue(chat.id,row.id,row.revision),missing);
+    const held=store.queue.get(chat.id,row.id);
+    assert.equal(held.state,'held');
+    assert.equal(held.details.error,'请选择模型');
+    assert.deepEqual(store.messages(empty.id),[]);
+    assert.deepEqual(store.messages(chat.id),[]);
+    assert.equal(probes,0);
+
+    store.updateChat(chat.id,{options:selected('deepseek')});
+    const sent=await runner.dispatchQueue(chat.id,held.id,held.revision);
+    await sent.done;
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].model,'fixture-model');
+    assert.equal(calls[0].provider,'deepseek-account');
+    assert.deepEqual(store.queue.list(chat.id),[]);
+    assert.equal(store.messages(chat.id)[0].content,'Legacy queued message');
+  }finally{await runner.close();store.close();}
+});
+
+test('a frozen legacy collaboration with a missing selection cannot consume its queued message',async()=>{
+  const store=new Store(':memory:');
+  const runner=new Runner(store,registry,()=>{});
+  runner.workflows={busy:()=>false,runCollab:()=>assert.fail('Invalid seat reached collaboration execution')};
+  try{
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:selected()});
+    const row=store.queue.add(chat.id,{text:'Legacy collaboration',clientId:'legacy-collab',collab:{collabId:'review',
+      snapshot:{tuning:{reviewer:{provider:'deepseek',model:'fixture-model',service:''}}}}});
+    await assert.rejects(runner.dispatchQueue(chat.id,row.id,row.revision),{status:409,message:'请选择模型'});
+    const held=store.queue.get(chat.id,row.id);
+    assert.equal(held.state,'held');
+    assert.equal(held.details.seatSnapshotInvalid,true);
+    assert.equal(held.content,row.content);
+    assert.deepEqual(store.messages(chat.id),[]);
+  }finally{await runner.close();store.close();}
+});
+
+test('unselected chat and queue requests return 409 before accepting a user message',async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'starport-unselected-send-'));
+  const hub=createHub({port:0,mobilePort:0,dataDir:folder,registry,
+    implementations:{codex:()=>assert.fail('Unselected model reached the adapter')}});
+  t.after(()=>hub.close());
+  const port=await hub.listen();
+  const chat=hub.store.newChat({provider:'codex',workspace:folder});
+  for(const path of ['messages','queue']){
+    const response=await fetch(`http://127.0.0.1:${port}/api/chats/${chat.id}/${path}`,{
+      method:'POST',headers:{'X-Hub-Token':hub.token,'Content-Type':'application/json'},
+      body:JSON.stringify({text:'Keep this draft',clientId:'no-model'})
+    });
+    assert.equal(response.status,409);
+    assert.equal((await response.json()).error,'请选择模型');
+  }
+  assert.deepEqual(hub.store.messages(chat.id),[]);
+  assert.deepEqual(hub.store.queue.list(chat.id),[]);
+});
 
 test('queue moves persist through reopen and backup, including rows from the old schema',async()=>{
   const folder=await mkdtemp(join(tmpdir(),'starport-queue-order-')),file=join(folder,'hub.sqlite');
@@ -59,7 +130,7 @@ test('queue order route rejects stale and blocked moves and dispatches each mess
   const folder=await mkdtemp(join(tmpdir(),'starport-queue-order-api-')),release=gate();
   const hub=createHub({port:0,dataDir:folder,registry,implementations:{codex:async()=>{await release.promise;}}});
   try{
-    const port=await hub.listen(),chat=hub.store.newChat({provider:'codex',workspace:folder});
+    const port=await hub.listen(),chat=hub.store.newChat({provider:'codex',workspace:folder,options:selected()});
     const url='http://127.0.0.1:'+port+'/api/chats/'+chat.id+'/queue';
     const {queue}=hub.store;
     const send=(data,token=hub.token)=>fetch(url,{method:'PATCH',headers:{
@@ -151,7 +222,7 @@ test('in-flight steering is protected against delete/edit while a completion rac
     if(calls===1)await release.promise;emit({type:'replace',text:'done'});
   }});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()}),initial=await runner.start(chat.id,'initial');await until(()=>runner.state(chat.id).inputReady);
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:selected()}),initial=await runner.start(chat.id,'initial');await until(()=>runner.state(chat.id).inputReady);
     const one=runner.enqueue(chat.id,{text:'steer',clientId:'one',runId:initial.id}).queued;
     runner.enqueue(chat.id,{text:'next',clientId:'two',runId:initial.id});
     const steering=runner.steerQueued(chat.id,one.id,{revision:0,runId:initial.id});await until(()=>store.messages(chat.id).some(row=>row.details.guidance));
@@ -214,7 +285,7 @@ test('dispatch failure retains a queued draft, rolls back switched provider, and
   const localRegistry={...registry,probe:async provider=>{probed.push(provider);throw Error('offline');}};
   const runner=new Runner(store,localRegistry,()=>{},{});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()}),row=store.queue.add(chat.id,{text:'keep',clientId:'keep'});
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:selected()}),row=store.queue.add(chat.id,{text:'keep',clientId:'keep'});
     await assert.rejects(()=>runner.dispatchQueue(chat.id),/offline/);
     assert.equal(store.queue.get(chat.id,row.id).state,'held');
     assert.equal(store.messages(chat.id).length,0);
@@ -300,7 +371,7 @@ test('queue HTTP actions enforce token, chat, revision and native steer capabili
   const folder=await mkdtemp(join(tmpdir(),'starport-queue-api-')),release=gate();let steers=0;
   const hub=createHub({port:0,dataDir:folder,registry,implementations:{codex:async({setControl})=>{setControl({inputMode:'steer',steer:async()=>{steers++;return {delivery:'accepted'};},stop:release.resolve});await release.promise;}}});
   try{
-    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({provider:'codex',workspace:process.cwd()}),other=hub.store.newChat({provider:'codex',workspace:process.cwd()}),initial=await hub.runner.start(chat.id,'initial');
+    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({provider:'codex',workspace:process.cwd(),options:selected()}),other=hub.store.newChat({provider:'codex',workspace:process.cwd()}),initial=await hub.runner.start(chat.id,'initial');
     await until(()=>hub.runner.state(chat.id).inputReady);const url=base+'/api/chats/'+chat.id+'/queue',headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};
     const send=(path,method,data,head=headers)=>fetch(path,{method,headers:head,body:data?JSON.stringify(data):undefined});
     assert.equal((await send(url,'POST',{text:'test',clientId:'one',runId:initial.id},{})).status,401);
@@ -524,7 +595,7 @@ test('attachment edits preserve the original receipt and cross-provider gear thr
     codex:async()=>release.promise,claude:async({emit})=>emit({type:'replace',text:'done'})
   }});
   t.after(async()=>{release.resolve();await hub.close();await (await import('node:fs/promises')).rm(folder,{recursive:true,force:true});});
-  const {runner,store,workflows}=hub,chat=store.newChat({provider:'codex',workspace:folder});
+  const {runner,store,workflows}=hub,chat=store.newChat({provider:'codex',workspace:folder,options:selected()});
   const comp=workflows.createCompanion({name:'Pilot',provider:'codex',gears:[
     {id:'local',name:'Local',provider:'codex',model:'gpt-5'},
     {id:'away',name:'Away',provider:'claude',model:'sonnet',effort:'high'}
@@ -763,7 +834,7 @@ test('queue replay only consumes the draft receipt bound at acceptance',async t=
   t.after(async()=>{await hub.close();await (await import('node:fs/promises')).rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:50});});
   const {store,runner,workflows}=hub;
   const port=await hub.listen();
-  const reviewer=workflows.createCompanion({name:'Reviewer',provider:'codex'}).id;
+  const reviewer=workflows.createCompanion({name:'Reviewer',provider:'codex',model:'fixture-model'}).id;
   const request=async(path,method='GET',body)=>{
     const response=await fetch('http://127.0.0.1:'+port+'/api'+path,{method,
       headers:{'X-Hub-Token':hub.token,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});

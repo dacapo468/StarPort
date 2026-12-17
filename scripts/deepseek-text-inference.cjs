@@ -16,7 +16,7 @@ async function readProfile(yaml, home) {
   // code or load arbitrary profile plugins in a light-chat process.
   const expression = Symbol('profile expression');
   const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: () => expression }));
-  const allowed = new Set(['agent-default-model', 'credentials', 'deepseek-account', ...Object.values(routePlugins).map(([id]) => id)]);
+  const allowed = new Set(['credentials', 'deepseek-account', ...Object.values(routePlugins).map(([id]) => id)]);
   const settings = new Map();
   for (const profile of ['desktop', 'sdk']) {
     let raw;
@@ -45,14 +45,10 @@ async function readProfile(yaml, home) {
   };
 }
 
-async function completeDeepseekText(llm, provider, selection, input) {
-  const { selectLightModel, chooseLightEffort } = await import('../src/plugin-text-ai.mjs');
-  const models = await llm.listModels(provider);
-  if (!models.length) return null;
-  const ids = models.map(row => row.id);
-  const preferred = provider === selection.provider && ids.includes(selection.model) ? selection.model : '';
-  const model = input.model || selectLightModel(ids, input.automatic, preferred);
-  if (!ids.includes(model)) return null;
+async function completeDeepseekText(llm, provider, input) {
+  const { chooseLightEffort } = await import('../src/plugin-text-ai.mjs');
+  const model = input.model;
+  if (!provider?.trim() || !model?.trim()) return null;
   const info = await llm.resolveModelInfo(provider, model);
   const supported = info.reasoning?.efforts.map(row => row.id) || [];
   const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].filter(level => supported.includes(level));
@@ -76,22 +72,19 @@ async function completeDeepseekText(llm, provider, selection, input) {
 }
 
 async function run(entry, input) {
+  const provider = input.service;
+  if (!Object.hasOwn(routePlugins, provider) || !input.model?.trim()) return null;
   const native = createRequire(entry);
   const load = name => import(pathToFileURL(native.resolve('@deepseek-ai/' + name)).href);
   const yaml = await import(pathToFileURL(native.resolve('js-yaml')).href);
   const home = process.env.DSH_HOME || join(homedir(), '.dsh');
   const config = await readProfile(yaml, home);
-  const selection = config('agent-default-model', ['@deepseek-ai/dsh-agent-default-model']);
-  // A blank route follows the configured native selection. An unconfigured
-  // installation may use native sign-in, but never invent an API-key route.
-  const provider = input.service || selection.provider || 'deepseek-account';
-  if (!Object.hasOwn(routePlugins, provider)) return null;
   const [pluginId, moduleName] = routePlugins[provider];
   const options = config(pluginId, ['@deepseek-ai/' + moduleName]);
   const [cordis, { LlmRuntime }, credentials, adapter, boot, proxy] = await Promise.all(
     ['cordis', 'dsh-llm', 'dsh-credentials-local', moduleName, 'dsh-app-boot', 'dsh-http-proxy'].map(load)
   );
-  const environment = boot.loadLayeredEnv('dsh', home, () => {});
+  const environment = boot.loadLayeredEnv('dsh', process.cwd(), () => {});
   let invalidProxy = false;
   const restoreProxy = await proxy.installProxyFromEnvironment(environment, () => { invalidProxy = true; });
   if (invalidProxy) {
@@ -107,16 +100,21 @@ async function run(entry, input) {
     ...config('credentials', ['@deepseek-ai/dsh-credentials-local']), watch: false
   });
   if (provider === 'deepseek-account') {
-    const [authorization, platform] = await Promise.all([load('dsh-authorization'), load('dsh-deepseek-account-platform')]);
+    const accountModule = ['dsh-deepseek-account', 'dsh-deepseek-account-platform'].find(name => {
+      try { native.resolve('@deepseek-ai/' + name); return true; }
+      catch (error) { if (error.code === 'MODULE_NOT_FOUND') return false; throw error; }
+    });
+    if (!accountModule) return null;
+    const [authorization, platform] = await Promise.all([load('dsh-authorization'), load(accountModule)]);
     await ctx.plugin(authorization.default);
     await ctx.plugin(platform.default, {
       desktopPlatform: process.platform,
-      ...config('deepseek-account', ['@deepseek-ai/dsh-deepseek-account-platform'])
+      ...config('deepseek-account', ['@deepseek-ai/' + accountModule])
     });
   }
   await ctx.plugin(LlmRuntime);
   await ctx.plugin(adapter, options);
-  try { return await completeDeepseekText(ctx.llm, provider, selection, input); }
+  try { return await completeDeepseekText(ctx.llm, provider, input); }
   finally { await restoreProxy(); }
 }
 

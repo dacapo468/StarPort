@@ -16,7 +16,7 @@ function setup(t,implementation){
   const broadcast=(event,data)=>{const size=JSON.stringify(data).length;if(event==='message'&&(data.message?.role==='assistant'||data.patch))pushes.push({at:Date.now(),size,data:JSON.parse(JSON.stringify(data))});return size;};
   const runner=new Runner(store,registry,broadcast,{deepseek:implementation});
   t.after(async()=>{await runner.close();store.close();rmSync(directory,{recursive:true,force:true});});
-  return {store,runner,pushes,chat:store.newChat({provider:'deepseek',workspace:process.cwd()})};
+  return {store,runner,pushes,chat:store.newChat({options:{deepseek:{model:'fixture-model',provider:'fixture-service'}},provider:'deepseek',workspace:process.cwd()})};
 }
 
 test('streamed text is pushed a few times a second, and the end at once with everything',async t=>{

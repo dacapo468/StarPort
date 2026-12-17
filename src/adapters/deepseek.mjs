@@ -2,24 +2,38 @@ import { randomUUID } from 'node:crypto';
 import { JsonRpc } from '../process.mjs';
 import { nativeSubagentStatus } from '../subagents.mjs';
 import { DeepseekLifecycle } from './deepseek-lifecycle.mjs';
-import { isDeepseekDesktop, deepseekDesktopMetadata } from '../deepseek-desktop.mjs';
-import { deepseekCliMetadata } from '../models.mjs';
+import { isDeepseekDesktop, deepseekDesktopMetadata, deepseekCliMetadata } from '../deepseek-desktop.mjs';
 import {requireClaudeNetworkProtection} from '../claude-network.mjs';
 import {companionWaitFollowUp} from '../companion-limits.mjs';
 import {deepseekContext} from '../context.mjs';
 
-export async function deepseekSelection(options,runtime,cwd) {
-  const metadata=isDeepseekDesktop(runtime)?await deepseekDesktopMetadata(runtime,cwd):await deepseekCliMetadata(runtime,cwd).catch(()=>null);
-  return resolveDeepseekSelection(options,metadata?.selection,metadata?.models);
+export function findDeepseekModel(catalog,{provider,model}) {
+  const match=row=>row.id===model&&row.provider===provider;
+  return catalog?.models?.find(match)||catalog?.hiddenModels?.find(match);
 }
 
-export function resolveDeepseekSelection(options,saved={},models=[]) {
-  const provider=options.provider||saved.provider||'deepseek-official',model=options.model||saved.model||'deepseek-flash';
-  // A saved effort belongs to its saved model, never to a different selection.
-  const savedEffort=provider===saved.provider&&model===saved.model?saved.reasoningEffort:undefined;
+export async function deepseekSelection(options,runtime,cwd,signal,cachedModel) {
+  const {provider,model}=requireDeepseekSelection(options);
+  signal?.throwIfAborted();
+  if(cachedModel?.provider===provider&&cachedModel.id===model)return resolveDeepseekSelection(options,[cachedModel]);
+  const catalog=await (isDeepseekDesktop(runtime)
+    ? deepseekDesktopMetadata(runtime,cwd,undefined,{provider,model,signal})
+    : deepseekCliMetadata(runtime,cwd,{provider,model,signal})).catch(()=>null);
+  signal?.throwIfAborted();
+  return resolveDeepseekSelection({provider,model,effort:options.effort},catalog?.models);
+}
+
+function requireDeepseekSelection({provider,model}={}) {
+  if(typeof provider!=='string'||!provider.trim())throw new Error('请在 DeepSeek 档位中选择服务渠道后再发送。');
+  if(typeof model!=='string'||!model.trim())throw new Error('请在 DeepSeek 档位中选择模型后再发送。');
+  return {provider,model};
+}
+
+export function resolveDeepseekSelection(options,models=[]) {
+  const {provider,model}=requireDeepseekSelection(options);
   // The SDK retains a same-model prior effort when initialize omits this field.
   const match=models.find(entry=>entry.provider===provider&&entry.id===model);
-  const effort=options.effort||savedEffort||match?.effort?.defaultLevel;
+  const effort=options.effort||match?.effort?.defaultLevel;
   return {provider,model,...effort?{reasoningEffort:effort}:{},
     ...Number.isSafeInteger(match?.contextWindow)&&match.contextWindow>0?{contextWindow:match.contextWindow}:{}};
 }
@@ -78,8 +92,9 @@ function resumeUnavailable(error,sessionId) {
     message.startsWith('cannot resume: session persistence is not configured');
 }
 
-export async function runDeepseek({runtime,options,prompt,session,ephemeral=false,freshPrompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl}) {
+export async function runDeepseek({runtime,options,deepseekModel,prompt,session,ephemeral=false,freshPrompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl}) {
   signal?.throwIfAborted();
+  requireDeepseekSelection(options);
   await requireClaudeNetworkProtection(runtime);
   const resumeId=ephemeral?null:session;
   let sessionId=resumeId||'hub-'+randomUUID(),lifecycle;
@@ -115,6 +130,9 @@ export async function runDeepseek({runtime,options,prompt,session,ephemeral=fals
     });
   };
   try{
+    const {contextWindow,...selection}=await deepseekSelection(options,runtime,cwd,signal,deepseekModel);
+    Object.assign(eventState,{contextWindow,model:selection.model});
+    signal?.throwIfAborted();
     rpc=new JsonRpc(runtime.command,[...runtime.prefixArgs,'--profile','sdk'],{cwd,env:{...runtime.env,...contextEnv,DSH_MAX_TOKENS_AS_SUCCESS:'false'},
       onEvent(method,params){
         if(!lifecycle){
@@ -158,9 +176,6 @@ export async function runDeepseek({runtime,options,prompt,session,ephemeral=fals
       queued.push({text,id,images});return {delivery:'queued'};
     }});signal?.addEventListener('abort',onAbort,{once:true});
     if(signal?.aborted){await stop();throw Object.assign(new Error('已停止'),{canceled:true});}
-    const {contextWindow,...selection}=await deepseekSelection(options,runtime,cwd);
-    Object.assign(eventState,{contextWindow,model:selection.model});
-    signal?.throwIfAborted();
     await rpc.request('initialize',{cwd,...selection},120000);
     signal?.throwIfAborted();
     if(canceled)throw new Error('已停止');

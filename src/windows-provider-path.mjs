@@ -1,4 +1,4 @@
-import { join, win32 } from 'node:path';
+import { isAbsolute, join, win32 } from 'node:path';
 import { exec } from './process.mjs';
 
 const ROOTS=[
@@ -8,6 +8,11 @@ const ROOTS=[
 const key=directory=>win32.normalize(directory).toLowerCase().replace(/[\\/]+$/,'');
 const paths=value=>String(value||'').split(';').map(dir=>dir.trim().replace(/^"|"$/g,''))
   .filter(dir=>/^(?:[a-z]:[\\/]|\\\\)/i.test(dir)&&!/^\\\\[?.]\\/.test(dir));
+
+export function wingetLinks(local) {
+  return [local,process.env.ProgramFiles].filter(dir=>dir&&isAbsolute(dir))
+    .map(dir=>join(dir,'Microsoft','WinGet','Links'));
+}
 
 export function persistedWindowsDirectories(machine,user,environment=process.env){
   const variables=new Map(Object.entries(environment).map(([name,value])=>[name.toUpperCase(),{value}]));
@@ -27,6 +32,7 @@ export function persistedWindowsDirectories(machine,user,environment=process.env
 
 async function readEnvironment(registryKey){
   const system=process.env.SystemRoot||'C:\\Windows';
+  const systemBin=join(system,'System32');
   const [hive,...segments]=registryKey.split('\\');
   const store=hive==='HKLM'?'LocalMachine':'CurrentUser';
   const subkey=segments.join('\\');
@@ -34,15 +40,16 @@ async function readEnvironment(registryKey){
   // Both arguments come from ROOTS above, never from settings or command input.
   const script=[
     "$ErrorActionPreference='Stop'",
+    "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')",
     '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
     "$key=[Microsoft.Win32.Registry]::"+store+".OpenSubKey('"+subkey+"')",
     '$rows=@()',
     "if ($key) { try { foreach ($name in $key.GetValueNames()) { $kind=$key.GetValueKind($name); if ($kind -in 'String','ExpandString') { $rows+=@{name=$name;value=$key.GetValue($name,'',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames);expand=($kind -eq 'ExpandString')} } } } finally { $key.Dispose() } }",
     'ConvertTo-Json -InputObject $rows -Compress -Depth 3'
   ].join('; ');
-  const program=join(system,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const program=join(systemBin,'WindowsPowerShell','v1.0','powershell.exe');
   const {stdout}=await exec(program,['-NoProfile','-NonInteractive','-Command',script],{
-    windowsHide:true,timeout:5000,maxBuffer:512*1024
+    cwd:systemBin,env:{SystemRoot:system,PATH:systemBin},windowsHide:true,timeout:5000,maxBuffer:512*1024
   });
   return new Map(JSON.parse(stdout.replace(/^\uFEFF/,'')).map(row=>[row.name.toUpperCase(),{value:row.value,expand:row.expand}]));
 }

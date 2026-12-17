@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import WebKit
 
 struct Configuration: Decodable, Sendable {
@@ -9,6 +10,26 @@ struct Configuration: Decodable, Sendable {
     let proxyAudit: String?
     let environment: [String: String]
     let packaged: Bool?
+}
+
+enum DesktopAlias {
+    static let name = "Starport"
+
+    static func create(for app: URL, in desktop: URL) throws {
+        let bookmark = try app.bookmarkData(options: .suitableForBookmarkFile)
+        let files = FileManager.default
+        let staging = desktop.appendingPathComponent(".starport-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: staging) }
+
+        let stagedAlias = staging.appendingPathComponent(name, isDirectory: false)
+        let alias = desktop.appendingPathComponent(name, isDirectory: false)
+        try URL.writeBookmarkData(bookmark, to: stagedAlias)
+        // Bookmark writing can overwrite a file. Publish the completed alias exclusively.
+        guard renamex_np(stagedAlias.path, alias.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
 }
 
 final class StarPortBridge: NSObject, WKScriptMessageHandler {
@@ -168,9 +189,9 @@ final class StarPortApplication: NSObject, NSApplicationDelegate {
     private weak var lastActiveWindow: StarPortWindow?
     private var nextNumber = 0
     private let startup = DispatchQueue(label: "starport.desktop.startup")
+    private let usesChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        buildMenus()
         do {
             guard let file = Bundle.main.url(forResource: "starport-config", withExtension: "json") else { throw CocoaError(.fileNoSuchFile) }
             configuration = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: file))
@@ -178,6 +199,7 @@ final class StarPortApplication: NSObject, NSApplicationDelegate {
                 configuration.root = resources.appendingPathComponent(configuration.root).path
                 configuration.node = resources.appendingPathComponent(configuration.node).path
             }
+            buildMenus()
             openWindow()
         } catch { showError("Cannot read Starport configuration", "Reinstall the Starport macOS app."); NSApp.terminate(nil) }
     }
@@ -296,12 +318,68 @@ final class StarPortApplication: NSObject, NSApplicationDelegate {
     @objc private func zoomOut() { if let view = activeView() { view.pageZoom = max(0.6, view.pageZoom - 0.1) } }
     @objc private func resetZoom() { activeView()?.pageZoom = 1 }
 
+    private func localized(_ chinese: String, _ english: String) -> String { usesChinese ? chinese : english }
+
+    private func showShortcutMessage(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: localized("好", "OK"))
+        if let window = NSApp.keyWindow { alert.beginSheetModal(for: window) }
+        else { alert.runModal() }
+    }
+
+    private func shortcutTarget() -> URL? {
+        let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let volume = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        let translocated = bundle.path.hasPrefix("/private/var/folders/") && bundle.pathComponents.contains("AppTranslocation")
+        if translocated || volume?.volumeIsReadOnly == true {
+            showShortcutMessage(localized("请先安装星港", "Install Starport first"),
+                                localized("将星港拖到「应用程序」文件夹，退出当前副本，再从「应用程序」打开星港。",
+                                          "Drag Starport to Applications, quit this copy, then open Starport from Applications."))
+            return nil
+        }
+        return bundle
+    }
+
+    @objc private func createDesktopAlias() {
+        guard let bundle = shortcutTarget() else { return }
+        do {
+            let desktop = try FileManager.default.url(for: .desktopDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            try DesktopAlias.create(for: bundle, in: desktop)
+            showShortcutMessage(localized("已创建桌面替身", "Desktop alias created"),
+                                localized("双击桌面上的「\(DesktopAlias.name)」即可打开星港。",
+                                          "Double-click \(DesktopAlias.name) on your desktop to open Starport."))
+        } catch let error as POSIXError where error.code == .EEXIST {
+            showShortcutMessage(localized("桌面上已有同名项目", "An item with that name already exists"),
+                                localized("桌面上已有名为「\(DesktopAlias.name)」的项目，原项目已保留。",
+                                          "The existing item named \(DesktopAlias.name) on your desktop was kept."))
+        } catch {
+            showShortcutMessage(localized("无法创建桌面替身", "Couldn’t create desktop alias"),
+                                localized("如果 macOS 拒绝了访问，请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许星港访问桌面。",
+                                          "If macOS denied access, allow Starport to access the Desktop in System Settings → Privacy & Security → Files and Folders.")
+                                + "\n\n" + error.localizedDescription)
+        }
+    }
+
+    @objc private func showKeepInDockInstructions() {
+        guard shortcutTarget() != nil else { return }
+        showShortcutMessage(localized("在程序坞中保留星港", "Keep Starport in the Dock"),
+                            localized("按住 Control 点按程序坞中的星港图标，然后选择「选项 → 在程序坞中保留」。",
+                                      "Control-click the Starport icon in the Dock, then choose Options → Keep in Dock."))
+    }
+
     private func buildMenus() {
         let bar = NSMenu()
         func menu(_ title: String) -> NSMenu { let item = NSMenuItem(title: title, action: nil, keyEquivalent: ""); let submenu = NSMenu(title: title); item.submenu = submenu; bar.addItem(item); return submenu }
         func add(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, target: AnyObject? = nil) { let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = target; menu.addItem(item) }
         let app = menu("Starport")
         add(app, "About Starport", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", target: NSApp)
+        if configuration.packaged == true {
+            app.addItem(.separator())
+            add(app, localized("创建桌面替身", "Create Desktop Alias"), #selector(createDesktopAlias), "", target: self)
+            add(app, localized("如何在程序坞中保留…", "How to Keep in Dock…"), #selector(showKeepInDockInstructions), "", target: self)
+        }
         app.addItem(.separator()); add(app, "Hide Starport", #selector(NSApplication.hide(_:)), "h", target: NSApp)
         app.addItem(.separator()); add(app, "Quit Starport", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         let file = menu("File")

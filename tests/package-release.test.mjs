@@ -8,6 +8,32 @@ import { dataDirectory, installedRelease, needsVersionRestart } from '../src/ins
 import { choosePort } from '../scripts/package-ports.mjs';
 import { beforeSchemaChange, markSchema, replaceData } from '../scripts/package-data.mjs';
 import { loadClaudeSdk } from '../src/claude-sdk.mjs';
+import { maxInstallDirLength, renderWizard } from '../scripts/release/windows-art.mjs';
+import sharp from 'sharp';
+
+test('Inno directory limit accounts for the longest payload file and parent directory', () => {
+  assert.equal(maxInstallDirLength(['app.exe', 'x'.repeat(161)]), 97);
+  assert.equal(maxInstallDirLength(['x'.repeat(140) + '\\a']), 106);
+  assert.throws(() => maxInstallDirLength(['x'.repeat(256)]), /too long/);
+});
+
+test('the Windows language picker and both installer languages share a Chinese-capable font', () => {
+  const script = readFileSync(new URL('../scripts/release/StarPort.iss', import.meta.url), 'utf8');
+  const fonts = script.split(/\r?\n/).filter(line => /^(?:\w+\.)?(?:Dialog|Welcome)FontName=/i.test(line));
+  assert.deepEqual(fonts.sort(), ['DialogFontName=Microsoft YaHei UI', 'WelcomeFontName=Microsoft YaHei UI']);
+});
+
+test('both Windows installer themes keep the label area readable', async t => {
+  const stage = fixture(t, 'installer');
+  await renderWizard(stage);
+  for (const dark of [true, false]) {
+    const art = sharp(join(stage, dark ? 'deep-space.png' : 'clear-sky.png'));
+    const { width, height } = await art.metadata();
+    const left = await art.extract({ left: 0, top: 0, width: Math.floor(width / 3), height })
+      .greyscale().raw().toBuffer();
+    assert.ok(left.every(value => dark ? value < 100 : value > 200));
+  }
+});
 
 function fixture(t, name) {
   const path = mkdtempSync(join(tmpdir(), 'starport-' + name + '-'));

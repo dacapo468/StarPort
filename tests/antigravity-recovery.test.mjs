@@ -88,7 +88,7 @@ const run=(prompt,extra={})=>runCli({provider:'antigravity',runtime,options:{mod
 test('Runner saves recovered completion without an error footer and retains the native session',{timeout:6000},async()=>{
   const store=new Store(':memory:'),records=[];
   const registry={resolve:()=>runtime,probe:async()=>({}),record:(...args)=>records.push(args)};
-  const runner=new Runner(store,registry,()=>{}),chat=store.newChat({provider:'antigravity',workspace:process.cwd()});
+  const runner=new Runner(store,registry,()=>{}),chat=store.newChat({options:{antigravity:{model:'fixture-model'}},provider:'antigravity',workspace:process.cwd()});
   try{
     await runner.start(chat.id,'recovered');await runner.active.get(chat.id).done;
     const message=store.lastAssistant(chat.id);
@@ -102,7 +102,7 @@ test('Runner saves recovered completion without an error footer and retains the 
 test('Runner still saves an unrecovered connection error as a failed task with its error footer',{timeout:6000},async()=>{
   const store=new Store(':memory:'),records=[];
   const registry={resolve:()=>runtime,probe:async()=>({}),record:(...args)=>records.push(args)};
-  const runner=new Runner(store,registry,()=>{}),chat=store.newChat({provider:'antigravity',workspace:process.cwd()});
+  const runner=new Runner(store,registry,()=>{}),chat=store.newChat({options:{antigravity:{model:'fixture-model'}},provider:'antigravity',workspace:process.cwd()});
   try{
     await runner.start(chat.id,'failed');await runner.active.get(chat.id).done;
     const message=store.lastAssistant(chat.id);

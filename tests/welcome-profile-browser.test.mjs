@@ -29,6 +29,10 @@ test('Edge keeps the first-chat name hint optional, live and free of loading fla
       }
     });
     const origin = 'http://127.0.0.1:' + await hub.listen();
+    await hub.plugins.queue;
+    hub.workflows.updateCompanion('default_claude', {gears:[
+      {id:'picked',name:'Sonnet',provider:'claude',model:'sonnet',effort:''}
+    ]});
     browser = await startEdge(join(dir, 'profile'));
     const { call, evaluate, click, wait, viewport } = browser;
     const hint = 'document.querySelector("#welcome-profile-hint")';

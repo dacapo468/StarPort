@@ -217,7 +217,7 @@ globalThis.StarportModelManager = (() => {
   ace.root.insertBefore(aceForm, ace.content);
   const cli = section('CLI 工具',
     button('重新检测', event => perform(event.currentTarget, () => refresh('cli', true))),
-    button('连接与数据', () => globalThis.StarportSettings.select('connections', true)));
+    button('AI接入', () => globalThis.StarportSettings.select('connections', true)));
   const environment = section('运行环境',
     button('重新检测', () => Promise.all([refresh('ace-music'), refresh('ollama')])));
   const hardware = section('硬件与资源',

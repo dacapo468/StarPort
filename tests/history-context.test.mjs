@@ -77,7 +77,7 @@ test('results added to an older run card are delivered past a native cursor and 
 
 test('tool excerpts stay bounded, retain first and last calls, and full paged history exposes saved public evidence', t => {
   const store = new Store(':memory:'); t.after(() => store.close());
-  const chat = store.newChat({ workspace: process.cwd() });
+  const chat = store.newChat({options:{codex:{model:'fixture-model'}}, workspace: process.cwd() });
   const details = failed().details;
   details.tools = Array.from({ length: 40 }, (_, i) => ({ id: 't' + i, name: 'call-' + i, status: i === 39 ? 'error' : 'complete',
     input: { path: 'C:/work/file-' + i, api_key: 'UNSAFE_KEY', password: 'UNSAFE_PASSWORD' }, output: 'x'.repeat(6000) + 'END-' + i }));
@@ -127,10 +127,10 @@ test('switching away from a quota-limited Claude turn sends saved progress and t
     antigravity: async ({ emit, prompt }) => { received = prompt; emit({ type: 'replace', text: '接手' }); }
   });
   t.after(async () => { await runner.close(); store.close(); });
-  const chat = store.newChat({ provider: 'claude', workspace: process.cwd() });
+  const chat = store.newChat({options:{claude:{model:'fixture-model'}}, provider: 'claude', workspace: process.cwd() });
   await runTurn(runner, chat.id, '检查输入');
   assert.equal(store.lastAssistant(chat.id).status, 'error');
-  store.updateChat(chat.id, { provider: 'antigravity' });
+  store.updateChat(chat.id, { provider: 'antigravity', options: {antigravity:{model:'fixture-model'}} });
   await runTurn(runner, chat.id, '接着刚才的工作做');
   assert.match(received, /已阅读 input.py，尚未完成验证/);
   assert.match(received, /Read · 已结束[\s\S]*saved source/);
@@ -144,7 +144,7 @@ test('a continuing native model receives new companion results without an explic
     calls.push({ prompt, session }); emit({ type: 'session', id: 'native' }); emit({ type: 'replace', text: '完成' });
   } });
   t.after(async () => { await runner.close(); store.close(); });
-  const chat = store.newChat({ provider: 'codex', workspace: process.cwd() });
+  const chat = store.newChat({options:{codex:{model:'fixture-model'}}, provider: 'codex', workspace: process.cwd() });
   await runTurn(runner, chat.id, '你好');
   store.message(chat.id, 'user', 'codex', '@探子 核查', 'complete', { dispatch: { companions: ['c1'] } });
   store.message(chat.id, 'assistant', 'codex', 'UI excerpt', 'complete', card().details);

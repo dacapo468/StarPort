@@ -82,8 +82,8 @@ test('a companion call keeps the running mark until its parent answers and the d
   const {store,workflows,runner}=hub;
   const project=store.workbench.create({name:'Call status'});
   const scope={project_bound:1,world_visible:0,project_id:project.id,workspace:dir};
-  workflows.createCompanion({name:'Worker',provider:'codex'});
-  const lead=workflows.createCompanion({name:'Lead',provider:'claude'});
+  workflows.createCompanion({model:'fixture-model',name:'Worker',provider:'codex'});
+  const lead=workflows.createCompanion({model:'fixture-model',name:'Lead',provider:'claude'});
   const chat=store.newChat({...scope,provider:'claude',title:'Calling companion'});
   const other=store.newChat({...scope,provider:'codex',title:'Other chat'});
   const {evaluate,call}=await browser(t,join(dir,'browser'));

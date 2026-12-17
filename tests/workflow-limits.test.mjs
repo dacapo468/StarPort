@@ -34,7 +34,7 @@ function fixture(t, saved = {}, mode = 'adhoc') {
       poll: () => { polls++; return clock.poll(logicalNow, logicalActivity); } };
   } });
   const chat = store.newChat({ workspace: dataDir });
-  workflows.createCompanion({ name: '测试伙伴', provider: 'codex' }, { id: 'test' });
+  workflows.createCompanion({ name: '测试伙伴', provider: 'codex', model: 'test-model' }, { id: 'test' });
   const user = store.message(chat.id, 'user', 'codex', '@测试伙伴 检查输入');
   const run = workflows.createRun(chat, { title: '时限测试', trigger: 'dispatch' });
   const step = { key: 's', companionId: 'test', companionName: '测试伙伴', order: 1, task: '检查输入', notes: [], status: 'waiting', attempt: 0 };

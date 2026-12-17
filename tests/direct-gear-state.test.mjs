@@ -78,7 +78,10 @@ test('isolated HTTP service preserves empty presets and room memories across res
   assert.deepEqual((await lookup()).gears,[]);
   connected = true;
   await call('GET','state');
-  const initial=await lookup();
+  assert.deepEqual((await lookup()).gears,[]);
+  const {status,data:initial}=await call('PATCH','companions/'+id,{expectedGears:[],
+    gears:[{id:'selected',name:'已选档',provider:'codex',model:'fixture'}]});
+  assert.equal(status,200);
   assert.equal(initial.gears.length,1);
   assert.equal((await call('PATCH','companions/'+id,{gears:[],expectedGears:initial.gears})).status,200);
   connected = false;
@@ -86,7 +89,7 @@ test('isolated HTTP service preserves empty presets and room memories across res
   connected = true;
   await call('GET','state');
   assert.deepEqual((await lookup()).gears,[]);
-  const initialSix=Array.from({length:6},(_,index)=>({id:'slot'+index,name:'档'+index,provider:'codex',model:'',effort:''}));
+  const initialSix=Array.from({length:6},(_,index)=>({id:'slot'+index,name:'档'+index,provider:'codex',model:'fixture',effort:''}));
   const partner=(await call('POST','companions',{name:'同参数档位',provider:'codex',gearVersion:2,gears:initialSix})).data;
   const additions=await Promise.all(['left','right'].map(name=>call('PATCH','companions/'+partner.id,
     {expectedGears:initialSix,gears:[...initialSix,{...initialSix[0],id:name,name}]})));

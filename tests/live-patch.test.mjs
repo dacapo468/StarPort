@@ -35,7 +35,7 @@ test('a running reply is pushed whole once, then as its changes, and the page re
   );
   const runner=new Runner(store,registry(),(type,data)=>{if(type==='message')packets.push({data:plain(data),reply:plain(runner.active.get(data.chatId)?.message||data.message||null)});},{codex:fake});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
+    const chat=store.newChat({options:{codex:{model:'fixture-model'}},provider:'codex',workspace:process.cwd()});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
     await new Promise(resolve=>setTimeout(resolve,steps.length*150+300));
     const own=packets.filter(packet=>packet.data.message?.id===run.message.id||packet.data.patch?.id===run.message.id);
     assert.ok(own[0].data.message,'the first push carries the whole reply');
@@ -88,7 +88,7 @@ test('/api/live answers a page holding the running reply with nothing or its cha
     setControl({stop:()=>finish.resolve()});emit({type:'tool',id:'tool',status:'running',output:'x'.repeat(5000)});emit({type:'delta',text:'one'});started.resolve();await finish.promise;
   }}});
   const port=await hub.listen(),base='http://127.0.0.1:'+port,headers={'X-Hub-Token':hub.token};t.after(async()=>{finish.resolve();await hub.close();});
-  const chat=hub.store.newChat({provider:'codex',workspace:process.cwd()});await hub.runner.start(chat.id,'hello');await started.promise;
+  const chat=hub.store.newChat({options:{codex:{model:'fixture-model'}},provider:'codex',workspace:process.cwd()});await hub.runner.start(chat.id,'hello');await started.promise;
   const run=hub.runner.active.get(chat.id);await new Promise(resolve=>setTimeout(resolve,80));
   const read=have=>fetch(base+'/api/live?chatId='+chat.id+(have?'&have='+encodeURIComponent(have):''),{headers}).then(response=>response.json());
   const whole=await read();assert.equal(whole.message.content,'one');const revision=whole.message.details.liveRevision;

@@ -20,7 +20,7 @@ async function fixture(t,implementation){
   const {store,workflows}=hub;
   const project=store.workbench.create({name:'项目',workspaces:[workspace,extra]});
   const other=store.workbench.create({name:'其他项目'});
-  const companion=workflows.createCompanion({name:'检查员',provider:'codex'});
+  const companion=workflows.createCompanion({name:'检查员',provider:'codex',model:'test-model'});
   const workflow=workflows.createWorkflow(definition);
   const call=async(path,method='GET',data)=>{
     const response=await fetch(base+'/api'+path,{method,headers:{'Content-Type':'application/json','X-Hub-Token':hub.token},body:data===undefined?undefined:JSON.stringify(data)});

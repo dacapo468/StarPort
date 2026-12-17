@@ -9,6 +9,11 @@ globalThis.StarportAgentsRoom = (() => {
   const tr = (text, values) => globalThis.StarportI18n?.t(text, values) || text.replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match);
   const { el, icon, avatar, previewAvatars, iconButton, showDialog, isCurrentDialog, closeDialog, confirmDialog, menu, effortName, requireGearSupport, gearUpgradeError, verifyGearList } = globalThis.StarportUI;
   const isImplicitDefaultGear = gear => globalThis.StarportUI?.isImplicitDefaultGear?.(gear);
+  const hasModel = (gear, fallback) => !!gear?.model?.trim() && ((gear.provider || fallback) !== 'deepseek' || !!gear.service?.trim());
+  const setupTarget = id => {
+    const p = state.providers?.find(item => item.id === id);
+    return p && globalThis.StarportSetup?.needsSetup?.(p) ? p : null;
+  };
   const gearDisplayName = gear => globalThis.StarportUI?.gearDisplayName?.(gear) || gear?.name || tr('请选择模型');
 
   const PREFS_KEY = 'starport-room-ui';
@@ -307,9 +312,11 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function readyGear(companion, groupId = currentGroupId()) {
-    const ready = gear => gear && (state.providers || []).some(p => p.id === (gear.provider || companion.provider) && p.installed && !p.retired);
+    const ready = gear => hasModel(gear, companion.provider) && (state.providers || []).some(p => p.id === (gear.provider || companion.provider) &&
+      p.installed && !p.retired && p.loggedIn !== false && p.status !== 'check-failed' &&
+      (p.id !== 'ollama' || p.version && p.hasModels !== false));
     const inherited = rememberedGear(companion, groupId, null);
-    return ready(inherited) ? inherited : companion.gears?.find(ready);
+    return ready(inherited) ? inherited : null;
   }
 
   function setDraftCompanion(id, detachedProvider = null) {
@@ -555,7 +562,7 @@ globalThis.StarportAgentsRoom = (() => {
 
   function modelLine(c) {
     const provider = W.PROVIDER_LABELS[c.provider] || c.provider;
-    const parts = [provider, c.model || tr('默认模型')];
+    const parts = [provider, globalThis.StarportUI?.serviceName?.(c.service), c.model || tr('请选择模型')].filter(Boolean);
     if (c.effort) parts.push(tr('思考 {effort}', { effort: effortName(c.effort) }));
     return parts.join(' · ');
   }
@@ -745,6 +752,7 @@ globalThis.StarportAgentsRoom = (() => {
     const status = memberStatus(c, isActive);
     const mentioned = mentionedIds.has(c.id);
     const statusLabel = tr(status.text);
+    const setup = setupTarget(c.provider);
     const side = el('span', { class: 'room-member-side' });
     const elapsed = status.since ? W.liveSince(status.since, '', {
       labels: [status.text],
@@ -797,7 +805,8 @@ globalThis.StarportAgentsRoom = (() => {
             'aria-pressed': String(isActive),
             'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
             title: `${[c.name, modelLine(c)].join(' · ')}\n${tr('点击切换当前对话伙伴')}`,
-            onclick: () => c.gearId ? chooseRoomGear(W.companion(c.id), c.gearId) : openNewCompanionGear(c)
+            onclick: () => c.gearId
+              ? chooseRoomGear(W.companion(c.id), c.gearId) : openNewCompanionGear(c)
           },
           [
             avatar(c),
@@ -806,6 +815,8 @@ globalThis.StarportAgentsRoom = (() => {
             ])
           ]
         ),
+        setup ? el('button', { type: 'button', class: 'room-text-action companion-setup-link',
+          text: tr('接入'), title: tr('接入') + ' · ' + setup.name, onclick: () => StarportSetup.open(setup.id) }) : null,
         side
       ]
     );
@@ -1585,7 +1596,9 @@ globalThis.StarportAgentsRoom = (() => {
 
   let choiceEpoch = 0, pendingChoice = null;
   function chooseRoomGear(base, gearId) {
-    if (!base.gears?.some(item => item.id === gearId)) return;
+    const choice = base.gears?.find(item => item.id === gearId);
+    if (!choice) return;
+    if (!hasModel(choice, base.provider)) return Room.openGearDialog(W.companion(base.id), gearId, chooseRoomGear);
     const ticket = ++choiceEpoch;
     const roomId = currentGroupId() || 'default';
     const chatId = state.chat?.id;
@@ -1606,24 +1619,67 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function openNewCompanionGear(comp) {
-    Room.openGearDialog(comp, null, chooseRoomGear);
+    const pending = comp.gears?.find(g => g.id === comp.gearId && !hasModel(g, comp.provider)) ||
+      comp.gears?.find(g => !hasModel(g, comp.provider) && (g.provider || comp.provider) === comp.provider);
+    Room.openGearDialog(W.companion(comp.id) || comp, pending?.id || null, chooseRoomGear);
+  }
+
+  function requestModel() {
+    const comp = activeCompanion();
+    if (comp && !hasModel(composerGear(comp, currentProvider()), comp.provider)) {
+      openNewCompanionGear(comp);
+      return true;
+    }
+    if (!comp && !state.chat) {
+      document.getElementById('composer-provider')?.click();
+      return true;
+    }
+    return false;
+  }
+
+  function startSetupChat(id, name) {
+    const members = workbenchMembers();
+    const matching = members.find(c => c.provider === id && c.gears?.length) ||
+      members.find(c => c.gears?.some(g => g.provider === id));
+    if (matching) {
+      const base = W.companion(matching.id);
+      const gear = [rememberedGear(base), ...base.gears].find(g => g && (g.provider || base.provider) === id);
+      if (gear) return chooseRoomGear(base, gear.id);
+    }
+    const pending = members.find(c => c.provider === id && !c.gears?.length);
+    if (pending) return openNewCompanionGear(pending);
+    const group = currentGroupId();
+    Room.openCompanionConfig(null, { worldMeta, defaultProvider:id, defaultName:name,
+      onCreated: saved => {
+        if (!state.chat && group === currentGroupId()) return chooseRoomGear(saved, saved.gears[0].id);
+      }
+    });
+  }
+
+  function createWelcomeCompanion() {
+    Room.openCompanionConfig(null, {
+      worldMeta, defaultProvider: activeCompanion()?.provider || (state.providers || []).find(p => p.installed && !p.retired)?.id || 'codex'
+    });
   }
 
   function renderWelcomeCompanions(root) {
     if (!root || state.chat || W.status !== 'ready') return;
+    const setup = globalThis.StarportSetup;
+    if (setup?.renderWelcome(root)) return;
     const groupId = currentGroupId(), active = activeCompanion();
-    const people = workbenchMembers(groupId).map(comp => [comp, readyGear(comp, groupId)]);
+    const people = workbenchMembers(groupId).map(comp => [comp, readyGear(comp, groupId), setupTarget(comp.provider)?.id]);
     const hasReady = people.some(([, gear]) => gear);
-    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, tr('请选择模型'), tr('创建新伙伴')]);
+    const extra = (state.providers || []).filter(p => setup?.connected(p) &&
+      !people.some(([comp]) => companionUsesProvider(comp, p.id)));
+    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, extra.map(p => [p.id,p.name]), tr('请选择模型'), tr('创建新伙伴')]);
     if (root.dataset.signature === signature) return;
     root.dataset.signature = signature;
-    const openConnections = () => globalThis.StarportSettings?.open('connections');
-    const card = ([comp, readyPreset]) => {
+    const card = ([comp, readyPreset, unavailable]) => {
       const selected = active?.id === comp.id;
       const gear = selected && readyPreset ? composerGear(active, null) || readyPreset : readyPreset;
       const select = el('button', { type: 'button', class: 'welcome-companion-pick',
         'aria-pressed': gear ? String(selected) : null,
-        onclick: () => gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp)
+        onclick: () => unavailable ? setup.open(unavailable) : gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp)
       }, [avatar(comp), el('strong', { text: comp.name }), selected && gear ? el('span', { class: 'welcome-companion-check', text: '✓', 'aria-hidden': 'true' }) : null]);
       const name = gearDisplayName(gear);
       const editDirectly = comp.gears?.length === 1 && isImplicitDefaultGear(gear);
@@ -1632,22 +1688,17 @@ globalThis.StarportAgentsRoom = (() => {
         'aria-haspopup': 'dialog', 'aria-expanded': 'false',
         onclick: () => editDirectly ? Room.openGearDialog(comp, gear.id, chooseRoomGear) : openGearPopup(trigger, comp)
       }, [el('span', { text: [name, gear.effort && effortName(gear.effort)].filter(Boolean).join(' · ') }), icon('chevron')]) :
-        el('span', { class: 'welcome-companion-waiting', text: name });
+        el('button', { type: 'button', class: 'welcome-companion-waiting', text: name, onclick: () => gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp) });
       return el('div', { class: 'welcome-companion-card' + (selected && gear ? ' selected' : '') +
         (gear ? '' : ' pending'), 'data-companion-id': comp.id }, [select, trigger]);
     };
     const grid = el('div', { class: 'welcome-companion-grid' + (hasReady ? ' ready' : '') }, people.map(card));
-    root.replaceChildren(grid, hasReady ?
+    root.replaceChildren(grid,
       el('div', { class: 'welcome-connection-links' }, [
+        ...extra.map(p => el('button', { type: 'button', class: 'room-text-action', text: tr('使用 {name}', {name:p.name}),
+          onclick: () => setup.chat(p.id) })),
         el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'),
-          onclick: () => Room.openCompanionConfig(null, {
-            worldMeta, defaultProvider: active?.provider || (state.providers || []).find(p => p.installed && !p.retired)?.id || 'codex'
-          }) })
-      ]) :
-      el('div', { class: 'welcome-connection-guide' }, [
-        el('h2', { text: tr('连接你的第一个 AI 工具，点亮对应伙伴') }),
-        el('p', { text: tr('星港复用本机已有的 Claude Code、Codex、Antigravity、Ollama 等工具，连接后自动为对应伙伴配好档位。') }),
-        el('button', { type: 'button', class: 'primary-button', text: tr('检测 / 连接 AI 工具'), onclick: openConnections })
+          onclick: createWelcomeCompanion })
       ]));
   }
 
@@ -3057,7 +3108,7 @@ globalThis.StarportAgentsRoom = (() => {
       if (draftCompanionIsCurrent(draft)) setDraftCompanion(null);
     },
     clearDraftCompanion: () => setDraftCompanion(null),
-    renderWelcomeCompanions, renderComposerProvider, rememberedGear, withGear,
+    renderWelcomeCompanions, createWelcomeCompanion, startSetupChat, requestModel, renderComposerProvider, rememberedGear, withGear,
     activeCompanionPillText, activeCompanionPillTitle, resolveComposerGear, reconcileActiveCompanionOptions, pendingGearChoice: () => pendingChoice,
     replyCompanion,
     selectCompanion,

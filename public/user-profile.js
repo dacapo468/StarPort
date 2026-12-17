@@ -19,7 +19,7 @@ globalThis.StarportUserProfile = (() => {
   const companionPresets = [
     ['deepseek', '小肥鱼'], ['claude', 'Claude'], ['codex', 'GPT', 'chatgpt'],
     ['antigravity', 'Gemini', 'gemini'], ['kimi', 'Kimi'], ['glm', 'GLM'],
-    ['qwen', '千问'], ['grok', 'Grok'], ['hunyuan', '混元'], ['minimax', 'MiniMax'],
+    ['qwen', '千问'], ['grok', 'Grok'], ['hunyuan', 'Hunyuan'], ['minimax', 'MiniMax'],
   ].map(([id, label, file = id]) => ['companion:' + id, label, '/world/companion-avatars/' + file + '.png']);
   const presetByUrl = new Map([...builtinPresets, ...companionPresets].map(row => [row[2], row[0]]));
   let current, editing, returnFocus, selectedFile, draftUrl, avatarUrl, avatarKey;

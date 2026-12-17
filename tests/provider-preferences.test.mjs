@@ -114,7 +114,8 @@ test('normal runs update recent permissions; hidden companions and failed edits 
     await new Promise(resolve => release = resolve); emit({ type: 'final-answer', text: 'Fixture done' });
   } });
   await request('/providers/claude/permissions', 'PATCH', { permissionMode: 'auto' });
-  const chat = hub.store.newChat({ provider: 'claude', workspace: process.cwd(), options: { claude: { permissionMode: 'acceptEdits' } } });
+  const chat = hub.store.newChat({ provider: 'claude', workspace: process.cwd(),
+    options: { claude: { model: 'fixture', permissionMode: 'acceptEdits' } } });
   await hub.runner.start(chat.id, 'fixture');
   assert.equal(hub.runner.preferences.all().claude.permissionMode, 'acceptEdits');
   const saved = hub.runner.active.get(chat.id).done;
@@ -124,7 +125,8 @@ test('normal runs update recent permissions; hidden companions and failed edits 
     body: JSON.stringify({ options: { permissionMode: 'bypassPermissions' } }) });
   assert.equal(response.status, 409); assert.equal(hub.runner.preferences.all().claude.permissionMode, 'acceptEdits');
   release(); await saved;
-  const desk = hub.store.newChat({ provider: 'claude', workspace: process.cwd(), options: { claude: { permissionMode: 'plan' }, desk: { parentChatId: chat.id } } });
+  const desk = hub.store.newChat({ provider: 'claude', workspace: process.cwd(),
+    options: { claude: { model: 'fixture', permissionMode: 'plan' }, desk: { parentChatId: chat.id } } });
   release = null; await hub.runner.start(desk.id, 'internal fixture', [], { desk: true });
   const deskDone = hub.runner.active.get(desk.id).done;
   while (!release) await new Promise(resolve => setImmediate(resolve));
@@ -224,9 +226,10 @@ test('partner turns, queue snapshots and non-permission edits cannot change the 
     emit({ type: 'final-answer', text: 'Fixture done' });
   } });
   await request('/providers/claude/permissions', 'PATCH', { permissionMode: 'plan', fastMode: true, partial: true });
-  const partner = hub.workflows.createCompanion({ name: 'Claude', provider: 'claude',
+  const partner = hub.workflows.createCompanion({ name: 'Claude', provider: 'claude', model: 'fixture',
     options: { permissionMode: 'bypassPermissions', fastMode: false } });
-  const newChat = () => request('/chats', 'POST', { provider: 'claude', workspace: process.cwd() });
+  const newChat = () => request('/chats', 'POST', { provider: 'claude', workspace: process.cwd(),
+    options: { claude: { model: 'fixture' } } });
   const bound = await newChat();
   hub.store.setSetting('world.chatCompanions', { [bound.id]: partner.id });
   await request('/chats/' + bound.id, 'PATCH', { options: { permissionMode: 'bypassPermissions' } });
@@ -262,10 +265,12 @@ test('bound and queued Codex turns use the companion’s read-only settings inst
   const provider = '/providers/codex/permissions';
   await request(provider, 'PATCH', { permissionMode: 'full-access' });
   const room = hub.store.group('Read-only room');
-  const buddy = hub.workflows.createCompanion({ name: 'Codex', provider: 'codex' });
-  const other = hub.workflows.createCompanion({ name: 'Other', provider: 'codex', options: { permissionMode: 'full-access' } });
+  const buddy = hub.workflows.createCompanion({ name: 'Codex', provider: 'codex', model: 'fixture' });
+  const other = hub.workflows.createCompanion({ name: 'Other', provider: 'codex', model: 'fixture',
+    options: { permissionMode: 'full-access' } });
   hub.workflows.addMember(room.id, buddy.id);
-  const chat = await request('/chats', 'POST', { provider: 'codex', group_id: room.id, workspace: process.cwd() });
+  const chat = await request('/chats', 'POST', { provider: 'codex', group_id: room.id, workspace: process.cwd(),
+    options: { codex: { model: 'fixture' } } });
   hub.store.setSetting('world.chatCompanions', { [chat.id]: buddy.id });
   await request(provider, 'PATCH', { fastMode: true, partial: true });
   hub.workflows.updateCompanion(buddy.id, { options: { permissionMode: 'read-only', fastMode: false } });
@@ -312,6 +317,7 @@ test('legacy chat speed follows global only when absent, with the original Codex
   for (const [provider, options] of [['claude', {}], ['claude', { claude: {} }],
     ['claude', { claude: { fastMode: false } }], ['codex', {}]]) {
     const chat = hub.store.newChat({ provider, workspace: process.cwd(), options });
+    hub.store.updateChat(chat.id, { options: { ...chat.options, [provider]: { ...chat.options[provider], model: 'fixture' } } });
     await hub.runner.start(chat.id, 'Legacy turn');
     await hub.runner.active.get(chat.id)?.done;
   }
@@ -330,8 +336,9 @@ test('bound turns retain Claude plan and Codex goal under the active companion p
     { probe: async () => ({ nativeGoal: true, nativePlan: true, nativeAutoReview: true }) });
   const room = hub.store.group('Room restrictions');
   async function boundChat(provider, chatOptions, companionOptions) {
-    const partner = hub.workflows.createCompanion({ name: provider, provider, options:companionOptions });
-    const chat = hub.store.newChat({ provider, group_id: room.id, workspace: process.cwd(), options: { [provider]: chatOptions } });
+    const partner = hub.workflows.createCompanion({ name: provider, provider, model: 'fixture', options:companionOptions });
+    const chat = hub.store.newChat({ provider, group_id: room.id, workspace: process.cwd(),
+      options: { [provider]: { model: 'fixture', ...chatOptions } } });
     hub.store.setSetting('world.chatCompanions', { ...hub.store.setting('world.chatCompanions', {}), [chat.id]: partner.id });
     return chat.id;
   }
@@ -375,13 +382,14 @@ test('queue steering checks the target partner and permissions, then dispatches 
   } });
   t.after(release.resolve);
   await request('/providers/codex/permissions', 'PATCH', { permissionMode: 'full-access' });
-  const active = hub.workflows.createCompanion({ name: 'Current', provider: 'codex', options: { permissionMode: 'full-access' } });
-  const readOnly = hub.workflows.createCompanion({ name: 'Read only', provider: 'codex', options: { permissionMode: 'read-only' } });
-  const samePermissions = hub.workflows.createCompanion({ name: 'Other full access', provider: 'codex',
+  const active = hub.workflows.createCompanion({ name: 'Current', provider: 'codex', model: 'fixture', options: { permissionMode: 'full-access' } });
+  const readOnly = hub.workflows.createCompanion({ name: 'Read only', provider: 'codex', model: 'fixture', options: { permissionMode: 'read-only' } });
+  const samePermissions = hub.workflows.createCompanion({ name: 'Other full access', provider: 'codex', model: 'fixture',
     options: { permissionMode: 'full-access' } });
   const room = hub.store.group('Queue boundaries');
   for (const partner of [active, readOnly, samePermissions]) hub.workflows.addMember(room.id, partner.id);
-  const chat = await request('/chats', 'POST', { provider: 'codex', group_id: room.id, workspace: process.cwd() });
+  const chat = await request('/chats', 'POST', { provider: 'codex', group_id: room.id, workspace: process.cwd(),
+    options: { codex: { model: 'fixture' } } });
   hub.store.setSetting('world.chatCompanions', { [chat.id]: active.id });
   await hub.runner.start(chat.id, 'Full-access turn');
   await until(() => hub.runner.state(chat.id)?.inputReady);
@@ -489,8 +497,9 @@ test('saving provider speed with a gear preserves a bound Claude chat?s plan mod
     emit({ type: 'final-answer', text: 'Done' });
   } });
   await request('/providers/claude/permissions', 'PATCH', { permissionMode: 'bypassPermissions' });
-  const partner = hub.workflows.createCompanion({ name: 'Claude', provider: 'claude' });
-  const chat = await request('/chats', 'POST', { provider: 'claude', workspace: tmpdir(), companionId: partner.id });
+  const partner = hub.workflows.createCompanion({ name: 'Claude', provider: 'claude', model: 'fixture' });
+  const chat = await request('/chats', 'POST', { provider: 'claude', workspace: tmpdir(), companionId: partner.id,
+    options: { claude: { model: 'fixture' } } });
   await request('/chats/' + chat.id, 'PATCH', { options: { permissionMode: 'plan' } });
   const { permissionDefaults } = await request('/workflows/state');
   const [gear] = partner.gears;
@@ -692,10 +701,10 @@ test('partial defaults expand legacy presets and clear only the matching non-rea
   const { hub, request } = await fixture(t);
   const { store, workflows } = hub;
   const room = store.group('permission fixture');
-  const newBuddy = (name, provider) => workflows.createCompanion({ name, provider, access: 'workspace', options: {} });
+  const newBuddy = (name, provider, model) => workflows.createCompanion({ name, provider, model, access: 'workspace', options: {} });
   const legacy = newBuddy('Legacy', 'antigravity');
   const local = newBuddy('Local', 'antigravity');
-  const foreign = newBuddy('Foreign', 'claude');
+  const foreign = newBuddy('Foreign', 'claude', 'fixture');
   const readonly = newBuddy('Read only', 'antigravity');
   const update = store.db.prepare("UPDATE companions SET data=json_remove(data,'$.options') WHERE id=?");
   update.run(legacy.id);
@@ -751,7 +760,8 @@ test('startup preserves explicit AGY companion settings and an explicit permissi
   assert.deepEqual(workflows.companion(buddy.id).rawOptions,options);
   assert.equal(workflows.deskOptionsFor(workflows.companion(buddy.id)).permissionMode,'configured');
   await request('/providers/antigravity/permissions','PATCH',{mode:'auto',permissionMode:'allow-all',sandbox:true});
-  const chat=await request('/chats','POST',{provider:'antigravity',workspace:tmpdir(),companionId:buddy.id});
+  const chat=await request('/chats','POST',{provider:'antigravity',workspace:tmpdir(),companionId:buddy.id,
+    options:{antigravity:{model:'cross-model'}}});
   await hub.runner.start(chat.id, 'capture CLI flags');
   await hub.runner.active.get(chat.id)?.done;
   const reply = store.messages(chat.id).find(row => row.role === 'assistant');
@@ -812,7 +822,7 @@ test('global Antigravity sandbox changes survive partner switches and reach agy 
 
 test('gear and global permissions commit together and concurrent drafts roll back over HTTP', async t => {
   const { request } = await fixture(t);
-  const person = await request('/companions', 'POST', { name: 'Assistant', provider: 'codex' });
+  const person = await request('/companions', 'POST', { name: 'Assistant', provider: 'codex', model: 'fixture' });
   const getState = () => request('/workflows/state');
   const initial = (await getState()).permissionDefaults.codex;
   const gear = { ...person.gears[0], name: '计划档' };

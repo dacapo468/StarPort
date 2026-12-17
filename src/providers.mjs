@@ -16,16 +16,16 @@ import { isCustomAcpProviderId, isNativeCliId } from './provider-ids.mjs';
 import { customAcpEntry, registeredProviderIds, requireRegisteredProvider, saveCustomAcp, removeCustomAcp, customAcpEntries } from './custom-acp.mjs';
 import { AcpRegistry, normalizeRegistry, customAcpFromRegistry } from './acp-registry.mjs';
 import { acpHandshake } from './adapters/acp.mjs';
-import { discoverNativeCli, windowsNpmRuntime } from './native-cli-discovery.mjs';
+import { discoverNativeCli, nativeCliRuntimes, windowsNpmRuntime } from './native-cli-discovery.mjs';
 
-import { executableFile, runtimeIdentity } from './cli-identity.mjs';
-import { WindowsProviderPath } from './windows-provider-path.mjs';
+import { executableFile, realFile, runtimeIdentity } from './cli-identity.mjs';
+import { WindowsProviderPath, wingetLinks } from './windows-provider-path.mjs';
 
 const magi = JSON.parse(readFileSync(new URL('./magi-hosts.json', import.meta.url), 'utf8'));
 const RESOLVE_REUSE_MS = 10000;
 const select = (key, label, values, value = '') => ({ key, label, type: 'select', default: value,
   choices: values.map(v => Array.isArray(v) ? { value: v[0], label: v[1], ...(v[2]?{description:v[2]}:{}) } : { value: v, label: v || '跟随工具默认' }) });
-const model = { key: 'model', label: '模型', type: 'text', default: '', placeholder: '留空使用工具当前默认模型' };
+const model = { key: 'model', label: '模型', type: 'text', default: '', placeholder: '请选择模型' };
 const effort = {key:'effort',label:'思考强度',type:'effort',default:''};
 const permission = (values, fallback='') => select('permissionMode','工具权限',values,fallback);
 const mode = {default:'请求批准',plan:'计划模式',auto:'自动审核',yolo:'自动批准',acceptEdits:'允许编辑文件',
@@ -63,7 +63,7 @@ export const PROVIDERS = {
     notes:'允许所有工具会自动批准命令执行和文件读写；终端沙箱独立控制。选择遵循原工具权限时，无法弹窗审批的操作会被拒绝。' },
   deepseek:{id:'deepseek',name:'DeepSeek Harness',color:'#5b68b5',initials:'DS',transport:'Native SDK JSON-RPC',sessions:true,
     description:'原生 Harness 会话、工具过程和结果',source:'https://github.com/deepseek-ai/deepseek-harness',
-    fields:[model,{key:'provider',label:'模型服务',type:'text',default:'',placeholder:'留空使用 Harness 默认服务'},
+    fields:[model,{key:'provider',label:'模型服务',type:'text',default:'',placeholder:'请选择模型服务'},
       effort],
     notes:'通过官方 SDK 使用 Harness 的模型和工具。续聊优先恢复原生会话，旧版 SDK 或本地会话记录无法恢复时，星港会附上上下文交接包并开启新会话。'},
   ollama:{id:'ollama',name:'Ollama',color:'#6f7378',initials:'OL',transport:'Ollama 本地 API',sessions:false,
@@ -130,17 +130,19 @@ export function validateOptions(provider, raw = {}) {
   return result;
 }
 
-export function findOnPath(name, executableOnly, searchPath, watchFiles) {
+function* candidatesOnPath(name, executableOnly, searchPath, watchFiles) {
   const suffixes=process.platform!=='win32'||extname(name)?['']:(executableOnly?['.exe']:['.exe','.cmd']);
   for (const dir of searchPath.split(delimiter)) {
     if(!isAbsolute(dir.replace(/^"|"$/g,'')))continue;
     for (const suffix of suffixes) {
       const candidate = join(dir.replace(/^"|"$/g,''), name + suffix);
       watchFiles?.add(candidate);
-      if (executableFile(candidate)) return candidate;
+      if (executableFile(candidate)) yield candidate;
     }
   }
-  return null;
+}
+export function findOnPath(name, executableOnly, searchPath, watchFiles) {
+  return candidatesOnPath(name,executableOnly,searchPath,watchFiles).next().value??null;
 }
 function commandRuntime(command,prefixArgs=[],onPath,id){
   if(!command||!executableFile(command))return null;
@@ -208,42 +210,103 @@ export function discover(root, id, override = {}, {packagedCodex=findPackagedCod
     }
     return commandRuntime(command,override.prefixArgs,onPath,id);
   }
-  if(isNativeCliId(id))return discoverNativeCli(id,override,onPath,searchPath);
-  const home = homedir(), local = process.env.LOCALAPPDATA || join(home,'AppData','Local');
-  let command = onPath(id === 'antigravity' ? 'agy' : id === 'deepseek' ? 'dsh' : id);
-  const codexCache=join(local,'OpenAI','Codex','bin');
-  if(id==='codex'&&process.platform==='win32'){
-    const fromCache=command&&relative(codexCache,command);
-    // A desktop helper can add a stale cached copy to PATH. A standalone CLI remains explicit.
-    if(!command||(!isAbsolute(fromCache)&&fromCache!=='..'&&!fromCache.startsWith('..'+sep)))
-      command=packagedCodex()||command;
+  return installedRuntimes(root,id,{packagedCodex,searchPath,watchFiles}).next().value??null;
+}
+
+function* installedRuntimes(root,id,{packagedCodex=findPackagedCodex,searchPath,watchFiles,multiple=false}){
+  const onPath=(name,executableOnly=false)=>findOnPath(name,executableOnly,searchPath,watchFiles);
+  if(isNativeCliId(id)){
+    const allOnPath=multiple ? (name,only)=>candidatesOnPath(name,only,searchPath,watchFiles) : undefined;
+    yield* nativeCliRuntimes(id,{},onPath,searchPath,allOnPath);
+    return;
   }
-  const fromPath=(id==='deepseek'&&command?deepseekDesktopRuntime(command):null)||commandRuntime(command,[],onPath,id);
-  if (fromPath) return fromPath;
+  const home = homedir(), local = process.env.LOCALAPPDATA || join(home,'AppData','Local');
+  const windows=process.platform==='win32';
+  const name=id==='antigravity'?'agy':id==='deepseek'?'dsh':id;
+  const codexCache=join(local,'OpenAI','Codex','bin');
+  const runtimeFor=file=>(id==='deepseek'&&file?deepseekDesktopRuntime(file):null)||commandRuntime(file,[],onPath,id);
+  for(const command of candidatesOnPath(name,false,searchPath,watchFiles)){
+    const runtime=runtimeFor(command);
+    if(!runtime)continue;
+    if(id==='codex'&&windows){
+      const fromCache=relative(codexCache,command);
+      // A desktop helper can add a stale cached copy to PATH.
+      if(!isAbsolute(fromCache)&&fromCache!=='..'&&!fromCache.startsWith('..'+sep)){
+        const packaged=runtimeFor(packagedCodex());
+        if(packaged)yield packaged;
+      }
+    }
+    yield runtime;
+  }
+  if(id==='codex'&&windows){
+    const packaged=runtimeFor(packagedCodex());
+    if(packaged)yield packaged;
+  }
+  if(!windows){
+    const userCli=join(home,'.local','bin',name);
+    watchFiles?.add(userCli);
+    if(executableFile(userCli))yield {command:userCli,prefixArgs:[]};
+  }
   const candidates = id === 'claude' ? [join(home,'.local','bin','claude.exe')] : id === 'antigravity' ?
     [join(local,'agy','bin','agy.exe'),join(root,'.runtime','antigravity','agy.exe')] : id === 'ollama' ?
     [join(local,'Programs','Ollama','ollama.exe'),'/Applications/Ollama.app/Contents/Resources/ollama'] : [];
-  if (id === 'codex') {
-    const dir = codexCache;
-    try{for (const entry of readdirSync(dir).reverse()) candidates.push(join(dir,entry,'codex.exe'));}catch{}
+  if (id === 'codex' && windows) {
+    candidates.push(join(local,'Programs','OpenAI','Codex','bin','codex.exe'),join(codexCache,'codex.exe'));
+    watchFiles?.add(codexCache);
+    try{
+      for(const entry of readdirSync(codexCache,{withFileTypes:true}).reverse()){
+        if(entry.isDirectory())candidates.push(join(codexCache,entry.name,'codex.exe'));
+      }
+    }catch{}
   }
-  command = candidates.find(existsSync);
-  if (command) return { command, prefixArgs: [] };
-  if (id === 'deepseek') {
-    if(process.platform==='win32')for(const dir of searchPath.split(delimiter)){
-      const desktop=deepseekDesktopRuntime(join(dir.replace(/^"|"$/g,''),'dsh.cmd'));
-      if(desktop)return desktop;
+  for(const file of candidates){
+    if(!isAbsolute(file))continue;
+    watchFiles?.add(file);
+    if(executableFile(file))yield {command:file,prefixArgs:[]};
+  }
+  if(windows){
+    const dirs=wingetLinks(local);
+    for(const dir of dirs){
+      if(!isAbsolute(dir))continue;
+      const file=join(dir,name+'.exe');
+      watchFiles?.add(file);
+      if(executableFile(file))yield {command:file,prefixArgs:[]};
     }
-    const entry = join(root,'.runtime','deepseek','node_modules','@deepseek-ai','dsh','lib','bin.js');
-    if (existsSync(entry)) return { command: process.execPath, prefixArgs:[entry] };
+    if(id==='codex'||id==='claude'||id==='deepseek'){
+      const npm=join(process.env.APPDATA||join(home,'AppData','Roaming'),'npm',name+'.cmd');
+      if(isAbsolute(npm)){
+        watchFiles?.add(npm);
+        const runtime=runtimeFor(npm);
+        if(runtime)yield runtime;
+      }
+    }
   }
-  return null;
+  if (id === 'deepseek') {
+    const entry = join(root,'.runtime','deepseek','node_modules','@deepseek-ai','dsh','lib','bin.js');
+    if (existsSync(entry)) yield { command: process.execPath, prefixArgs:[entry] };
+    // The desktop installer ships the CLI even when its optional PATH entry is disabled.
+    if(windows){
+      for(const base of [join(local,'Programs'),process.env.ProgramFiles]){
+        if(!base||!isAbsolute(base))continue;
+        const dir=join(base,'DeepSeek Harness');
+        const exe=join(dir,'DeepSeek Harness.exe');
+        watchFiles?.add(exe);
+        watchFiles?.add(join(dir,'resources','app.asar'));
+        watchFiles?.add(join(dir,'resources','runtime','cli','bin','dsh.cmd'));
+        const desktop=deepseekDesktopRuntime(exe);
+        if(desktop)yield desktop;
+      }
+    }
+  }
 }
 
 export function runtimeFingerprint(runtime) { return runtimeIdentity(runtime); }
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const retryDiscovery=[120,350,850];
+const installGapMs=5000;
+const temporaryCliError=error=>['ENOENT','EBUSY','ETXTBSY','EPERM'].includes(error.code)||
+  /MODULE_NOT_FOUND|Cannot find module/.test(error.stderr||'');
 
 export function claudeCapabilities(version){
   const match=version.match(/\b(\d+)\.(\d+)\.(\d+)\b/),parts=match?.slice(1).map(Number);
@@ -258,6 +321,7 @@ function verifiedSnapshot(publication,fingerprint,verification){
 export class ProviderRegistry {
   constructor(root, dataDir, store, {searchPath=new WindowsProviderPath()}={}) {
     this.root=root; this.dataDir=dataDir; this.store=store; this.searchPath=searchPath;this.cache=new Map();this.probing=new Map();this.resolved=new Map();this.serviceChecks=new Map();this.services=new Map();this.modelCatalog=new ModelCatalog(root);this.menu=new ModelMenuCache(dataDir);this.usageReader=new UsageReader(root);this.contextLimitsReader=new ContextLimits();this.externalTools=new ExternalTools({root,dataDir});this.acpRegistry=new AcpRegistry(dataDir);
+    this.installGaps=new Map();
     const saved=store.setting('providers',{}).codex;
     if(process.platform==='win32'&&desktopCodexPath.test(saved?.command))
       this.configure('codex',{command:saved.command,prefixArgs:saved.prefixArgs||[]});
@@ -285,6 +349,7 @@ export class ProviderRegistry {
   }
   removeCustom(id){
     removeCustomAcp(this.store,id);
+    this.installGaps.delete(id);
     this.invalidate(id);
   }
   invalidate(id){
@@ -293,6 +358,34 @@ export class ProviderRegistry {
     this.usageReader.invalidate(id);
   }
   configuration(id){return isCustomAcpProviderId(id)?customAcpEntry(this.store,id):this.store.setting('providers',{})[id];}
+  setupPaths(id,active){
+    const saved=this.configuration(id);
+    const searchPath=this.searchPath.current();
+    const pathKey=file=>{
+      const path=realFile(file);
+      return process.platform==='win32'?path.toLowerCase():path;
+    };
+    const key=runtime=>runtime?.command ? JSON.stringify([
+      pathKey(runtime.command),runtime.prefixArgs.map(arg=>isAbsolute(arg)?pathKey(arg):arg)
+    ]) : '';
+    const current=key(active);
+    const programs=[];
+    const seen=new Set();
+    for(const runtime of installedRuntimes(this.root,id,{searchPath,multiple:true})){
+      const identity=key(runtime);
+      if(seen.has(identity))continue;
+      seen.add(identity);
+      const desktop=id==='deepseek'&&runtime.env?.ELECTRON_RUN_AS_NODE==='1';
+      const prefixArgs=desktop?[]:runtime.prefixArgs;
+      const entry=prefixArgs.find(arg=>isAbsolute(arg)&&/\.[cm]?js$/i.test(arg));
+      programs.push({command:runtime.command,prefixArgs,path:entry||runtime.command,active:identity===current});
+    }
+    return {
+      configured:saved?.command ? {command:saved.command,prefixArgs:saved.prefixArgs||[]} : null,
+      active:active?.command ? {command:active.command,prefixArgs:active.prefixArgs} : null,
+      programs
+    };
+  }
   contextLimits(id,cwd,model,refresh=false){return this.contextLimitsReader.get(id,this.resolve(id),cwd,model,refresh);}
   cachedContextLimits(id,cwd,model){return this.contextLimitsReader.peek(id,this.resolve(id),cwd,model);}
   usage(id,cwd,options={}){return this.usageReader.get(id,this.resolve(id),cwd,options);}
@@ -376,7 +469,7 @@ export class ProviderRegistry {
   }
   async modelsForMenu(id,cwd,refresh=false){
     const key=this.menuKey(id,cwd),entry=this.menu.entry(id,key);
-    if(refresh||!entry.data)return this.models(id,cwd,refresh);
+    if(refresh||!entry.data||entry.needsProbe)return this.models(id,cwd,refresh);
     const unchanged=entry.files && entry.stamp===watchStamp(entry.files) && entry.path===process.env.PATH;
     if(unchanged&&Date.now()<entry.checkAt)return entry.data;
     if(!entry.pending){
@@ -549,7 +642,18 @@ export class ProviderRegistry {
 
   async probe(id, refresh = false, snapshot = null) {
     for(let attempt=0;attempt<3;attempt++){
-      const {fingerprint,runtime}=snapshot||await this.snapshot(id,undefined,{allowUnreachable:true});
+      const {fingerprint,runtime}=snapshot||await this.snapshot(id,undefined,{
+        allowUnreachable:true,waitForInstall:refresh&&attempt===0
+      });
+      if(runtime?.command)this.installGaps.set(id,null);
+      else if(!runtime&&this.installGaps.has(id)){
+        const until=this.installGaps.get(id)??Date.now()+installGapMs;
+        if(Date.now()<until){
+          this.installGaps.set(id,until);
+          return this.updatingStatus(id,fingerprint);
+        }
+        this.installGaps.delete(id);
+      }
       const cached=this.cache.get(id);
       if(!refresh&&cached?.fingerprint===fingerprint&&Date.now()<cached.expires)return cached.value;
       const pending=this.probing.get(id);
@@ -557,7 +661,8 @@ export class ProviderRegistry {
       if(!promise){
         promise=this.check(id,runtime,fingerprint).then(value=>{
           if(this.identity(id)===fingerprint&&this.probing.get(id)?.promise===promise){
-            const expires=value.status==='installed'?Infinity:Date.now()+2500;
+            const expires=value.status!=='installed' ? Date.now()+2500 :
+              id==='ollama' ? Date.now()+10000 : Infinity;
             value.verification=this.verification(id,runtime,fingerprint);
             this.cache.set(id,{fingerprint,value,expires});
           }
@@ -568,15 +673,31 @@ export class ProviderRegistry {
       const value=await promise;
       if(snapshot||this.identity(id)===fingerprint)return value;
     }
-    return {...this.definition(id),installed:false,status:'missing',statusLabel:'工具正在更新，请稍后重试。',version:''};
+    return this.updatingStatus(id);
+  }
+  updatingStatus(id,runtimeId){
+    return {...this.definition(id),installed:true,status:'check-failed',temporarilyUnavailable:true,
+      statusLabel:'程序暂时不可用 · 请重新检测',version:'',runtimeId};
   }
   async check(id,found,fingerprint) {
     let value = { ...this.definition(id), installed:!!found, command:found?.command || '', prefixArgs:found?.prefixArgs || [],
       status:found ? 'installed' : 'missing', statusLabel:found ? '已安装 · 连接待验证' : '未找到程序', version:'', nativeGoal:false,nativeAutoReview:false,nativePlan:['claude','antigravity'].includes(id) };
     value.runtimeId=fingerprint;
     if(id==='antigravity')value.nativeAcp=false;
-    if(!found&&value.custom&&/\.(cmd|bat|ps1)$/i.test(value.configuredCommand)){
-      value.error='无法直接启动此 Windows 脚本。请指向 .exe，或使用 node.exe 并填写脚本前置参数。';
+    if(!found){
+      const configured=value.custom?value.configuredCommand:this.configuration(id)?.command;
+      if(/\.(cmd|bat|ps1)$/i.test(configured||'')){
+        if(process.platform==='win32'&&!value.custom){
+          const file=isAbsolute(configured)?configured:findOnPath(configured,false,this.searchPath.current());
+          if(executableFile(file)){
+            value.installed=true;
+            value.status='check-failed';
+            value.statusLabel='已找到启动脚本 · 无法直接运行';
+          }
+        }
+        if(value.installed||value.custom)
+          value.error='无法直接启动此 Windows 脚本。请指向 .exe，或使用 node.exe 并填写脚本前置参数。';
+      }
     }
     if(id==='ollama'){
       try{value.version=this.services.get(ollamaHost(found?.env))||'';}
@@ -588,6 +709,12 @@ export class ProviderRegistry {
       value.installed=!!found?.command||!!value.version;
       value.status=value.installed?'installed':'missing';
       value.statusLabel=value.version?'本机服务运行中':value.installed?'已安装 · 本机服务未运行':'本机服务未运行';
+      if(value.version){
+        try{
+          const tags=await ollamaRequest(ollamaHost(found?.env),'/api/tags',{timeout:3000});
+          if(Array.isArray(tags.models))value.hasModels=tags.models.some(model=>model?.name);
+        }catch{/* A version alone doesn't establish that any model is available. */}
+      }
       return value;
     }
     if (found) {
@@ -595,12 +722,14 @@ export class ProviderRegistry {
       try {
         await requireClaudeNetworkProtection(found);
         const versionArgs=[...found.prefixArgs,'--version'];
-        const version=()=>exec(found.command,versionArgs,{timeout:12000,maxBuffer:200000,windowsHide:true,env:childEnvironment(found.env)});
+        const env=childEnvironment(found.env);
+        if(id==='copilot')env.COPILOT_AUTO_UPDATE='false';
+        const version=()=>exec(found.command,versionArgs,{timeout:12000,maxBuffer:200000,windowsHide:true,env});
         let result;
         for(let attempt=0;;attempt++){
           try{result=await version();break;}
           catch(error){
-            const temporary=['ENOENT','EBUSY','ETXTBSY','EPERM'].includes(error.code)||/MODULE_NOT_FOUND|Cannot find module/.test(error.stderr||'');
+            const temporary=temporaryCliError(error);
             if(value.custom&&!temporary){
               stage='ACP initialize';
               const response=await acpHandshake(id,found,this.root);
@@ -613,6 +742,25 @@ export class ProviderRegistry {
           }
         }
         value.version = redact(String(result.stdout)).trim().split('\n').at(-1).slice(0,150);
+        // Never forward login output. Older versions may not have a status command.
+        if(id==='codex'||id==='antigravity'){
+          const auth=(...args)=>exec(found.command,[...found.prefixArgs,...args],
+            {timeout:4000,maxBuffer:65536,windowsHide:true,env:childEnvironment(found.env)});
+          // Some agy versions print help on stderr even on success. Only run
+          // the non-interactive flag when the installed CLI advertises it.
+          const help=id==='antigravity' ? await auth('help','login').catch(()=>null) : null;
+          const supported=id==='codex'||[help?.stdout,help?.stderr].some(text=>/^\s*--status\b/m.test(text||''));
+          if(supported){
+            try{
+              await auth('login',id==='codex'?'status':'--status');
+              value.loggedIn=true;
+            }catch(error){
+              if(error.code===1&&/^\s*(?:error:\s*)?(?:not (?:logged|signed) in|you are not (?:logged|signed) in)\b/im
+                .test(error.stderr+'\n'+error.stdout))value.loggedIn=false;
+            }
+            if(value.loggedIn!=null)value.statusLabel=value.loggedIn?'已登录 · 实际调用待验证':'尚未登录';
+          }
+        }
         if(id==='antigravity'){
           const help=await exec(found.command,[...found.prefixArgs,'acp','--help'],
             {timeout:2500,maxBuffer:100000,windowsHide:true,env:childEnvironment(found.env)}).catch(()=>null);
@@ -633,25 +781,32 @@ export class ProviderRegistry {
           }
         }
         if (id === 'codex') {
-          stage='app-server generate-json-schema';
-          mkdirSync(this.dataDir,{recursive:true});
-          const dir=mkdtempSync(join(this.dataDir,'schema-'));
+          let dir;
           try{
+            mkdirSync(this.dataDir,{recursive:true});
+            dir=mkdtempSync(join(this.dataDir,'schema-'));
             await exec(found.command,[...found.prefixArgs,'app-server','generate-json-schema','--experimental','--out',dir],{timeout:15000,maxBuffer:200000,windowsHide:true,env:childEnvironment(found.env)});
             value.nativeGoal = existsSync(join(dir,'v2','ThreadGoalSetParams.json'));
             value.nativePlan=existsSync(join(dir,'v2','CollaborationModeListResponse.json'));
             value.nativeAutoReview=['ThreadStartParams.json','ThreadResumeParams.json','TurnStartParams.json'].every(file=>{
               try{return JSON.parse(readFileSync(join(dir,'v2',file),'utf8')).definitions?.ApprovalsReviewer?.enum?.includes('auto_review')===true;}catch{return false;}
             });
-          }finally{try{rmSync(dir,{recursive:true,force:true});}catch{}}
-          if (!value.nativeGoal) value.fields=value.fields.map(f => f.key==='mode' ? {...f,choices:f.choices.filter(c=>c.value!=='goal')} : f);
-          if (!value.nativePlan) value.fields=value.fields.map(f => f.key==='mode' ? {...f,choices:f.choices.filter(c=>c.value!=='plan')} : f);
+          }catch{/* Older CLIs can run even if they cannot export a schema. */}
+          finally{if(dir)try{rmSync(dir,{recursive:true,force:true});}catch{}}
+          if(value.fields)value.fields=value.fields.map(f=>f.key==='mode'?{...f,choices:f.choices.filter(c=>
+            (c.value!=='goal'||value.nativeGoal)&&(c.value!=='plan'||value.nativePlan))}:f);
         }
       } catch(e) {
         value.status='check-failed';value.statusLabel='程序检查失败 · 可重试';
-        value.temporarilyUnavailable=['ENOENT','EBUSY','ETXTBSY','EPERM'].includes(e.code)||/MODULE_NOT_FOUND|Cannot find module/.test(e.stderr||'');
+        value.temporarilyUnavailable=temporaryCliError(e);
         value.error=redact(`${value.name} ${value.version||'版本未知'} · ${stage} · ${String(e.stderr||e.message)}`).slice(0,600);
       }
+    }
+    // Preserve the welcome layout across CLI upgrades, never the verification
+    // badge. A removed app, explicit logout or custom executable cannot inherit it.
+    if(value.status==='installed' && value.loggedIn==null && !value.custom && !this.configuration(id)?.command){
+      const saved=this.store.setting('verification',{})[id];
+      if(saved?.ok && saved.fingerprint!==fingerprint)value.previouslyVerified=true;
     }
     return value;
   }
@@ -678,6 +833,7 @@ export class ProviderRegistry {
   configure(id, config) {
     if(isCustomAcpProviderId(id)){
       saveCustomAcp(this.store,config,id);
+      this.installGaps.delete(id);
       this.invalidate(id);
       return;
     }
@@ -689,6 +845,13 @@ export class ProviderRegistry {
     // separate from the command used to locate the next installation.
     const sessionCommand=followDesktop&&(previous?.sessionCommand||(desktopCodexPath.test(previous?.command)&&previous.command));
     all[id]={command:followDesktop?desktopCodexName:config.command,prefixArgs:config.prefixArgs,...sessionCommand?{sessionCommand}:{}};
-    this.store.setSetting('providers',all);this.cache.delete(id);this.resolved.clear();this.modelCatalog.invalidate(id);this.menu.invalidate(id);
+    this.installGaps.delete(id);
+    this.store.setSetting('providers',all);
+    this.invalidate(id);
+    // Returning to a prior configuration may reopen model menus saved before the switch.
+    const scope=this.menuScope(id);
+    for(const [key,saved] of this.menu.disk){
+      if(saved.scope===scope)this.menu.entry(id,key).needsProbe=true;
+    }
   }
 }

@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {resolveDeepseekSelection} from '../src/adapters/deepseek.mjs';
+import {resolveDeepseekSelection,runDeepseek} from '../src/adapters/deepseek.mjs';
 import {ContextPacks} from '../src/context-pack.mjs';
 import {sessionFingerprint} from '../src/context.mjs';
 import {Runner} from '../src/runner.mjs';
@@ -53,7 +53,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     event(sessionId,'turn/start',{turn});
     event(sessionId,'step/start',{turn,step:1});
     result({messageId:'receipt'});
-    event(sessionId,'assistant/message',{turn,step:1,message:{content:[{type:'text',text:'Reply in turn '+turn}]}});
+    event(sessionId,'assistant/message',{turn,step:1,usage:{inputTokens:22},message:{content:[{type:'text',text:'Reply in turn '+turn}]}});
     if(mode==='active-cancel')return;
     event(sessionId,'step/end',{turn,step:1});
     event(sessionId,'turn/end',{turn,reason:mode==='execution-error'?{kind:'error',error:{message:'session "'+sessionId+'" not found'}}:{kind:'completed'}});
@@ -150,10 +150,43 @@ test('DeepSeek persists the new ID, then resumes before sending only the next tu
 test('DeepSeek sends a known model default explicitly so resume can reset the effort',()=>{
   const options={provider:'fixture',model:'fixture-base',effort:''};
   const models=[{provider:'fixture',id:'fixture-base',effort:{defaultLevel:'high'}}];
-  assert.equal(resolveDeepseekSelection(options,{},models).reasoningEffort,'high');
-  assert.equal(resolveDeepseekSelection({...options,effort:'max'},{},models).reasoningEffort,'max');
-  assert.equal(resolveDeepseekSelection(options,{...options,reasoningEffort:'max'},models).reasoningEffort,'max');
-  assert.equal(resolveDeepseekSelection({...options,provider:'other'},{},models).reasoningEffort,undefined);
+  assert.equal(resolveDeepseekSelection(options,models).reasoningEffort,'high');
+  assert.equal(resolveDeepseekSelection({...options,effort:'max'},models).reasoningEffort,'max');
+  assert.equal(resolveDeepseekSelection({...options,provider:'other'},models).reasoningEffort,undefined);
+});
+
+test('DeepSeek reuses the cached effort and context of the selected channel on send and resume',async t=>{
+  const f=fixture(t);
+  const rows=[
+    {id:f.selection.model,provider:'fixture',contextWindow:101000,effort:{defaultLevel:'high'}},
+    {id:f.selection.model,provider:'fixture-alt',contextWindow:202000,effort:{defaultLevel:'off'}}
+  ];
+  let reads=0;
+  f.runner.registry.knownModels=(id,runtime,cwd)=>{
+    assert.equal(id,'deepseek');
+    assert.equal(runtime,f.runtime);
+    assert.equal(cwd,f.cwd);
+    reads++;
+    return {models:rows};
+  };
+  f.runner.registry.models=async()=>assert.fail('A cached default needs no full catalog reload');
+  for(const row of rows){
+    f.store.updateChat(f.chat.id,{options:{deepseek:{provider:row.provider,model:row.id}}});
+    const offset=f.read().length;
+    const reply=await f.send('Cached model capabilities');
+    assert.equal(reply.status,'complete');
+    assert.equal(reply.details.context.windowTokens,row.contextWindow);
+    assert.deepEqual(f.read()[offset].params,{cwd:f.cwd,provider:row.provider,model:row.id,reasoningEffort:row.effort.defaultLevel});
+  }
+  assert.equal(reads,2);
+});
+
+test('DeepSeek asks for the missing selection before launching the SDK',async t=>{
+  const f=fixture(t);
+  const run=options=>runDeepseek({runtime:f.runtime,cwd:f.cwd,options,prompt:'Fixture',emit(){},setControl(){}});
+  await assert.rejects(run({model:'fixture-base'}),/选择服务渠道/);
+  await assert.rejects(run({provider:'fixture'}),/选择模型/);
+  assert.deepEqual(f.read(),[]);
 });
 
 for(const mode of ['old-code','old-message','missing','corrupt'])test('DeepSeek rebuilds the complete handoff after '+mode,async t=>{

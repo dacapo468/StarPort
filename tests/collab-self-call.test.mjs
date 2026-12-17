@@ -29,7 +29,7 @@ function fixture(t,implementation){
   const chat=store.newChat({group_id:store.group('Self-call test').id,workspace});
   const request=async(method,path,data)=>(await workflows.handle(method,`/api${path}`,async()=>data)).data;
   const mount=(collabId,assignments,extra={})=>request('PUT',`/chats/${chat.id}/collab`,{collabId,assignments,...extra});
-  const companion=(id,options={})=>workflows.createCompanion({name:id,provider:'codex',...options},{id}).id;
+  const companion=(id,options={})=>workflows.createCompanion({name:id,provider:'codex',model:'test-model',...options},{id}).id;
   const template=(roles,links,policy)=>request('POST','/collaborations',{name:'Self-call test',engine:'orchestrate',
     roles:roles.map(id=>({id,name:id,kind:id==='lead'?'lead':'worker',required:true,prompt:`Responsibility of ${id}`,visibility:'conversation'})),
     links:links.map(([from,to])=>({from,to,action:'delegate'})),policy});

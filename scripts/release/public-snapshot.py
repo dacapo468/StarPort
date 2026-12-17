@@ -75,7 +75,16 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             if b'\0' in data:
                 views.append(data.replace(b'\0', b''))
             for label, rule in rules.items():
-                if any(rule.search(view) for view in views):
+                candidates = views
+                if label == 'local path' and rel in (
+                    'node_modules/@qoder-ai/qoder-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs',
+                    'node_modules/@qodercn-ai/qodercn-agent-sdk/dist/_worker/qoder-worker-runtime.obf.mjs',
+                ):
+                    # Qoder's shell help quotes a literal ellipsis, not a user profile.
+                    # Still scan the rest of both files, and all bytes for every other rule.
+                    example = rb'\`C:' + rb'\\Users\\...\`'
+                    candidates = (view.replace(example, b' ') for view in views)
+                if any(rule.search(view) for view in candidates):
                     findings.append(f'{rel}: {label}')
             rows.append({'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
     if installed:

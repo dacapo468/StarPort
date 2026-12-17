@@ -131,7 +131,7 @@ test('fresh CLI handoffs can exceed the typed-input character limit and still ho
   t.after(() => hub.close());
   const { store, runner, compactor } = hub;
   for (const provider of ['deepseek', 'antigravity']) {
-    const chat = store.newChat({ provider, workspace, title: provider });
+    const chat = store.newChat({ provider, workspace, title: provider, options: { [provider]: { model: 'fixture-model', ...(provider === 'deepseek' ? { provider: 'deepseek-account' } : {}) } } });
     for (let i = 0; i < 12; i++) {
       store.message(chat.id, 'user', provider, '旧问题 ' + i);
       store.message(chat.id, 'assistant', provider, 'x'.repeat(20000), 'complete');
@@ -144,7 +144,7 @@ test('fresh CLI handoffs can exceed the typed-input character limit and still ho
   }
   assert.ok(Buffer.byteLength(prompts[0]) > 184000);
   assert.ok(Buffer.byteLength(prompts.at(-1)) <= 184000);
-  const chat = store.newChat({ provider: 'deepseek', workspace, title: '普通输入' });
+  const chat = store.newChat({ provider: 'deepseek', workspace, title: '普通输入', options: { deepseek: { model: 'fixture-model', provider: 'deepseek-account' } } });
   await assert.rejects(runner.start(chat.id, 'x'.repeat(100001)), /100000 字符/);
 });
 
@@ -192,7 +192,7 @@ test('a long conversation is handed over by the Context Pack with no model call,
   hub.compactor.plan = (...args) => { planned.push(args); return null; };
   hub.compactor.compact = (...args) => { compacted.push(args); throw new Error('compact() must not run inside a turn'); };
 
-  const { store, runner } = hub, chat = store.newChat({ provider: 'deepseek', workspace, title: '压缩测试' });
+  const { store, runner } = hub, chat = store.newChat({ provider: 'deepseek', workspace, title: '压缩测试', options: { deepseek: { model: 'fixture-model', provider: 'deepseek-account' } } });
   const ask = async text => { const sent = await call('/chats/' + chat.id + '/messages', 'POST', { text }); await runner.active.get(chat.id)?.done; return sent; };
   for (let i = 1; i <= 8; i++) await ask(`第${i}问`);
   assert.deepEqual(planned, [], 'no compaction is planned');
@@ -242,7 +242,7 @@ test('with background maintenance off the handoff is the same pack and still no 
   const dataDir = mkdtempSync(join(tmpdir(), 'hub-compact-off-')), workspace = mkdtempSync(join(tmpdir(), 'hub-compact-off-ws-'));
   const hub = createHub({ port: 0, dataDir, registry, implementations: { deepseek } }); await hub.listen(); t.after(() => hub.close());
   hub.store.setSetting('context.settings', { enabled: false, budgets: { deepseek: 8 } });
-  const chat = hub.store.newChat({ provider: 'deepseek', workspace, title: '关闭整理' });
+  const chat = hub.store.newChat({ provider: 'deepseek', workspace, title: '关闭整理', options: { deepseek: { model: 'fixture-model', provider: 'deepseek-account' } } });
   for (let i = 1; i <= 5; i++) { await hub.runner.start(chat.id, `问${i}`).then(r => r.done); }
   assert.equal(summarized, 0);
   assert.match(last, /## 7 历史读取指引、整理水位与未覆盖范围[\s\S]*更早的 \d+ 条没有附带/);

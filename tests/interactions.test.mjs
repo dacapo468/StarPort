@@ -143,7 +143,7 @@ test('Runner deduplicates guidance, rejects stale targets and keeps receipts and
     emitNative=emit;emit({type:'session',id:'native'});setControl({inputMode:'steer',steer:async(text,{id})=>{native.push({id,text});return {delivery:'accepted'};},stop:release.resolve});await release.promise;emit({type:'replace',text:'Final after guidance'});
   }});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()}),first=await runner.start(chat.id,'initial'),run=runner.active.get(chat.id);
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}),first=await runner.start(chat.id,'initial'),run=runner.active.get(chat.id);
     await until(()=>runner.state(chat.id).inputReady);
     const data={text:'specific guidance',runId:first.id,clientId:'retry-safe'};
     const [a,b]=await Promise.all([runner.guidance(chat.id,data),runner.guidance(chat.id,data)]);assert.equal(a.user.id,b.user.id);assert.equal(native.length,1);
@@ -162,7 +162,7 @@ test('unsent queued messages are settled on stop and never replayed as accepted 
   const store=new Store(':memory:'),release=gate();
   const runner=new Runner(store,registry,()=>{},{claude:async({setControl,signal})=>{setControl({inputMode:'queue',steer:async()=>({delivery:'queued'}),stop:release.resolve});await release.promise;if(signal.aborted)throw Object.assign(Error('stopped'),{canceled:true});}});
   try{
-    const chat=store.newChat({provider:'claude',workspace:process.cwd()}),started=await runner.start(chat.id,'initial'),run=runner.active.get(chat.id);
+    const chat=store.newChat({provider:'claude',workspace:process.cwd(),options:{claude:{model:'fixture-model'}}}),started=await runner.start(chat.id,'initial'),run=runner.active.get(chat.id);
     await until(()=>runner.state(chat.id).inputReady);
     const answer=await runner.guidance(chat.id,{text:'UNSENT_GUIDANCE',runId:started.id,clientId:'queued'});assert.equal(answer.user.status,'pending');
     assert.doesNotMatch(buildContext(store.messages(chat.id)).text,/UNSENT_GUIDANCE/);
@@ -178,7 +178,7 @@ test('native question answers survive immediate provider completion without chan
     setControl({answer:async()=>{emit({type:'approval-resolved',id:'question'});release.resolve();}});await release.promise;
   }});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
     await until(()=>runner.state(chat.id).approvals.length);await runner.answer(chat.id,'question',{decision:'accept',answers:{q:'My answer'}});await run.done;
     const answer=store.messages(chat.id).find(row=>row.details.nativeQuestionReply);assert.equal(answer.content,'Choose?\nMy answer');assert.equal(store.session(chat.id,'codex').cursor,answer.id);
   }finally{release.resolve();await runner.close();store.close();}
@@ -192,7 +192,7 @@ test('native skipped questions keep a truthful receipt when completion arrives i
     setControl({answer:async()=>{calls++;emit({type:'approval-resolved',id:'question'});release.resolve();}});await release.promise;
   }});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
     await until(()=>runner.state(chat.id).approvals.length);
     await assert.rejects(()=>runner.answer(chat.id,'permission',{decision:'skip'}),/无效/);assert.equal(calls,0);
     await runner.answer(chat.id,'question',{decision:'skip'});await run.done;
@@ -205,7 +205,7 @@ test('read and inferred-question skip endpoints require auth, reject stale or fo
   const release=gate(),events=[];
   const hub=createHub({port:0,dataDir:await mkdtemp(join(tmpdir(),'starport-skip-')),registry,implementations:{codex:async({emit,setControl})=>{setControl({stop:release.resolve});emit({type:'replace',text:stock});await release.promise;emit({type:'replace',text:stock});}}});
   try{
-    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({workspace:process.cwd()}),other=hub.store.newChat({}),foreign=hub.store.message(other.id,'assistant','codex','other');
+    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}),other=hub.store.newChat({}),foreign=hub.store.message(other.id,'assistant','codex','other');
     const headers={'Content-Type':'application/json','X-Hub-Token':hub.token};
     const post=(action,data,auth=headers)=>fetch(base+'/api/chats/'+chat.id+'/'+action,{method:'POST',headers:auth,body:JSON.stringify(data)});
     const old=hub.store.message(chat.id,'assistant','codex','old');
@@ -233,7 +233,7 @@ test('guidance API authenticates mutations and validates chat/reply boundaries',
   const dataDir=await mkdtemp(join(tmpdir(),'starport-interactions-')),release=gate();
   const hub=createHub({port:0,dataDir,registry,implementations:{codex:async({setControl})=>{setControl({inputMode:'steer',steer:async()=>({delivery:'accepted'}),stop:release.resolve});await release.promise;}}});
   try{
-    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({provider:'codex',workspace:process.cwd()}),other=hub.store.newChat({provider:'codex',workspace:process.cwd()}),foreign=hub.store.message(other.id,'assistant','codex','other');
+    const port=await hub.listen(),base='http://127.0.0.1:'+port,chat=hub.store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}),other=hub.store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}}),foreign=hub.store.message(other.id,'assistant','codex','other');
     const started=await hub.runner.start(chat.id,'start');await until(()=>hub.runner.state(chat.id).inputReady);
     const body={text:'guide',runId:started.id,clientId:'api-guide'},path=base+'/api/chats/'+chat.id+'/guidance';
     assert.equal((await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status,401);

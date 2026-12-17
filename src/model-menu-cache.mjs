@@ -3,7 +3,11 @@ import fs, { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkS
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 
-export const catalogKey = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+export const catalogKey = (...parts) => {
+  // Older DeepSeek snapshots lack per-channel capabilities or context limits.
+  const input = parts[0] === 'deepseek' ? [...parts, 'native-channel-capabilities'] : parts;
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+};
 
 export function watchStamp(files) {
   return files.map(file => {
@@ -28,6 +32,7 @@ function rows(models) {
     ...strings(row, ['id','label','provider','resolvedModel','defaultServiceTier']),
     ...(typeof row.supportsFastMode === 'boolean' ? {supportsFastMode:row.supportsFastMode} : {}),
     ...(Object.hasOwn(row,'effort') ? {effort: effort(row.effort)} : {}),
+    ...(Number.isSafeInteger(row.contextWindow) && row.contextWindow > 0 ? {contextWindow:row.contextWindow} : {}),
     ...(Array.isArray(row.serviceTiers) ? {serviceTiers: row.serviceTiers.slice(0,64)
       .map(tier => typeof tier === 'string' ? tier : strings(tier,['id','label','name','description']))} : {})
   }));

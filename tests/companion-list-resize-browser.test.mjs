@@ -38,7 +38,7 @@ async function openSidebar(t, extraGears=[], implementations={}) {
   });
   const rooms = [10, 2].map(count => {
     const room = hub.store.workbench.create({name:'Resize project ' + count, workspace:dir});
-    return { room, count, chat: hub.store.newChat({ project_bound:1, world_visible:0, project_id: room.id, workspace: dir, provider: 'codex' }) };
+    return { room, count, chat: hub.store.newChat({ project_bound:1, world_visible:0, project_id: room.id, workspace: dir, provider: 'codex', options: { codex: { model: 'gpt-5' } } }) };
   });
   const companions = Array.from({ length: 10 }, (_, i) => hub.workflows.createCompanion({
     name: 'Companion ' + (i + 1), provider: 'codex',
@@ -317,7 +317,10 @@ test('gear menus share actions, preserve project history and allow first and las
   await click(right);
   await click(menu+' .gear-add');
   await wait(exists(name));
-  assert.ok(await evaluate('document.querySelector('+JSON.stringify(name)+').value.length > 0'));
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(name)+').value'), '');
+  await wait('!!document.querySelector('+JSON.stringify(modelSelect+' option[value="native-after"]')+')');
+  await evaluate('(() => {const select=document.querySelector('+JSON.stringify(modelSelect)+'); select.value="native-after"; select.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  assert.equal(await evaluate('document.querySelector('+JSON.stringify(name)+').value'), 'native-after');
   await shot('gear-dialog');
   await clickText('保存');
   await wait('!('+exists(dialog)+')');

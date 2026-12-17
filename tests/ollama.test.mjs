@@ -112,9 +112,12 @@ test('a turn streams thinking and text, reports usage, and sends one stateless r
   assert.equal(events.find(e => e.type === 'context').context.usedTokens, 42);
 });
 
-test('without a chosen model the first installed one answers; models without thinking get no think flag', async t => {
+test('an explicit choice is required; models without thinking get no think flag', async t => {
   const { host, requests } = await fakeOllama(t, { capabilities: ['completion'], chunks: [{ message: { content: 'ok' } }, { done: true }] });
-  await runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: { model: '', effort: 'on' }, prompt: 'hi', emit() {}, setControl() {} });
+  const run = model => runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: { model, effort: 'on' }, prompt: 'hi', emit() {}, setControl() {} });
+  await assert.rejects(run(''), /请选择模型/);
+  assert.equal(requests.length, 0);
+  await run('qwen3:4b');
   const chat = requests.find(row => row.path === '/api/chat').data;
   assert.equal(chat.model, 'qwen3:4b');
   assert.equal(Object.hasOwn(chat, 'think'), false);
@@ -125,7 +128,7 @@ test('missing models, an empty install and a stopped server explain what to do',
   const run = options => runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options, prompt: 'hi', emit() {}, setControl() {} });
   await assert.rejects(run({ model: 'llama9:1b', effort: '' }), /没有模型 llama9:1b。请先在终端运行 ollama pull llama9:1b/);
   const empty = await fakeOllama(t, { models: [], chunks: [] });
-  await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: empty.host } }, options: { model: '', effort: '' }, prompt: 'hi', emit() {}, setControl() {} }), /还没有模型/);
+  await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: empty.host } }, options: { model: 'qwen3:4b', effort: '' }, prompt: 'hi', emit() {}, setControl() {} }), /没有模型 qwen3:4b/);
   await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: 'http://127.0.0.1:9' } }, options: { model: 'x', effort: '' }, prompt: 'hi', emit() {}, setControl() {} }), /连不上本机 Ollama 服务/);
   const failing = await fakeOllama(t, { chunks: [{ message: { content: '半' } }, { error: 'out of memory' }] });
   await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: failing.host } }, options: { model: 'qwen3:4b', effort: '' }, prompt: 'hi', emit() {}, setControl() {} }), /Ollama：out of memory/);
@@ -169,7 +172,7 @@ test('an Ollama chat sends history and carries scoped tools to its adapter', { t
   const registry = { resolve: () => ({ command: process.execPath, prefixArgs: [] }), probe: async () => ({}), models: async () => ({ models: [] }), record() {}, list: async () => [] };
   const dataDir = mkdtempSync(join(tmpdir(), 'hub-ollama-')), workspace = mkdtempSync(join(tmpdir(), 'hub-ollama-ws-'));
   const hub = createHub({ port: 0, dataDir, registry, implementations: { ollama } }); await hub.listen(); t.after(() => hub.close());
-  const { store, runner } = hub, chat = store.newChat({ provider: 'ollama', workspace, title: '本地' });
+  const { store, runner } = hub, chat = store.newChat({ provider: 'ollama', workspace, title: '本地', options: { ollama: { model: 'qwen3:4b' } } });
   for (const text of ['第一问', '第二问']) { await runner.start(chat.id, text); await runner.active.get(chat.id)?.done; }
   assert.equal(calls.length, 2);
   assert.equal(calls[1].session, undefined, 'every turn starts fresh');
@@ -191,7 +194,7 @@ test('the real Ollama request repacks history for the model window and bounds th
     const hub = createHub({ port: 0, dataDir, registry });
     await hub.listen();
     try {
-      const { store, runner } = hub, chat = store.newChat({ provider: 'ollama', workspace, title: '小窗口' });
+      const { store, runner } = hub, chat = store.newChat({ provider: 'ollama', workspace, title: '小窗口', options: { ollama: { model: 'qwen3:4b' } } });
       hub.compactor.saveSettings({ preset: 'rich' });
       for (let i = 0; i < 20; i++) {
         store.message(chat.id, 'user', 'ollama', `问题${i}`);
@@ -232,7 +235,7 @@ test('Ollama uses native functions on tool-capable models and returns tool resul
     res.end(JSON.stringify({ message, done: true, prompt_eval_count: 10, eval_count: 2 }) + '\n');
     return true;
   } });
-  await runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: {}, prompt: 'Start',
+  await runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: { model: 'qwen3:4b' }, prompt: 'Start',
     requireCompanionTools: true, contextTools: { definitions, async call(name, args) {
       calls.push([name,args]);
       return name === 'starport_companion_call' ? { callId: 'fixture-job' } : { status: 'done', output: 'Worker result' };
@@ -252,7 +255,7 @@ test('Ollama uses native functions on tool-capable models and returns tool resul
 
 test('Ollama identifies a model without tools before sending a required delegation prompt', async t => {
   const { host, requests } = await fakeOllama(t, { capabilities: ['completion'] });
-  await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: {}, prompt: 'Start',
+  await assert.rejects(runOllama({ runtime: { env: { OLLAMA_HOST: host } }, options: { model: 'qwen3:4b' }, prompt: 'Start',
     requireCompanionTools: true, contextTools: { definitions: [{ name: 'starport_companion_call' }] }, emit() {}
   }), /不支持工具调用/);
   assert.equal(requests.some(row => row.path === '/api/chat'), false);

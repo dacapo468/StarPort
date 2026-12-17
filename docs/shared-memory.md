@@ -4,7 +4,7 @@ Starport owns memory independently of provider accounts. Open **Shared memory** 
 
 ## Four layers
 
-1. **Discover and review.** Assistants propose stable facts, preferences, goals, values and project knowledge with an exact user quote supplied in that task. New entries and updates remain candidates until you approve them. Discovery depends on model behavior; no separate paid summarization call runs.
+1. **Discover and review.** Assistants propose stable facts, preferences, goals, values and project knowledge with an exact user quote supplied in that task. Ordinary conversations use the project review setting. Global proposals and all proposals from history scans require approval.
 2. **Recall.** A new request receives a retrieval guide and bounded candidate pointers, plus explicitly saved personal preferences/project requirements. The current task model judges applicability and reads only the necessary confirmed memory bodies. All four adapters share this path and can retrieve more during work. Unconfirmed candidates are unavailable to these read tools.
 3. **Retrieve original detail.** Tools search Starport conversation records and read bounded excerpts, with links to the original message. Already imported records are searchable. Hidden native histories are not scanned or automatically loaded into the prompt.
 4. **Separate scopes.** Global memory/preferences apply across Starport; project memory/requirements apply only to chats in that project. Each exact working folder is automatically a project: chats selecting the same folder share it, while subfolders are separate projects. Sidebar groups only organize chats. Existing chats migrate to their current folders' projects without discarding existing project IDs, memories or requirements.
@@ -17,10 +17,18 @@ Starport owns memory independently of provider accounts. Open **Shared memory** 
 - A chat's project is its exact working folder; there is no marking step or separate project selector. Browsing folders does not create projects. The folder holds a small `.starport/project.json` identity marker (`.starport/` ignores itself in git), so a project renamed or moved outside Starport is found again; a copied folder gets its own identity. Renaming a folder in the picker updates every chat and project path inside it. Older projects without a local folder retain their memories and requirements and can be reattached. When a chat's folder first becomes a project, its native session is kept: it held only global context, and the project's requirements arrive with each turn. The project chip above the composer opens its requirements.
 - Changing a chat's working folder relocates only its history archive; markers, shared workflow ledgers and other chats' archives remain in their folders. Destination preparation and database updates roll back on failure. Startup repairs older stranded files using known session workspace paths. Failed old-file cleanup remains tracked for retry and conversation deletion. Internal desks and exam seats do not create ordinary projects.
 - **History search** allows manual non-project, selected-project or all-records searches. Read excerpts or open and highlight their original message.
-- Memory settings separately control recall, candidate discovery and assistant history search. All default on. Assistant proposals always require confirmation. Saved user instructions are explicit settings.
+- Memory settings separately control recall, candidate discovery and assistant history search. All default on. Saved user instructions are explicit settings.
 - Per-answer receipts count full memory records actually read. **Search previews** separately lists index entries/excerpts seen during retrieval; matches do not imply use. Full reads include the model-provided relevance reason and revision in the recorded metadata. Old receipts remain viewable.
 
-There is no automatic identity/personality inference, native-history mining or separate model request. Models may still fail to suggest a memory or follow a preference.
+## Extracting candidates from imported conversations
+
+Open **Import conversations** to select previously imported workbench conversations, or enable extraction when importing a new selection. Extraction is off by default. It uses the Starport copy and does not need the source tool to remain installed. For a new import, only successfully imported conversations are included.
+
+Choose the model before starting. Scanning sends eligible user text from the selection to that model and may consume quota. Review the selection before sending private content. Credential patterns are filtered but cannot detect every secret. The model may miss a preference or misinterpret it.
+
+The scan skips previously processed messages. Stopping leaves completed work in place. Select the same conversations again to process outstanding messages. A failed extraction does not undo an import.
+
+Open **Candidates** in global memory or in the corresponding project to check the quote and source. Matching content in the same scope is deduplicated. A matching title with different content is flagged for review. Scans never overwrite an existing memory or approve a candidate, even in projects with automatic saving enabled.
 
 ## Provider transports and boundaries
 

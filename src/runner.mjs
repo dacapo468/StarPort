@@ -6,10 +6,11 @@ import { isAbsolute, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildContext, writeHistoryArchive, historyArchivePath, estimateTokens } from './storage.mjs';
 import { validateOptions, providerDefinition } from './providers.mjs';
+import { requireSelectedModel } from './run-model.mjs';
 import { ProviderPreferences, intersectCompanionPermissions } from './provider-preferences.mjs';
 import { runCodex } from './adapters/codex.mjs';
 import { runCli } from './adapters/cli.mjs';
-import { runDeepseek } from './adapters/deepseek.mjs';
+import { runDeepseek, findDeepseekModel } from './adapters/deepseek.mjs';
 import { runOllama } from './adapters/ollama.mjs';
 import { runClaude } from './adapters/claude.mjs';
 import { runAcp } from './adapters/acp.mjs';
@@ -47,6 +48,7 @@ const callSuffix=grant=>{
 const knowledgeSuffix=(provider,targets)=>provider==='codex'&&targets.length?':knowledge-save':'';
 // Earlier DeepSeek IDs belonged to per-turn sessions with only a partial handoff.
 const nativeSessionSuffix=provider=>provider==='deepseek'?':deepseek-resume-v1':'';
+const completedReply=row=>row.status==='complete'&&!!String(row.details.finalAnswer||row.content||'').trim();
 const streaming=row=>['running','pending'].includes(row.status);
 
 function matchesTuning(tuning, provider, options, fallbackProvider) {
@@ -61,6 +63,13 @@ function matchingGear(companion, provider, options, preferred) {
   if (preferred?.gearId) return matches.find(gear => gear.id === preferred.gearId);
   return matches.find(gear => gear.name === preferred?.gearName) ||
     matches.find(gear => gear.id === companion.gearId) || matches[0];
+}
+
+function requireSelectedSeats(snapshot) {
+  for(const {provider,model,service} of Object.values(snapshot?.tuning||{})){
+    try{requireSelectedModel(provider,{model,provider:service});}
+    catch(error){error.seatSnapshotInvalid=true;throw error;}
+  }
 }
 
 export class Runner {
@@ -308,7 +317,7 @@ export class Runner {
     if(desk){
       if(!desk.companionId||!this.workflows)return null;
       const owner=this.workflows.companion(desk.companionId);
-      if(!owner?.gears.length)throw Object.assign(new Error('请选择模型'),{status:409});
+      if(!owner?.gears.length)throw Object.assign(new Error('请选择模型'),{status:409,code:'model_required'});
       if((requested&&requested!==owner.id)||!matchingGear(owner,chat.provider,options,preferred))
         throw Object.assign(new Error('工位档位已改变，请重新选择模型'),{status:409});
       return null;
@@ -318,7 +327,7 @@ export class Runner {
     const companion=id&&this.turnCompanion(chat,id);
     if(requested===null&&companion?.provider!==chat.provider)return null;
     if((companion&&Array.isArray(companion.gears)&&!companion.gears.length)||(!companion&&(preferred.gearId||requested&&this.workflows?.effectiveCompanion)))
-      throw Object.assign(new Error('请选择模型'),{status:409});
+      throw Object.assign(new Error('请选择模型'),{status:409,code:'model_required'});
     if(metadata.nativeRecovery||requested===null)return null;
     const gear=matchingGear(companion,chat.provider,options,preferred);
     if(!gear&&(preferred.gearId||requested&&Array.isArray(companion?.gears))){
@@ -380,7 +389,7 @@ export class Runner {
     if(chat.project_bound&&!chat.options?.desk&&!metadata.nativeRecovery&&!metadata.queued&&requestedId&&this.workflows?.workbenchGear){
       const companion=this.workflows.companion(requestedId);
       const gear=metadata.gearId?companion?.gears.find(item=>item.id===metadata.gearId):this.workflows.workbenchGear(companion,chat);
-      if(!gear)throw Object.assign(new Error('请选择模型'),{status:409});
+      if(!gear)throw Object.assign(new Error('请选择模型'),{status:409,code:'model_required'});
       chat={...chat,...this.workflows.companionTarget(chat,companion,gear)};
     }
     validateInput(text);const replyTo=validateReply(this.store,chatId,metadata.replyTo);
@@ -391,6 +400,10 @@ export class Runner {
     const definition=providerDefinition(chat.provider,customAcpEntry(this.store,chat.provider));
     let runtime, snapshot, providerVersion=definition.name;
     const {options,desk,partner,boundId,companionId:steerCompanionId}=this.turnOptions(chat,metadata);
+    const deskInfo=chat.options?.desk;
+    // Maintenance desks may still follow the main conversation's existing model settings.
+    const maintenanceTurn=!metadata.publicDeskSend&&!metadata.queued&&(deskInfo?.compact||deskInfo?.maintain||deskInfo?.memoryScan);
+    if(!maintenanceTurn)requireSelectedModel(chat.provider,options);
     if(!chat.workspace){
       chat.workspace=this.store.executionFolder(chat);
       if(chat.workspace)mkdirSync(chat.workspace,{recursive:true});
@@ -445,15 +458,18 @@ export class Runner {
         if(chat.provider==='codex'&&options.mode==='plan'&&!probe.nativePlan)throw new Error(probe.error||providerVersion+' · app-server · 当前版本未提供计划模式');
         if(chat.provider==='codex'&&options.permissionMode==='auto-review'&&!probe.nativeAutoReview)
           throw new Error(providerVersion+' · app-server · 暂不支持自动审核'+(probe.error?'。'+probe.error:''));
-        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true};
+        const deepseekModel=chat.provider==='deepseek'?(findDeepseekModel(catalog,options)||
+          findDeepseekModel(this.registry.knownModels?.(chat.provider,executable,chat.workspace),options)):undefined;
+        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true,deepseekModel};
       }
       throw new Error(providerVersion+' · 启动 · 工具正在更新，请稍后重试');
     };
-    let nativeAcp=false;
+    let nativeAcp=false,deepseekModel;
     const acceptRuntime=prepared=>{
       runtime=prepared.runtime;
       snapshot=prepared.snapshot;
       nativeAcp=prepared.nativeAcp;
+      deepseekModel=prepared.deepseekModel;
       if(prepared.fastMode!==undefined)options.fastMode=prepared.fastMode;
       if(chat.provider==='claude')options.nativeNoPrompts=prepared.nativeNoPrompts;
     };
@@ -653,7 +669,7 @@ export class Runner {
       const normDirKey=p=>process.platform==='win32'?String(p||'').replace(/[\\/]+$/,'').toLowerCase():String(p||'').replace(/\/+$/,'');
       const swarmIsolated=chat.options?.desk?.swarmIsolated===true;
       const swarmRoot=swarmIsolated&&typeof chat.options?.desk?.swarmRoot==='string'?chat.options.desk.swarmRoot:'';
-      const folderOwnerId=(chat.options?.desk?.exam||swarmIsolated)?null:(metadata.desk?chat.options?.desk?.parentChatId||chat.id:chat.id);
+      const folderOwnerId=(chat.options?.desk?.exam||chat.options?.desk?.memoryScan||swarmIsolated)?null:(metadata.desk?chat.options?.desk?.parentChatId||chat.id:chat.id);
       const chatMountedDirs=swarmIsolated?(swarmRoot?[swarmRoot]:[]):(folderOwnerId?(this.store.chatFolders?.(folderOwnerId)||[]):[]);
       const roomDirs=chatMountedDirs.filter(dir=>isAbsolute(dir)&&existsSync(dir)&&statSync(dir).isDirectory()&&normDirKey(dir)!==normDirKey(chat.workspace)&&!insideFolder(dir,chat.workspace));
       // Claude's host tools include a terminal that can write to the project.
@@ -870,12 +886,12 @@ export class Runner {
         }
         run.controller.signal.throwIfAborted();
         return implementation({provider:chat.provider,runtime:knowledgeRuntime(),nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
-        signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
+        deepseekModel,signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
       })
         .then(async()=>{
           run.finalizing=true;
           assistant.status=run.controller.signal.aborted?'interrupted':'complete';
-          if(assistant.status==='complete'){
+          if(completedReply(assistant)){
             if(chat.provider==='ollama'&&snapshot)await this.registry.snapshot(chat.provider,undefined,{allowUnreachable:true}).catch(()=>{});
             this.registry.record(chat.provider,true,'',snapshot?.fingerprint);
           }
@@ -932,7 +948,7 @@ export class Runner {
             if(run.cursor){const input=this.store.messageById(chatId,run.cursor);if(input){input.details.context=assistant.details.context;input.details.sessionId=nativeId;this.store.saveMessage(input);}}
             this.store.saveSession(chatId,chat.provider,nativeId,run.cursor||assistant.id,fingerprint);
           }
-          const hasReply=assistant.status==='complete'&&!!String(assistant.details.finalAnswer||assistant.content||'').trim();
+          const hasReply=completedReply(assistant);
           let rosterChanged=false;
           const save=()=>{
             const activate=hasReply&&directConversation&&(chat.world_visible===0?this.store.activateWorkbenchCompanion:this.store.activateWorldCompanion);
@@ -1101,6 +1117,7 @@ export class Runner {
       const {chat,mount}=records.checkedRunMount(chatId,collab);
       const prepared=mount.id?mount:records.prepareRunMount(mount);
       const snapshot=records.seatSnapshot(prepared,chat,chat.project_id,{strict:true});
+      requireSelectedSeats(snapshot);
       const row=write({...target,collab:{...collab,snapshot}});
       if(!mount.id&&!['delivered','accepted'].includes(row.state)){
         records.writeMount(prepared);
@@ -1116,6 +1133,14 @@ export class Runner {
     if(replay)return {queued:replay,...replay.message?{user:replay.message}:{},...this.store.queue.snapshot(chatId)};
     const run=this.active.get(chatId);if(run&&!offlineText&&data.runId!=null&&data.runId!==run.id)throw Object.assign(new Error('当前任务已改变，请重新发送'),{status:409});
     const target=this.resolveQueueTarget(chatId,data);
+    if(!target.collab&&!target.workflow){
+      const chat=this.store.chat(chatId),provider=target.provider||chat.provider;
+      const options=this.queuedProviderOptions(chat,{provider,details:target});
+      requireSelectedModel(provider,options);
+      // Keep the explicit model when an editor later changes only the text or attachments.
+      if (!target.options) target.options = {model:options.model, effort:options.effort || '',
+        ...(provider==='deepseek'?{provider:options.provider}:{})};
+    }
     const attachments=this.checkAttachments(data.attachments).map(row=>this.attachments.metadata(row));
     const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.add(chatId,{text:data.text,clientId:data.clientId,replyTo:data.replyTo,...prepared,attachments,request:data}));
     if(row.state!=='accepted'){
@@ -1231,10 +1256,13 @@ export class Runner {
     }finally{this.dispatching.delete(chatId);}
   }
   async dispatchCollab(chatId,queued){
-    const {mountId,collabId}=queued.details.collab;
-    if(!queued.details.collab.snapshot&&mountId&&this.workflows?.collaborationStore?.mount(chatId,mountId)==null){this.store.queue.hold(chatId,'协作架构已卸下，请重新添加后再发送。');this.broadcast('message',this.packet(chatId));throw Object.assign(new Error('协作架构已卸下，请重新添加后再发送'),{status:409});}
+    const {mountId,collabId,snapshot}=queued.details.collab;
+    if(!snapshot&&mountId&&this.workflows?.collaborationStore?.mount(chatId,mountId)==null){this.store.queue.hold(chatId,'协作架构已卸下，请重新添加后再发送。');this.broadcast('message',this.packet(chatId));throw Object.assign(new Error('协作架构已卸下，请重新添加后再发送'),{status:409});}
     const row=this.store.queue.change(queued,'dispatching',{...queued.details,error:undefined,seatSnapshotInvalid:undefined});this.broadcast('message',this.packet(chatId));
-    try{return await this.workflows.runCollab(chatId,{text:row.content,attachments:attachmentIds(row),mountId,collabId,queued:row});}
+    try{
+      requireSelectedSeats(snapshot);
+      return await this.workflows.runCollab(chatId,{text:row.content,attachments:attachmentIds(row),mountId,collabId,queued:row});
+    }
     catch(error){const remaining=this.store.queue.get(chatId,row.id);if(remaining)this.store.queue.change(remaining,'held',{...remaining.details,error:redact(error.message),...(error.seatSnapshotInvalid?{seatSnapshotInvalid:true}:{})});this.store.queue.hold(chatId,'未发送成功，请确认后继续发送。');this.broadcast('message',this.packet(chatId));throw error;}
   }
   async dispatchWorkflow(chatId,queued){
@@ -1259,6 +1287,7 @@ export class Runner {
       if(queued.details?.companion?.gearId&&gear?.id!==run.gearId)return boundaryIssue;
     }catch{return boundaryIssue;}
     const {options:qOpts,companionId}=effective;
+    try{requireSelectedModel(queued.provider,qOpts);}catch(error){return error.message;}
     if((explicit&&explicit!==companionId)||(companionId??null)!==run.steerCompanionId)return boundaryIssue;
     const rOpts=run.options;
     if(qOpts.model!==rOpts.model||qOpts.effort!==rOpts.effort||!!qOpts.fastMode!==!!rOpts.fastMode||
@@ -1340,6 +1369,7 @@ export class Runner {
     if(cached){if(cached.text!==text||cached.ids!==ids||run.id!==runId)throw new Error('补充消息标识已用于另一条消息');return cached.promise;}
     if(previous){if(previous.content!==text||(previous.details.attachments||[]).map(row=>row.id).join()!==ids||previous.details.guidance.runId!==runId)throw new Error('补充消息标识已用于另一条消息');return {user:previous,delivery:previous.details.guidance.state};}
     if(!run||run.id!==runId||!this.inputReady(run))throw Object.assign(new Error('当前任务暂不接收补充消息；输入已保留，请稍后再试。'),{status:409});
+    requireSelectedModel(run.provider,run.options);
     if(run.guidanceRequests.size>=64)throw new Error('本次任务的追加消息已达上限，请等待任务完成。');
     const attachmentContext=rows.length?this.attachments.context(rows):'';
     const reply=validateReply(this.store,chatId,replyTo);

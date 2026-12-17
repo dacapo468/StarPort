@@ -39,10 +39,10 @@ async function fixture(t, implementations = { codex: reply }) {
   t.after(() => hub.close());
   const { intimacy: bond, store, workflows } = hub;
   const room = store.group('验收甲'), second = store.group('验收乙');
-  const companion = workflows.createCompanion({ name: '远航助手', provider: 'codex', bondPack: pack });
+  const companion = workflows.createCompanion({model:'fixture-model', name: '远航助手', provider: 'codex', bondPack: pack });
   workflows.addMember(room.id, companion.id);
   workflows.addMember(second.id, companion.id);
-  const chat = store.newChat({ group_id: room.id, provider: 'codex', workspace: ROOT });
+  const chat = store.newChat({options:{codex:{model:'fixture-model'}}, group_id: room.id, provider: 'codex', workspace: ROOT });
   let base;
   const request = async (path, method = 'GET', data) => {
     base ||= 'http://127.0.0.1:' + await hub.listen();
@@ -91,7 +91,7 @@ test('one persisted identity follows scene placement, harness and appearance cha
   assert.equal(f.summary().points, 10);
   assert.throws(() => f.interact('greet'), { status: 403 });
   await f.request('/world/default-roster', 'POST', { companionId: f.id });
-  const other = f.workflows.createCompanion({ name: '同行伙伴', provider: 'codex' });
+  const other = f.workflows.createCompanion({model:'fixture-model', name: '同行伙伴', provider: 'codex' });
   await f.request('/world/default-roster', 'POST', { companionId: other.id });
   await f.request('/companions/' + f.id, 'DELETE', { clearBond: false });
   const { layout } = await f.request('/world/state');
@@ -99,7 +99,7 @@ test('one persisted identity follows scene placement, harness and appearance cha
   assert.equal(f.summary().points, 10);
   assert.ok(f.summary().archivedAt);
   assert.throws(() => f.bond.interact({ action: 'pat', companionId: f.id, roomId: f.second.id }), { status: 403 });
-  const rebuilt = f.workflows.createCompanion({ name: '新名字', provider: 'claude' }, { id: f.id });
+  const rebuilt = f.workflows.createCompanion({model:'fixture-model', name: '新名字', provider: 'claude' }, { id: f.id });
   assert.notEqual(rebuilt.id, f.id);
   assert.equal(f.bond.summary(rebuilt.id).points, 0);
   await f.request('/world/companions/seed', 'POST', {});
@@ -137,7 +137,7 @@ test('cap, zero-point statistics, cooldown, milestones and transaction rollback'
     assert.equal(db.prepare("SELECT count(*) AS n FROM companion_bond_events WHERE dedupe_key='fail'").get().n, 0);
     db.exec('DROP TRIGGER test_intimacy_fail');
   }
-  const newId = f.workflows.createCompanion({ name: '触发初次共事里程碑' }).id;
+  const newId = f.workflows.createCompanion({model:'fixture-model', name: '触发初次共事里程碑' }).id;
   db.exec("CREATE TRIGGER test_unlock_fail BEFORE INSERT ON companion_bond_unlocks BEGIN SELECT RAISE(ABORT, 'unlock fault'); END");
   assert.throws(() => f.award('cowork', 10, 'unlock-fault', { companionId: newId }), /unlock fault/);
   assert.equal(db.prepare('SELECT count(*) AS n FROM companion_bonds WHERE companion_id=?').get(newId).n, 0);
@@ -219,10 +219,10 @@ test('calendar dates, 04:59 boundary and one sampled timestamp per event', async
   const sample = f.bond.now();
   let sampled = 0;
   f.bond.now = () => sample + sampled++ * 60_000;
-  const other = f.workflows.createCompanion({ name: '深夜' }).id;
+  const other = f.workflows.createCompanion({model:'fixture-model', name: '深夜' }).id;
   assert.equal(f.award('cowork', 10, 'last-hour', { companionId: other }).bond.points, 40);
   assert.equal(sampled, 1);
-  const another = f.workflows.createCompanion({ name: '早晨' }).id;
+  const another = f.workflows.createCompanion({model:'fixture-model', name: '早晨' }).id;
   assert.equal(f.award('cowork', 10, 'early', { companionId: another }).bond.points, 25);
   assert.equal(localDay(new Date(2026, 2, 8, 3)), '2026-03-08');
 });
@@ -238,7 +238,7 @@ test('presence merges overlapping windows, resets gaps and enforces real rosters
   for (let i = 0; i < 5; i++) { f.advance(60_000); ping(); ping(); }
   assert.equal(f.summary().presenceMinutes, 5);
   assert.equal(f.summary().points, 3);
-  const outsider = f.workflows.createCompanion({ name: '未入房' });
+  const outsider = f.workflows.createCompanion({model:'fixture-model', name: '未入房' });
   assert.throws(() => f.interact('greet', { companionId: outsider.id }), { status: 403 });
   assert.throws(() => f.interact('greet', { companionId: outsider.id, roomId: 'default' }), { status: 403 });
   for (const outcome of ['blocked', 'playful']) {
@@ -373,7 +373,7 @@ test('actual adapter receives identical project prompt and authorization with an
   assert.equal(seen.length, 2);
   assert.deepEqual(seen[0], seen[1]);
   assert.ok(!seen[1].prompt.includes('BOND_PRIVATE_SENTINEL'));
-  assert.ok(!Object.hasOwn(f.workflows.snapshotSpec(f.id, f.room.id), 'bondPack'));
+  assert.ok(!Object.hasOwn(f.workflows.snapshotSpec(f.id, undefined, f.chat), 'bondPack'));
 });
 
 test('entry greeting honors blockers and keeps SSE revision monotonic', () => {
@@ -405,7 +405,7 @@ test('queue edit and native recovery preserve the original identity even after r
     args.emit({ type: 'session', id: 'native-demo' });
     await reply(args);
   } });
-  const other = f.workflows.createCompanion({ name: '新绑定' });
+  const other = f.workflows.createCompanion({model:'fixture-model', name: '新绑定' });
   f.workflows.addMember(f.room.id, other.id);
   f.store.setSetting('world.chatCompanions', { [f.chat.id]: f.id });
   const base = await f.hub.runner.start(f.chat.id, '保留原会话');
@@ -442,7 +442,7 @@ test('workflow mount retries and mixed success share one work; exam and backgrou
     if (args.threadName.includes('第二席')) throw new Error('fixture failure');
     await reply(args);
   } });
-  const other = f.workflows.createCompanion({ name: '第二席' });
+  const other = f.workflows.createCompanion({model:'fixture-model', name: '第二席' });
   f.workflows.addMember(f.room.id, other.id);
   const wf = await f.request('/workflows', 'POST', { name: '重复工位', stages: [
     { name: '先交付', positions: [{ id: 'one', name: '阶段1', task: '第一件事' }] },
@@ -489,7 +489,7 @@ test('ordinary and collaboration calls record each companion only once per root 
     }
     await reply(args);
   } });
-  worker = f.workflows.createCompanion({ name: '委派工位' }).id;
+  worker = f.workflows.createCompanion({model:'fixture-model', name: '委派工位' }).id;
   f.workflows.addMember(f.room.id, worker);
   const ordinary = await f.hub.runner.start(f.chat.id, '请调用伙伴，先走普通委派', [], { companionId: f.id });
   await ordinary.done;
@@ -552,7 +552,7 @@ test('failed receipt persistence rolls back user and assistant together', async 
 
 test('five HTTP entry points reuse the original receipt after binding, name and mount changes', async t => {
   const f = await fixture(t);
-  const other = f.workflows.createCompanion({ name: '第二席' });
+  const other = f.workflows.createCompanion({model:'fixture-model', name: '第二席' });
   f.workflows.addMember(f.room.id, other.id);
   const chat = '/chats/' + f.chat.id;
   const receipts = f.store.db.prepare('SELECT companion_id,targets_json FROM request_receipts WHERE request_id=?');

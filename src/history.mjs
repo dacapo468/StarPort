@@ -167,7 +167,7 @@ export class HistoryImporter {
   validateId(id){if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,200}$/.test(id))throw new Error('对话标识无效');}
   async use(provider,work){
     this.validateProvider(provider);if(this.closing)throw new Error('工具连接已关闭');
-    const runtime=this.registry.resolve(provider);if(!runtime)throw new Error('未找到 Codex，请在连接与数据中检查工具');
+    const runtime=this.registry.resolve(provider);if(!runtime)throw new Error('未找到 Codex，请在AI接入中检查工具');
     const rpc=await this.connect(runtime,this.root);
     if(this.closing){await rpc.close();throw new Error('工具连接已关闭');}
     this.connections.add(rpc);

@@ -56,7 +56,7 @@ test('Edge copies queue entries and unsaved drafts into both Starport editors', 
   const origin='http://127.0.0.1:'+await hub.listen();
   const {store,attachments}=hub;
   store.setSetting('workbench.firstTheme',false);
-  const chat=store.newChat({provider:'codex',workspace:dir,title:'Queue copy'});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},provider:'codex',workspace:dir,title:'Queue copy'});
   const rows=await Promise.all([
     attachments.upload({name:'one.png',data:png}),
     attachments.upload({name:'two.png',data:png,kind:'sketch'}),
@@ -152,7 +152,7 @@ test('Edge restores copied message attachments across editors, projects and wind
   const {store,attachments}=hub;
   const project=store.workbench.create({name:'Source project',workspace:dir});
   const otherProject=store.workbench.create({name:'Destination project',workspace:dir});
-  const makeChat=(group,title)=>store.newChat({project_id:group.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex',title});
+  const makeChat=(group,title)=>store.newChat({options:{codex:{model:'fixture-model'}},project_id:group.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex',title});
   const source=makeChat(project,'Clipboard source'), dest=makeChat(otherProject,'Clipboard destination');
   const edited=makeChat(otherProject,'Edit test');
   const plainEdit=store.message(edited.id,'user','codex','Existing text');

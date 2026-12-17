@@ -21,7 +21,7 @@ function runnerFixture(t,scenario='success'){
   const f=nativeFixture(scenario),store=new Store(':memory:');t.after(()=>store.close());
   const records=[],registry={resolve:()=>f.runtime,probe:async()=>({nativeGoal:true,nativePlan:true}),record:(...args)=>records.push(args),list:async()=>[]};
   const runner=new Runner(store,registry,()=>{});t.after(()=>runner.close());
-  const chat=store.newChat({provider:'codex',title:'Fictional project',workspace:f.workspace});
+  const chat=store.newChat({provider:'codex',title:'Fictional project',workspace:f.workspace,options:{codex:{model:'fixture'}}});
   return {...f,store,runner,chat,registry,records};
 }
 const execute=async(f,text)=>{const run=await f.runner.start(f.chat.id,text);await run.done;return f.store.lastAssistant(f.chat.id);};
@@ -118,7 +118,8 @@ test('import reads the source only; first continuation gets its own named native
   const f=runnerFixture(t),calls=[];
   const history=new HistoryImporter(f.store,f.registry,f.workspace,fixtureHistoryConnect(calls));
   const imported=await history.import('codex',{id:'history-0'});
-  f.store.updateChat(imported.chatId,{workspace:f.workspace,title:'Imported fictional chat'});
+  f.store.updateChat(imported.chatId,{workspace:f.workspace,title:'Imported fictional chat',
+    options:{...f.store.chat(imported.chatId).options,codex:{model:'fixture'}}});
   const run=await f.runner.start(imported.chatId,'Continue imported work');await run.done;
   assert.ok(calls.every(c=>['thread/read','thread/turns/list','close'].includes(c.method)));
   assert.ok(!f.calls().some(c=>c.method==='thread/resume'));
@@ -160,7 +161,7 @@ test('a Codex that ignores the ephemeral option keeps a named, resumable thread'
 
 test('only one-off desks get ephemeral threads, and they save no session to resume',async t=>{
   const f=runnerFixture(t);
-  const desk=meta=>f.store.newChat({provider:'codex',title:'[工位] Fictional',workspace:f.workspace,options:{codex:{},desk:{parentChatId:f.chat.id,...meta}}});
+  const desk=meta=>f.store.newChat({provider:'codex',title:'[工位] Fictional',workspace:f.workspace,options:{codex:{model:'fixture'},desk:{parentChatId:f.chat.id,...meta}}});
   const cases=[['conversation',f.chat,false],['@companion desk',desk({companionId:'fictional',persistent:true}),false],
     ['compaction',desk({compact:true}),true],['call',desk({companionId:'fictional',runId:'run',call:true}),true],['exam seat',desk({companionId:'fictional',runId:'run',exam:true}),true]];
   for(const [label,chat,ephemeral] of cases){
@@ -176,7 +177,7 @@ test('recovery HTTP uses authentication, same-origin checks and receipt validati
   const f=nativeFixture(),registry={resolve:()=>f.runtime,probe:async()=>({}),record(){},list:async()=>[]};
   const hub=createHub({port:0,dataDir:join(f.workspace,'hub'),registry});const port=await hub.listen();t.after(()=>hub.close());
   hub.workflows.saveSettings({companionCallsEnabled:false});
-  const chat=hub.store.newChat({workspace:f.workspace,provider:'codex'});
+  const chat=hub.store.newChat({workspace:f.workspace,provider:'codex',options:{codex:{model:'fixture'}}});
   let run=await hub.runner.start(chat.id,'Before');await run.done;f.set('conflict');run=await hub.runner.start(chat.id,'After');await run.done;
   const failure=hub.store.lastAssistant(chat.id),url=`http://127.0.0.1:${port}/api/chats/${chat.id}/recover-session`,headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'},body=JSON.stringify({messageId:failure.id,action:'retry'});
   assert.equal((await fetch(url,{method:'POST',body})).status,401);

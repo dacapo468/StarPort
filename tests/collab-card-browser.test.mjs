@@ -67,10 +67,10 @@ test('Edge opens a planner dispatch and isolates a broken message row during a c
   t.after(()=>hub.close());
   const {store,workflows}=hub;
   const room=store.workbench.create({name:'排程验收',workspace:dir});
-  const old=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'旧对话',workspace:dir});
+  const old=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'旧对话',workspace:dir});
   const oldMessage=store.message(old.id,'user',null,'这行属于上一条对话');
-  const chat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'点名排程验收',workspace:dir});
-  const companion=workflows.createCompanion({name:'台账审核',provider:'codex'},{id:'ledger_reviewer'});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'点名排程验收',workspace:dir});
+  const companion=workflows.createCompanion({model:'fixture-model',name:'台账审核',provider:'codex'},{id:'ledger_reviewer'});
   const workflow=workflows.createWorkflow({name:'台账验收',ledger:true,
     stages:[{name:'审核',positions:[{id:'review',name:'审核',task:'复核结果'}]}]});
   const mount=workflows.createMount(chat.id,{workflowId:workflow.id,trigger:{type:'manual'},assignments:{review:companion.id}});
@@ -231,10 +231,10 @@ test('Edge keeps collaboration settings readable across modes, seat changes, lan
   t.after(()=>hub.close());
   const {store,workflows}=hub;
   const room=store.workbench.create({name:'协作配置验收',workspace:dir});
-  const chat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'配置验收',workspace:dir});
-  const newChat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'添加协作验收',workspace:dir});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'配置验收',workspace:dir});
+  const newChat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'添加协作验收',workspace:dir});
   const people=['艾尔文','里维','达芬奇','米娅','明灯'].map((name,index)=>
-    workflows.createCompanion({name,provider:'codex',avatar:['🧭','⚙️','📘','✦','💡'][index]},{id:'options_'+index}).id);
+    workflows.createCompanion({model:'fixture-model',name,provider:'codex',avatar:['🧭','⚙️','📘','✦','💡'][index]},{id:'options_'+index}).id);
   const [lead,worker,scout,inspector,host]=people;
   const templates={
     builtin_council:{panel_1:lead,panel_2:worker,panel_3:scout,host},
@@ -462,11 +462,11 @@ test('Edge shows one collaboration card, folds legacy rows, and retries an inter
   t.after(async()=>{release.resolve();await hub.close();});
   const {store,workflows}=hub;
   const room=store.workbench.create({name:'协作验收',workspace:dir});
-  const chat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'协作单卡验收',workspace:dir});
-  const lead=workflows.createCompanion({name:'艾尔文',provider:'codex',avatar:'🧭'},{id:'test_lead'}).id;
-  const worker=workflows.createCompanion({name:'里维',provider:'codex',avatar:'⚙'},{id:'test_worker'}).id;
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'协作单卡验收',workspace:dir});
+  const lead=workflows.createCompanion({model:'fixture-model',name:'艾尔文',provider:'codex',avatar:'🧭'},{id:'test_lead'}).id;
+  const worker=workflows.createCompanion({model:'fixture-model',name:'里维',provider:'codex',avatar:'⚙'},{id:'test_worker'}).id;
   await workflows.handle('PUT',`/api/chats/${chat.id}/collab`,async()=>({collabId:'builtin_erwin_levi',assignments:{erwin:lead,levi:worker}}));
-  const old=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'历史协作归并验收',workspace:dir});
+  const old=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'历史协作归并验收',workspace:dir});
   const step=(companionId,companionName,output)=>({key:companionId,companionId,companionName,output,status:'done',notes:[]});
   const time=new Date().toISOString();
   const oldRoot=store.message(old.id,'assistant',null,'','complete',{workflowRun:{
@@ -666,7 +666,7 @@ test('Edge adds and edits collaboration seats with the models shown in the partn
   });
   const {store,workflows}=hub;
   const room=store.workbench.create({name:'席位档位验收',workspace:dir});
-  const chat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:'协作席位档位验收',workspace:dir});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:'协作席位档位验收',workspace:dir});
   const chatgpt=workflows.createCompanion({name:'ChatGPT',provider:'codex',gearVersion:2,gears:[
     {id:'sol',name:'sol',model:'gpt-6.2-sol',effort:'medium'},
     {id:'astra',name:'astra',model:'gpt-6.2-astra',effort:'high'}
@@ -795,8 +795,8 @@ test('Edge resends edited messages through the currently selected conversation t
   t.after(()=>hub.close());
   const {store,runner,workflows}=hub;
   const room=store.workbench.create({name:'编辑重发验收',workspace:dir});
-  const lead=workflows.createCompanion({name:'指挥伙伴',avatar:'🧭',provider:'codex'},{id:'edit_lead'}).id;
-  const worker=workflows.createCompanion({name:'执行伙伴',avatar:'⚙️',provider:'codex'},{id:'edit_worker'}).id;
+  const lead=workflows.createCompanion({model:'fixture-model',name:'指挥伙伴',avatar:'🧭',provider:'codex'},{id:'edit_lead'}).id;
+  const worker=workflows.createCompanion({model:'fixture-model',name:'执行伙伴',avatar:'⚙️',provider:'codex'},{id:'edit_worker'}).id;
   const templates={
     builtin_erwin_levi:{name:'艾尔文和里维',assignments:{erwin:lead,levi:worker}},
     builtin_all_hands:{name:'伙计们！出动！',assignments:{commander:lead,builder:worker}},
@@ -818,7 +818,7 @@ test('Edge resends edited messages through the currently selected conversation t
   for(const [mode,{name,assignments}] of Object.entries(templates)){
     for(const middle of [false,true]){
       await t.test(name+(middle?' · 中间消息':' · 最后一条用户消息'),async()=>{
-        const chat=store.newChat({project_id:room.id,project_bound:1,world_visible:0,title:name+' · 编辑重发',workspace:dir,provider:'codex'});
+        const chat=store.newChat({options:{codex:{model:'fixture-model'}},project_id:room.id,project_bound:1,world_visible:0,title:name+' · 编辑重发',workspace:dir,provider:'codex'});
         store.setSetting('world.chatCompanions',{...store.setting('world.chatCompanions',{}),[chat.id]:lead});
         if(assignments)workflows.saveCollabMount(chat.id,{collabId:mode,assignments});
         const kept=store.message(chat.id,'user','codex','应当保留的上下文');

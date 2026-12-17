@@ -163,7 +163,7 @@ for(const [provider,wire,run] of [['qoder','acp',runAcp],['zcode','zcode',runZCo
   test(`${provider} sends a companion reminder in the same session`,{timeout:10000},async()=>{
     const events=[];
     let checks=0;
-    await run({provider,runtime:runtime(wire,'companion-wait'),options:{},cwd,prompt:'Fixture',
+    await run({provider,runtime:runtime(wire,'companion-wait'),options:provider==='qoder'?{model:'alpha'}:{},cwd,prompt:'Fixture',
       contextTools:{pendingCallFollowUp:()=>++checks===1?{attempt:1,maxAttempts:2,callIds:['call_test'],note:'Reminder',prompt:'Wait for call_test'}:null},
       emit:event=>events.push(event),setControl(){}});
     assert.equal(checks,2);
@@ -206,7 +206,7 @@ test('CodeBuddy starts with the permission selected in its companion settings',(
 });
 
 test('Qoder explains how to sign in when the CLI rejects opening a session',async()=>{
-  await assert.rejects(runAcp({provider:'qoder',runtime:runtime('acp','qoder-login'),options:{},cwd,
+  await assert.rejects(runAcp({provider:'qoder',runtime:runtime('acp','qoder-login'),options:{model:'alpha'},cwd,
     prompt:'Test login.',emit(){},setControl(){}}),/qoder login/);
 });
 
@@ -216,24 +216,27 @@ test('Qoder CLI CN launches ACP and reports native session errors',async()=>{
     ['qoder-login','Qoder CLI CN 尚未登录，请在终端运行 qodercn login 后重试。'],
     ['refusal','Qoder CN 拒绝了本次请求，未提供具体原因。'],
     ['qoder-refusal-details','Qoder CN 请求失败：fixture detail']
-  ])await assert.rejects(runAcp({provider:'qodercn',runtime:runtime('acp',scenario),options:{},cwd,
+  ])await assert.rejects(runAcp({provider:'qodercn',runtime:runtime('acp',scenario),options:{model:'alpha'},cwd,
     prompt:'Offline fixture.',emit(){},setControl(){}}),{message});
 });
 
 for(const [description,scenario,model] of [
-  ['available fallback on a fresh session',{current:'auto',available:['entry'],selected:'entry',legacy:true}],
-  ['first available model on resume',{resume:true,current:'expired',available:['entry','pro'],selected:'entry'}],
-  ['valid model on resume',{resume:true,current:'pro',available:['entry','pro'],selected:'pro'}],
+  ['explicit legacy choice on a fresh session',{current:'auto',available:['entry'],selected:'entry',legacy:true},'entry'],
+  ['no implicit first model on resume',{resume:true,current:'expired',available:['entry','pro'],selected:'entry'}],
+  ['valid model on resume',{resume:true,current:'pro',available:['entry','pro'],selected:'pro'},'pro'],
   ['explicit model over the first model',{current:'auto',available:['entry','pro'],selected:'pro'},'pro'],
   ['explicit unavailable model',{current:'auto',available:['entry','pro'],selected:'entry'},'auto'],
-  ['native default without a catalog',{current:'auto',available:[],selected:'auto'}]
+  ['no implicit native default without a catalog',{current:'auto',available:[],selected:'auto'}]
 ]){
   for(const provider of ['qoder','qodercn'])test(provider+' uses '+description,async()=>{
     const events=[];
     const turn=runAcp({provider,runtime:runtime('acp','qoder-model:'+JSON.stringify({resume:false,...scenario})),
       options:{model},session:scenario.resume?'s1':undefined,cwd,prompt:'Check model.',
       emit:event=>events.push(event),setControl(){}});
-    if(model&&!scenario.available.includes(model)){
+    if(!model){
+      await assert.rejects(turn,/请选择模型/);
+      assert.equal(events.length,0);
+    }else if(!scenario.available.includes(model)){
       await assert.rejects(turn,/不支持 auto/);
       assert.equal(events.length,0);
     }else{
@@ -247,7 +250,7 @@ for(const [description,scenario,model] of [
 test('Stopping a Qoder reply retains streamed text and interrupts the turn',async()=>{
   const events=[];
   let stop, stopping;
-  const turn=runAcp({provider:'qoder',runtime:runtime('acp','qoder-cancel'),options:{},cwd,prompt:'Test interruption.',
+  const turn=runAcp({provider:'qoder',runtime:runtime('acp','qoder-cancel'),options:{model:'alpha'},cwd,prompt:'Test interruption.',
     setControl(control){stop=control.stop;},
     emit(event){events.push(event);if(event.type==='delta')stopping=stop();}});
   await assert.rejects(turn,{canceled:true});

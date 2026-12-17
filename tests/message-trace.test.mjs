@@ -129,7 +129,7 @@ test('the chat route sends outlines, the trace route the whole log, and a turn s
   const save=hub.store.saveMessage.bind(hub.store);hub.store.saveMessage=row=>{if(row.role==='assistant')saves++;return save(row);};
   const base='http://127.0.0.1:'+hub.server.address().port;
   const call=async path=>{const res=await fetch(base+'/api'+path,{headers:{'X-Hub-Token':hub.token,Origin:base}});const json=await res.json();if(!res.ok)throw Object.assign(new Error(json.error),{status:res.status});return json;};
-  const chat=hub.store.newChat({provider:'claude',workspace,title:'对话'});
+  const chat=hub.store.newChat({provider:'claude',workspace,title:'对话',options:{claude:{model:'fixture-model'}}});
   await fetch(base+'/api/chats/'+chat.id+'/messages',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':hub.token,Origin:base},body:JSON.stringify({text:'读一下'})});
   await hub.runner.active.get(chat.id)?.done;
   assert.ok(saves<=3,`saved ${saves} times`);

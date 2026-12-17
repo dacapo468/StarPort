@@ -324,7 +324,7 @@ function restoreCollabSeats(db,rows,templates,projects,companions,mounts,chats){
       assignments[roleId]=partner;
       if(!partner||!Object.hasOwn(data.seatGears||{},roleId))continue;
       const companion=companionData(JSON.parse(partnerRows.get(partner).data),null,{allowLegacyGears:true});
-      seatGears[roleId]=seatGearData(data.seatGears[roleId],companion);
+      seatGears[roleId]=seatGearData(data.seatGears[roleId],companion,{allowUnselected:true});
     }
     if(data.seatParallel){
       const entries=Object.entries(data.seatParallel);

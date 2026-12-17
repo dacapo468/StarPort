@@ -70,15 +70,18 @@
   let state = { fullscreen: config.fullscreen, maximized: false };
   let bar, maximize, root;
   const send = (action, fields) => webview.postMessage({ channel, action, ...fields });
-  const request = (action, fields) => new Promise(resolve => {
+  const request = (action, fields, timeout = 3000, post = send) => new Promise(resolve => {
     const id = `${Date.now()}-${++serial}`;
     const timer = setTimeout(() => {
       messages.delete(id);
       resolve({ ok: false, reason: 'timeout' });
-    }, 3000);
+    }, timeout);
     messages.set(id, result => { clearTimeout(timer); resolve(result); });
-    send(action, { ...fields, id });
+    post(action, { ...fields, id });
   });
+  // Keep the taskbar capability private to the injected top-level script.
+  const postTaskbar = config.taskbarToken && location.origin === config.taskbarOrigin &&
+    webview.postMessage.bind(webview);
   const desktop = Object.freeze({
     managesRestart: config.managed,
     minimize: () => send('minimize'),
@@ -176,6 +179,54 @@
       messages.delete(data.id);
     }
   });
+
+  async function installTaskbarTip() {
+    if (!postTaskbar || location.pathname !== '/' || location.search || location.hash) return;
+    const tip = document.getElementById('welcome-taskbar');
+    if (!tip) return;
+    const pin = document.getElementById('welcome-taskbar-pin');
+    const manual = document.getElementById('welcome-taskbar-manual');
+    const dismiss = document.getElementById('welcome-taskbar-dismiss');
+    const label = pin.querySelector('[data-i18n]');
+    const preference = 'starport-taskbar-tip-dismissed';
+    try { if (localStorage.getItem(preference) === '1') return; } catch {}
+
+    const updateLabel = busy => {
+      label.dataset.i18n = busy ? '等待 Windows 确认…' : '固定到任务栏';
+      label.textContent = window.StarportI18n?.t(label.dataset.i18n) ?? label.dataset.i18n;
+      if (busy) pin.setAttribute('aria-disabled', 'true');
+      else pin.removeAttribute('aria-disabled');
+    };
+    const render = status => {
+      tip.hidden = status === 'pinned';
+      pin.hidden = status !== 'ready';
+      manual.hidden = status !== 'manual';
+    };
+    const ask = (action, timeout) => request(action, {}, timeout, (action, fields) =>
+      postTaskbar({ channel, action, token: config.taskbarToken, ...fields }));
+    let dismissed = false, pending = false;
+    dismiss.addEventListener('click', () => {
+      dismissed = true;
+      tip.hidden = true;
+      try { localStorage.setItem(preference, '1'); } catch {}
+    });
+    pin.addEventListener('click', async event => {
+      if (!event.isTrusted || !navigator.userActivation.isActive || pending || dismissed ||
+          pin.hidden || tip.hidden || !pin.getClientRects().length) return;
+      pending = true;
+      updateLabel(true);
+      const result = await ask('taskbarPin', 120000);
+      pending = false;
+      if (dismissed) return;
+      const hadFocus = document.activeElement === pin;
+      updateLabel(false);
+      const status = result?.status ?? 'manual';
+      render(status);
+      if (status === 'manual' && hadFocus) dismiss.focus();
+    });
+    const result = await ask('taskbarStatus', 5000);
+    if (!dismissed) render(result?.status ?? 'manual');
+  }
 
   function install() {
     root = document.documentElement;
@@ -493,6 +544,7 @@
     updateState();
     sync();
     send('state');
+    void installTaskbarTip();
   }
 
   // Install before app scripts consume the bridge, then attach the UI once the parser has a head.

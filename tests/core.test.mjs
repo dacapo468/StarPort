@@ -68,20 +68,20 @@ test('native Codex goal continues until the native state is complete',async()=>{
 });
 const fakeRegistry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({nativeGoal:true}),record:()=>{},list:async()=>Object.values(PROVIDERS).map(p=>({...p,installed:true,statusLabel:'测试',nativeGoal:p.id==='codex'}))};
 test('runner reserves concurrency, preserves failed output and clears stale native sessions',async()=>{
-  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd()});let finish;
+  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-codex'}}});let finish;
   const r=new Runner(s,fakeRegistry,()=>{},{codex:async({emit})=>{emit({type:'delta',text:'partial'});await new Promise(resolve=>finish=resolve);throw new Error('failed');}});
   await r.start(chat.id,'question');await assert.rejects(()=>r.start(chat.id,'second'),/正在运行/);finish();await r.active.get(chat.id).done;
   assert.equal(s.messages(chat.id).at(-1).content,'partial');assert.equal(s.messages(chat.id).at(-1).status,'error');assert.equal(r.active.size,0);s.close();
 });
 test('switching back to a native session includes the other provider conversation',async()=>{
-  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd()});const captured=[];
+  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-codex'},claude:{model:'fixture-claude'}}});const captured=[];
   const fake=async({provider,session,prompt,emit})=>{captured.push({provider,session,prompt});emit({type:'session',id:provider+'-native'});emit({type:'replace',text:provider+' answer'});};
   const r=new Runner(s,fakeRegistry,()=>{},{codex:fake,claude:fake});
   for(const[id,text]of [['codex','one'],['claude','two'],['codex','three']]){s.updateChat(chat.id,{provider:id});await r.start(chat.id,text);await r.active.get(chat.id).done;}
   assert.equal(captured[2].session,'codex-native');assert.ok(captured[2].prompt.includes('claude answer'));assert.ok(!captured[2].prompt.includes('codex answer'));s.close();
 });
 test('stopped native goals keep the paused session and resume without replaying the interrupted turn',async()=>{
-  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd(),options:{codex:{mode:'goal'}}});const captured=[];
+  const s=new Store(':memory:'),chat=s.newChat({workspace:process.cwd(),options:{codex:{model:'fixture-codex',mode:'goal'}}});const captured=[];
   const r=new Runner(s,fakeRegistry,()=>{},{codex:async({session,prompt,goalObjective,emit})=>{
     captured.push({session,prompt,goalObjective});emit({type:'session',id:'preserved-goal'});
     emit({type:'goal',goal:{objective:'one',status:'paused',tokensUsed:123}});

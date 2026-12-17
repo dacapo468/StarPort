@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { browseFolders, createFolder, directoryPath, userFolders } from '../src/folders.mjs';
 import { FileActions } from '../src/files.mjs';
-import { ModelCatalog, antigravityModels, codexModels, parseAntigravityModels, deepseekConfiguredModels } from '../src/models.mjs';
+import { ModelCatalog, antigravityModels, codexModels, parseAntigravityModels } from '../src/models.mjs';
 import { createHub } from '../src/server.mjs';
 import { claudeModels,claudeModelCatalog,claudeAliases } from '../src/claude-models.mjs';
 
@@ -167,11 +167,6 @@ test('Antigravity model catalog retries transient eligibility EOF and exposes CL
     run:async()=>{denied++;throw Object.assign(new Error('denied'),{stderr:'Error: Eligibility check failed: 403 account not eligible'});}
   }),/denied/);
   assert.equal(denied,1);
-});
-test('DeepSeek exposes only model metadata, keeping service identity and saved custom choices',()=>{
-  const result=deepseekConfiguredModels({'llm-deepseek':{apiKey:'secret',models:[{id:'same',name:'Local'}]},'llm-pi-ai':{providers:{gateway:{apiKey:'secret',models:[{id:'same',name:'Gateway'}]}}},'agent-default-model':{provider:'other',model:'custom'}},[{id:'bundled'}]);
-  assert.deepEqual(result,[{id:'same',label:'Local',provider:'deepseek-official'},{id:'same',label:'Gateway',provider:'gateway'},{id:'custom',label:'custom',provider:'other'}]);
-  assert.ok(!JSON.stringify(result).includes('secret'));
 });
 test('catalog coalesces requests, separates workspaces and retries failures on refresh',async()=>{
   let calls=0,fail=false;

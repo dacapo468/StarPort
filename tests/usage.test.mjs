@@ -158,7 +158,7 @@ test('DeepSeek usage preserves credential precedence and official-host boundarie
   // JSON is valid YAML. These modules model the native helper contracts without
   // requiring an installed DeepSeek runtime or reading actual account settings.
   const modules={
-    'js-yaml':{load:text=>text.trim()?JSON.parse(text):null},
+    'js-yaml':{load:text=>text.trim()?JSON.parse(text):null,DEFAULT_SCHEMA:{extend(){}},Type:class{}},
     '@deepseek-ai/dsh-launch-environment':{createLaunchEnvironmentSnapshot:sources=>({getFrom:(key,order)=>{for(const source of order){const value=sources.find(row=>row.source===source)?.values[key];if(value!==undefined)return {value};}}})},
     '@deepseek-ai/dsh-llm-deepseek':{resolveAdapterOptions:settings=>settings},
     '@deepseek-ai/dsh-credentials-local':{
@@ -173,8 +173,10 @@ test('DeepSeek usage preserves credential precedence and official-host boundarie
   await setup('https://api.deepseek.com');await writeFile(credential,JSON.stringify({version:1,refs:{STARPORT_USAGE_TEST_KEY:'stored-test-secret'}}));await writeFile(join(cwd,'.env'),'STARPORT_USAGE_TEST_KEY=project-test-secret\n');
   const original=await readFile(credential,'utf8');let calls=0,lastKey;
   const request=async(url,options)=>{calls++;lastKey=options.headers.Authorization;assert.equal(url,'https://api.deepseek.com/user/balance');assert.equal(options.redirect,'error');return{ok:true,json:async()=>({is_available:true,balance_infos:[{currency:'CNY',total_balance:'12.01',granted_balance:'0',topped_up_balance:'12.01'}]})};};
-  assert.equal((await deepseekBalance(runtime,cwd,root,{},request,loadNative)).native.balance_infos[0].total_balance,'12.01');assert.equal(lastKey,'Bearer process-test-secret');
-  delete process.env.STARPORT_USAGE_TEST_KEY;await deepseekBalance(runtime,cwd,root,{},request,loadNative);assert.equal(lastKey,'Bearer stored-test-secret');
-  await setup('https://gateway.example');assert.equal((await deepseekBalance(runtime,cwd,root,{},request,loadNative)).status,'unsupported');assert.equal(calls,2);
+  const official={provider:'deepseek-official'};
+  assert.equal((await deepseekBalance(runtime,cwd,root,{},request,loadNative)).status,'unsupported');assert.equal(calls,0);
+  assert.equal((await deepseekBalance(runtime,cwd,root,official,request,loadNative)).native.balance_infos[0].total_balance,'12.01');assert.equal(lastKey,'Bearer process-test-secret');
+  delete process.env.STARPORT_USAGE_TEST_KEY;await deepseekBalance(runtime,cwd,root,official,request,loadNative);assert.equal(lastKey,'Bearer stored-test-secret');
+  await setup('https://gateway.example');assert.equal((await deepseekBalance(runtime,cwd,root,official,request,loadNative)).status,'unsupported');assert.equal(calls,2);
   assert.equal((await deepseekBalance(runtime,cwd,root,{provider:'third-party'},request,loadNative)).status,'unsupported');assert.equal(calls,2);assert.equal(await readFile(credential,'utf8'),original);
 });

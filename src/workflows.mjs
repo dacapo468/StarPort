@@ -1,3 +1,4 @@
+import { hasGearModel, requireSelectedModel } from './run-model.mjs';
 import { migrateBuiltinGears } from './workflows/builtin-gears.mjs';
 import { retireDefaultOllama } from './workflows/retire-ollama.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -657,8 +658,9 @@ export class Workflows {
     this.store.setSetting('world.chatCompanions',bindings);
   }
   companionTarget(chat,companion,gear,overrides={}){
-    const provider=gear?.provider||companion.provider;
-    const tuning={...companion,provider,model:gear?.model||'',effort:gear?.effort||'',service:gear?.service||'',
+    requireSelectedModel(gear?.provider||companion.provider,{model:gear?.model,provider:gear?.service});
+    const provider=gear.provider||companion.provider;
+    const tuning={...companion,provider,model:gear.model,effort:gear.effort||'',service:gear.service||'',
       ...(provider===companion.provider?{}:{rawOptions:{},options:this.companionOptionsForProvider(companion,provider)})};
     const options=validateOptions(provider,{...chat.options?.[provider],...overrides,...this.deskOptionsFor(tuning),
       model:tuning.model,effort:tuning.effort,...(provider==='deepseek'?{provider:tuning.service}:{})});
@@ -685,12 +687,12 @@ export class Workflows {
   snapshotSpec(id,seatGear=undefined,chat=null){
     const eff=this.companion(id);
     if(!eff)return null;
-    if(!eff.gears?.length)throw fail(`「${eff.name}」请选择模型`);
-    const preset=seatGear?.mode==='preset'?eff.gears?.find(gear=>gear.id===seatGear.gearId):null;
+    const preset=seatGear?.mode==='preset'?eff.gears.find(gear=>gear.id===seatGear.gearId):null;
     if(seatGear?.mode==='preset'&&!preset)throw fail(`「${eff.name}」的档位已失效，请选择模型`);
     const inherited=!seatGear?this.workbenchGear(eff,chat):null;
-    const tuning=seatGear?.mode==='adhoc'?seatGear:preset||inherited||eff;
-    const gearName=seatGear?.mode==='adhoc'?'临时切档':preset?.name||inherited?.name||eff.gears[0].name;
+    const tuning=seatGear?.mode==='adhoc'?seatGear:preset||inherited;
+    if(!hasGearModel(tuning,eff.provider))throw fail(`「${eff.name}」请选择模型`);
+    const gearName=seatGear?.mode==='adhoc'?'临时切档':tuning.name;
     const provider=tuning.provider||eff.provider;
     const options=this.companionOptionsForProvider(eff,provider);
     return {
@@ -776,7 +778,12 @@ export class Workflows {
           gearTemporary:config.model!==ref.model||config.effort!==ref.effort||config.service!==(ref.service||'')});
       }
     }
-    if(!appearanceOnly)requireRegisteredProvider(this.store,config.provider);
+    if(!appearanceOnly){
+      const tuningChanged=selecting||['provider','model','effort','service'].some(key=>
+        Object.hasOwn(raw,key)&&(config[key]||'')!==(current[key]||''));
+      if(tuningChanged&&!hasGearModel(config))throw fail('请选择模型');
+      requireRegisteredProvider(this.store,config.provider);
+    }
     if(isWorkbench){
       const next={...this.workbenchConfigs(),[companionId]:config};
       this.store.setSetting('workflows.workbenchConfigs',next);
@@ -801,7 +808,7 @@ export class Workflows {
     if(callerId&&!companions.some(companion=>companion.id===callerId))return [];
     return companions.filter(companion=>companion.id===callerId||!chain.includes(companion.id))
       .map(companion=>({...companion,gears:companion.gears.filter(gear=>
-        gearAllowed(allowlist,companion.id,gear.id)&&this.callProviderReady(gear.provider||companion.provider))}))
+        hasGearModel(gear,companion.provider)&&gearAllowed(allowlist,companion.id,gear.id)&&this.callProviderReady(gear.provider||companion.provider))}))
       .filter(companion=>companion.gears.length);
   }
   companionCallSettings(companions){
@@ -870,41 +877,26 @@ export class Workflows {
     }else if(!chat)return ['对话不存在'];
     const workflow=this.workflow(mount.workflowId);if(!workflow)return ['工作流已删除'];
     const scope=projectId||chat?.project_id;
-    const empty=[],unavailable=[];
+    const empty=[],unavailable=[],unselected=[];
     for(const stage of workflow.stages)for(const position of stage.positions){
       const id=mount.assignments?.[position.id],companion=id?this.companion(id):null;
-      if(!companion)empty.push(position.name);
-      else if(!isRegisteredProvider(this.store,this.workbenchGear(companion,chat,scope)?.provider))unavailable.push(companion.name);
+      if(!companion){empty.push(position.name);continue;}
+      const seatGear=mount.seatGears?.[position.id];
+      const gear=seatGear?.mode==='adhoc'?seatGear:seatGear?.mode==='preset'
+        ?companion.gears.find(gear=>gear.id===seatGear.gearId):this.workbenchGear(companion,chat,scope);
+      if(!hasGearModel(gear,companion.provider))unselected.push(companion.name);
+      else if(!isRegisteredProvider(this.store,gear.provider||companion.provider))unavailable.push(companion.name);
     }
-    return [...empty.length?[`位置空缺：${empty.join('、')}`]:[],...unavailable.length?[unavailable.join('、')+' 的工具已删除或尚未添加']:[]];
+    return [...empty.length?[`位置空缺：${empty.join('、')}`]:[],...unavailable.length?[unavailable.join('、')+' 的工具已删除或尚未添加']:[],
+      ...unselected.length?[unselected.join('、')+' 请选择模型']:[]];
   }
   mountView(mount){
     const run=this.running(mount.id),target=this.ledger.target(mount),pending=this.ledger.proposals(target,mount).filter(p=>p.status==='pending').length;
     return {...mount,blockers:this.blockers(mount),runningId:run?.id||null,runningChatId:run?.chatId||null,runningMessageId:run?.card.id||null,pendingProposals:pending,ledgerPath:target.dir,ledgerProject:target.project?.name||null};
   }
-  observeProviderConnections(providers){
-    const ready=providers.filter(p=>!p.retired&&p.status!=='missing'&&p.status!=='check-failed'&&p.loggedIn!==false&&
-      (p.connected===true||p.verification?.ok===true||p.loggedIn===true||(p.id!=='ollama'&&p.status==='installed'&&p.version)));
-    if(!ready.length)return;
-    const pending=this.db.prepare("SELECT id,data FROM companions WHERE json_extract(data,'$.pendingDefaultGear')=1").all();
-    if(!pending.length)return;
-    const connected=new Set(ready.map(p=>p.id));
-    let changed=false;
-    withTx(this.db,()=>{
-      for(const row of pending){
-        const data=JSON.parse(row.data);
-        if(!connected.has(data.provider)||data.gears?.length)continue;
-        data.gears=orderedCompanionGears({provider:data.provider}).map(gear=>({...gear,name:providerDefinition(data.provider).name}));
-        delete data.pendingDefaultGear;
-        const result=this.db.prepare('UPDATE companions SET data=?,updated=? WHERE id=? AND data=?')
-          .run(JSON.stringify(data),now(),row.id,row.data);
-        if(result.changes)changed=true;
-      }
-    });
-    if(changed)this.broadcast('companions');
-  }
   rememberDirectGear(scopeId,companionId,id){
-    if(!this.companion(companionId)?.gears.some(gear=>gear.id===id))throw fail('请选择模型');
+    const companion=this.companion(companionId);
+    if(!companion?.gears.some(gear=>gear.id===id&&hasGearModel(gear,companion.provider)))throw fail('请选择模型');
     this.db.prepare(`INSERT INTO last_direct_gears VALUES(?,?,?) ON CONFLICT(scope_id,companion_id)
       DO UPDATE SET gear_id=excluded.gear_id`).run(scopeId||'default',companionId,id);
   }
@@ -1033,9 +1025,10 @@ export class Workflows {
       const chat=this.store.chat(chat_id);
       if(!chat||bindings[chat_id]!==id)continue;
       const gear=this.workbenchGear(companion,chat);
+      if(!hasGearModel(gear,companion.provider))continue;
       const target=this.companionTarget(chat,companion,gear);
       if(isRegisteredProvider(this.store,target.provider))this.store.updateChat(chat.id,target);
-      if(gear)this.recordChatGear(chat,id,gear.id);
+      this.recordChatGear(chat,id,gear.id);
     }
     let changed=this.collaborationStore.reconcileCompanionGearReferences(id,providerChanged,removedIds,previousFirst,first);
     const reset=config=>{
@@ -1571,6 +1564,7 @@ export class Workflows {
         receipt:receipt&&(({user,assistant},targets)=>receipt({user,message:assistant},targets))});
       return {user:started.user,message:started.assistant};
     }
+    if(main)requireSelectedModel(chat.provider,this.runner.turnOptions(chat,{}).options);
     // Snapshot the selected gear for each mention at send time.
     const sendTimeSpecs=new Map();
     for(const m of unique)if(!m.companion.main)sendTimeSpecs.set(m.companion.id,this.snapshotSpec(m.companion.id,undefined,chat));

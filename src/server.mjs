@@ -16,6 +16,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Store } from './storage.mjs';
 import { createModelManager, hubShutdownMs, modelManagerPrefix } from './model-manager/index.mjs';
 import { ProviderRegistry, validateOptions } from './providers.mjs';
+import { createProviderSetup, SetupProviderPath } from './provider-setup.mjs';
+import { SETUP_RECIPES } from './provider-setup-recipes.mjs';
 import { isProviderId, isCustomAcpProviderId } from './provider-ids.mjs';
 import { requireRegisteredProvider } from './custom-acp.mjs';
 import { Runner } from './runner.mjs';
@@ -31,6 +33,7 @@ import { formatChatMarkdown } from './chat-markdown.mjs';
 import { formatChatHtml, resolveHtmlTheme } from './chat-html.mjs';
 import { CHAT_EXPORT_VERSION, chatExportDownloads, chatExportOptions, makeChatExport, sendChatExport, suggestChatExport } from './chat-export.mjs';
 import { HistoryImporter } from './history.mjs';
+import { HistoryMemoryScan } from './history-memory-scan.mjs';
 import { FileActions } from './files.mjs';
 import { MemorySync } from './memory-sync.mjs';
 import { mobileDesktop } from './collaboration/mobile-desktop.mjs';
@@ -159,7 +162,8 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   if(newDatabase)store.setSetting('workbench.firstTheme',true);
   // Record eligibility at creation so an interrupted first launch can resume after a restart.
   if(newDatabase&&firstLanguage)store.setSetting('workbench.firstLanguage',true);
-  const registry=customRegistry||new ProviderRegistry(root,dataDir,store);
+  const registry=customRegistry||new ProviderRegistry(root,dataDir,store,{searchPath:new SetupProviderPath()});
+  const providerSetup=createProviderSetup({registry,recipes:SETUP_RECIPES});
   const attachments=new Attachments(store,dataDir);
   const chatTransfer=new ChatTransfer(store,attachments);
   const fileActions=customFileActions||new FileActions();
@@ -221,11 +225,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   intimacy.flushPending();
   const templates=new TemplatesManager({store,workflows,dataDir});
   const compactor=new Compactor({store,runner,broadcast});runner.compactor=compactor;
+  const memoryScan=new HistoryMemoryScan({store,compactor,broadcast});
   // Derived context views are maintained only while nothing of the user's runs (context-maintenance.mjs).
   const modelManager=createModelManager({root,store,registry,options:modelManagerOptions,
     activeModels:()=>[...runner.active.values()].filter(run=>run.provider==='ollama')
       .map(run=>run.message?.details?.model||run.options?.model)});
-  const maintenance=new ContextMaintenance({store,runner,compactor,isBusy:()=>runner.foreground().length>0||workflows.runs.size>0||workflows.starting.size>0});
+  const maintenance=new ContextMaintenance({store,runner,compactor,isBusy:()=>memoryScan.busy||runner.foreground().length>0||workflows.runs.size>0||workflows.starting.size>0});
   const contextPacks=new ContextPacks({store,maintenance});
   runner.contextPack=contextPacks;runner.maintenance=maintenance;
   const aiService=pluginAi||createPluginAI({store,runner,workflows,registry,dataDir});
@@ -263,7 +268,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const coreUpdate=()=>hasCoreUpdate ? Boolean(hasCoreUpdate(startedAt,{root})) :
     !release&&coreChangedSince(startedAt,{root,skip:join(root,'src','plugins')});
   function runtimeActivity(){
-    const activeTasks=runner.foreground().length,runningWorkflows=workflows.runs.size,startingWorkflows=workflows.starting.size;
+    const activeTasks=runner.foreground().length+Number(memoryScan.busy),runningWorkflows=workflows.runs.size,startingWorkflows=workflows.starting.size;
     const jobIds=new Set([desktopLink.status().jobId,...profiles.status().profiles.map(profile=>profile.connection?.jobId)].filter(Boolean));
     const remoteJobs=jobIds.size,modelJobs=modelManager.activeJobs;
     const busyCount=activeTasks+runningWorkflows+startingWorkflows+remoteJobs+modelJobs;
@@ -337,6 +342,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     const rawPath=req.url.split('?',1)[0],pluginPath=/^\/plugins[/\\]/.test(rawPath)||url.pathname.startsWith('/plugins/');
     const path=pluginPath?rawPath:url.pathname;
     const minigamePath=path.match(/^\/api\/intimacy\/minigame\/(begin|pause|resume|cancel|settle)$/);
+    const setupRoute=/^\/api\/providers\/setup(?:\/(check|path))?$/.exec(path);
+    const setupLocal=!!setupRoute&&!isRemoteChannel&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&
+      !Object.keys(req.headers).some(key=>key==='forwarded'||key==='x-real-ip'||key.startsWith('x-forwarded-'));
+    if(setupRoute&&req.method==='POST'&&(!setupLocal||!isDesktopFullscreenSource(req,{remote:isRemoteChannel,base}))){
+      json(res,{error:'此操作仅限本机同源请求'},403);return;
+    }
     if(path===desktopFullscreenPath&&!isDesktopFullscreenSource(req,{remote:isRemoteChannel,base})){
       json(res,{error:'此操作仅限本机同源请求'},403);return;
     }
@@ -543,7 +554,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           }
           if(req.method==='PUT'){json(res,drafts.write(draftRoute[1],await body(req,650000)));return;}
         }
-        if(path==='/api/state'&&req.method==='GET'){const providers=await registry.list();workflows.observeProviderConnections(providers);const workbench=url.searchParams.get('surface')==='workbench',state=store.list(workbench?'workbench':'world'),visible=new Set(state.chats.map(c=>c.id));
+        if(path==='/api/state'&&req.method==='GET'){const providers=await registry.list();const workbench=url.searchParams.get('surface')==='workbench',state=store.list(workbench?'workbench':'world'),visible=new Set(state.chats.map(c=>c.id));
           if(url.searchParams.get('surface')==='planet'){
             // The original planet treated this prefix as reserved. Keep that compatibility
             // on its state response only, where old rows have no other desk metadata.
@@ -738,6 +749,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(path==='/api/memory-sync'&&req.method==='PATCH'){json(res,await memorySync.configure(await body(req,4096)));return;}
         if(path==='/api/memory-sync/run'&&req.method==='POST'){json(res,await memorySync.sync());return;}
         if(path==='/api/memory-sync/resolve'&&req.method==='POST'){const data=await body(req,16384);json(res,await memorySync.resolve(data.key,data));return;}
+        if(path==='/api/workbench/memory-scan/chats'&&req.method==='GET'){json(res,memoryScan.chats());return;}
+        if(path==='/api/workbench/memory-scan'&&req.method==='GET'){json(res,memoryScan.status());return;}
+        if(path==='/api/workbench/memory-scan'&&req.method==='POST'){json(res,memoryScan.start(await body(req,1024*1024)),202);return;}
+        if(path==='/api/workbench/memory-scan/stop'&&req.method==='POST'){json(res,memoryScan.stop(await body(req,1024)));return;}
         if(path==='/api/memories'&&req.method==='GET'){
           json(res,store.memory.list({view:url.searchParams.get('view')||'confirmed',search:url.searchParams.get('search')||'',offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||50),projectId:url.searchParams.has('project')?(url.searchParams.get('project')||null):undefined}));return;
         }
@@ -769,7 +784,14 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(memoryRoute&&req.method==='GET'){json(res,store.memory.get(memoryRoute[1]));return;}
         if(memoryRoute&&req.method==='PATCH'){json(res,store.memory.update(memoryRoute[1],await body(req,16384)));broadcast('refresh',{});return;}
         if(memoryRoute&&req.method==='DELETE'){json(res,store.memory.remove(memoryRoute[1],(await body(req,1024)).revision));broadcast('refresh',{});return;}
-        if(path==='/api/providers/refresh'&&req.method==='POST'){registry.modelCatalog?.invalidate();const providers=await registry.list(true);workflows.observeProviderConnections(providers);json(res,providers);return;}
+        if(setupRoute){
+          const action=setupRoute[1];
+          if(req.method!==(action?'POST':'GET')){json(res,{error:'请求方法无效'},405);return;}
+          if(url.search){json(res,{error:'接入请求参数无效'},400);return;}
+          const result=action?await providerSetup[action](await body(req,action==='path'?256000:4096)):providerSetup.info(setupLocal);
+          json(res,result);return;
+        }
+        if(path==='/api/providers/refresh'&&req.method==='POST'){registry.modelCatalog?.invalidate();const providers=await registry.list(true);json(res,providers);return;}
         const customProviderRoute=path.match(/^\/api\/providers\/custom\/([\w-]+)$/);
         if(path==='/api/providers/acp-registry'&&req.method==='GET'){
           if(isRemoteChannel)throw Object.assign(new Error('此操作仅限电脑端'),{status:403});
@@ -1028,7 +1050,6 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           const version=url.searchParams.get('details')==='1'&&snapshot?await registry.probe(id):null;
           const runtimeId=version?.runtimeId||snapshot?.fingerprint;
           const verification=snapshot?(version?version.verification||null:registry.verification(id,snapshot.runtime,snapshot.fingerprint)):null;
-          if(snapshot)workflows.observeProviderConnections([{...version,id,verification}]);
           json(res,snapshot?{runtimeId,verification,...version?{details:version}:{}}:{});
           return;
         }
@@ -1053,7 +1074,6 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           requireRegisteredProvider(store,id);
           registry.configure(id,await body(req,256000));
           const provider=await registry.probe(id,true);
-          workflows.observeProviderConnections([provider]);
           if(custom){workflows.broadcast('providers');broadcast('refresh',{});}
           json(res,provider);return;
         }
@@ -1469,7 +1489,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       sendBytes(res,200,headers,asset.bytes,asset);
     }catch(e){
       if(res.headersSent){res.end();return;}
-      const includeCode=(isRemoteChannel&&String(e.code).startsWith('PAIR_'))||
+      const includeCode=e.code==='model_required'||(isRemoteChannel&&String(e.code).startsWith('PAIR_'))||
         (path==='/api/mobile/pair-code'&&['PAIR_CANCELLED','PAIR_SUPERSEDED'].includes(e.code));
       const message=redact(e.code==='ENOENT'?'资源不存在':e.message);
       const error=message;
@@ -1527,7 +1547,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     async close(){
       workflows.closing=runner.closing=true;
       worldLightChat.close();
-      const maintenanceDone=Promise.allSettled([maintenance.close()]);
+      const maintenanceDone=Promise.allSettled([maintenance.close(),memoryScan.close()]);
       const results=await Promise.allSettled([workflows.close(),runner.close(),modelManager.close()]);
       await mobileLink.close();notifications.close();await profiles.close();await desktopLink.close();await hosting.close();
       await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();

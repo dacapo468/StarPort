@@ -1,3 +1,4 @@
+import { requireSelectedModel } from '../run-model.mjs';
 import { randomUUID } from 'node:crypto';
 import { contextSample } from '../context.mjs';
 import { companionWaitFollowUp } from '../companion-limits.mjs';
@@ -81,12 +82,8 @@ export async function runOllama({runtime,options,prompt,fitHandoff,toolInstructi
   setControl?.({stop});
   try{
     if(signal?.aborted)throw Object.assign(new Error('已停止'),{canceled:true});
-    let model=options.model;
-    if(!model){
-      const {models=[]}=await ollamaRequest(host,'/api/tags',{signal:controller.signal});
-      model=models[0]?.name;
-      if(!model)throw new Error('本机 Ollama 里还没有模型。请先在终端运行 ollama pull <模型名>，例如 ollama pull qwen3:4b。');
-    }
+    requireSelectedModel('ollama',options);
+    const model=options.model.trim();
     const info=await ollamaRequest(host,'/api/show',{body:{model},signal:controller.signal});
     const think=info.capabilities?.includes('thinking')?ollamaThink(options.effort):undefined;
     const limit=contextLength(info),definitions=contextTools?.definitions||[];

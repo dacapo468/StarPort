@@ -29,7 +29,7 @@ for (const outcome of ['complete', 'error', 'interrupted']) test(`a fresh sessio
   await hub.listen(); t.after(() => hub.close());
   const workspace = mkdtempSync(join(tmpdir(), 'hub-progress-ws-'));
   hub.store.setSetting('context.settings', { budgets: { deepseek: 8 }, summarizers: [{ provider: 'deepseek', model: '' }] });
-  const chat = hub.store.newChat({ provider: 'deepseek', workspace, title: '进度测试' });
+  const chat = hub.store.newChat({ provider: 'deepseek', workspace, title: '进度测试', options: { deepseek: { model: 'fixture-model', provider: 'deepseek-account' } } });
   for (let i = 0; i < 3; i++) {
     hub.store.message(chat.id, 'user', 'deepseek', `问题${i} ` + '旧'.repeat(4000));
     hub.store.message(chat.id, 'assistant', 'deepseek', '答'.repeat(4000), 'complete');

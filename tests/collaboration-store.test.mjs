@@ -11,7 +11,7 @@ test('large shared replies page within the response budget and do not inflate th
     const page=store.messagePage(a.user.id,room.id,{});assert.equal(page.messages.length,1);assert.equal(page.hasOlder,true);
     const older=store.messagePage(a.user.id,room.id,{before:page.messages[0].seq});assert.equal(older.messages.length,1);assert.ok(older.messages[0].seq<page.messages[0].seq);
     const forward=store.roomMessages(a.user.id,room.id,{after:store.getMessage(first).seq});assert.equal(forward.length,1);
-    const deviceRow=device(store,a.user,'电脑');store.invoke(a.user.id,room.id,{content:'继续',clientId:'bounded',provider:'codex',workspaceId:'workspace-one'});
+    const deviceRow=device(store,a.user,'电脑');store.invoke(a.user.id,room.id,{...invocation('bounded'),content:'继续'});
     const claimed=store.poll(store.device(deviceRow.token),{bootId:'bounded-boot',published:publication});assert.equal(claimed.job.history.length,1);assert.equal(claimed.job.history[0].content,'继续');assert.equal(claimed.job.omitted,4);
   }finally{store.close();}
 });

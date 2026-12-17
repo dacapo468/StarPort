@@ -117,7 +117,7 @@ test('a native session survives initial project assignment and starts fresh afte
   const turn = async (chat, text) => { await runner.start(chat.id, text); await until(() => !runner.active.has(chat.id), 'turn'); };
   try {
     s.instructions.update(null, { content: '简洁偏好', revision: 0 });
-    const chat = s.newChat({ provider: 'codex', workspace: join(folder, 'work') });
+    const chat = s.newChat({ provider: 'codex', options:{codex:{model:'fixture-model'}}, workspace: join(folder, 'work') });
     await turn(chat, '第一句'); assert.equal(calls[0].session, undefined);
     const before = runner.context(chat.id), pf = new ProjectFolders(s); pf.sync();
     const project = s.project(s.chat(chat.id).project_id);
@@ -166,7 +166,7 @@ test('conversations in one project share each workflow\'s ledger in the project 
   const hub = createHub({ port: 0, dataDir, registry, implementations }); const url = 'http://127.0.0.1:' + await hub.listen(); t.after(() => hub.close());
   const call = async (path, method = 'GET', data) => { const res = await fetch(url + '/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-Hub-Token': hub.token }, body: data === undefined ? undefined : JSON.stringify(data) }); const json = await res.json(); if (!res.ok) throw Object.assign(new Error(json.error), { status: res.status }); return json; };
   const { store, workflows } = hub, room = store.group('房间');
-  workflows.createCompanion({ name: '码农', provider: 'codex' }, { id: 'cx' });
+  workflows.createCompanion({ name: '码农', provider: 'codex', model: 'fixture-model' }, { id: 'cx' });
   const workflow = await call('/workflows', 'POST', { name: '共享', description: '推进', ledger: true, stages: [{ name: '推导', positions: [{ id: 'p', name: '推导', task: '推导' }] }] });
   const solo = store.newChat({ group_id: room.id, provider: 'codex', workspace: join(base, 'solo') });
   const soloMount = await call('/chats/' + solo.id + '/mounts', 'POST', { workflowId: workflow.id, trigger: { type: 'manual' }, assignments: { p: 'cx' } });

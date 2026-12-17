@@ -106,7 +106,7 @@ for(const provider of ['codex','claude','antigravity','deepseek'])test(provider+
   try{
     const a=add(s,'knowledge','釉料','陶艺釉料使用方法 marker-glaze'),b=add(s,'knowledge','窑炉','窑炉温度曲线 marker-kiln');
     const irrelevant=add(s,'preference','投资偏好','与当前陶艺工作无关的投资偏好。');
-    const chat=s.newChat({provider,workspace:process.cwd()}),old=s.message(chat.id,'assistant',provider,'上次的工作完成。');
+    const chat=s.newChat({options:{[provider]:{model:'fixture-model',...provider==='deepseek'?{provider:'fixture-service'}:{}}},provider,workspace:process.cwd()}),old=s.message(chat.id,'assistant',provider,'上次的工作完成。');
     const legacy=createHash('sha256').update(JSON.stringify({runtime:registry.resolve(provider),workspace:chat.workspace,worktree:false,memoryPolicy:'relevance-v2',memoryEpoch:s.memory.epoch,projectId:null,instructionFingerprint:s.instructions.fingerprint()})).digest('hex');
     s.saveSession(chat.id,provider,'old-unfiltered-native',old.id,legacy);
     await runner.start(chat.id,'帮我制定陶艺制作步骤');await finish(runner,chat.id);

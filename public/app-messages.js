@@ -681,6 +681,10 @@ function renderMessages({ stickToBottom = true } = {}) {
       const cached = messageRows.get(msg.id);
       // Session recovery buttons follow the run state, not the message.
       let reuse = cached && cached.signature === signature && cached.context === context && !msg.details?.nativeConflict;
+      // Rebuilding a live editor for a title/locale refresh destroys the OS composition.
+      // Keep its old context so the next render after editing still refreshes the row.
+      if (msg.id === messageEdit?.id && cached?.node.contains(document.activeElement) &&
+          document.activeElement.matches('.message-edit-form textarea')) reuse = true;
       const streamingUpdate = reuse && cached.raw !== raw && liveReply(msg);
       // A running reply keeps its row; its process and answer change in place.
       if (streamingUpdate)
@@ -878,6 +882,18 @@ function messageRow(msg, author, { inline = false, assignment } = {}) {
   }
   if (msg.details?.error && !(inline && msg.status === 'interrupted')) {
     row.append(el('div', { class: 'error-note', text: notice(msg.details.error) }));
+    const setup = globalThis.StarportSetup;
+    if (setup?.connectionError(msg.details.error) && provider(msg.provider) && !provider(msg.provider).custom) {
+      row.append(el('button', {type:'button',class:'room-text-action',text:t('排查连接'),
+        onclick:() => setup.recover(provider(msg.provider), true)}));
+      const original = state.messages.at(-2);
+      if (!inline && state.messages.at(-1)?.id === msg.id && original?.role === 'user' &&
+          !state.chat?.options?.desk && !original.details?.dispatchStep && !original.details?.guidance &&
+          !original.details?.nativeQuestionReply) {
+        row.append(el('button', {type:'button',class:'room-text-action',text:t('编辑并重发'),
+          onclick:() => beginMessageEdit(original)}));
+      }
+    }
     const recovery = globalThis.StarportCodexSession?.render(msg);
     if (recovery) row.append(recovery);
   } else if (!inline && msg.status === 'interrupted') {

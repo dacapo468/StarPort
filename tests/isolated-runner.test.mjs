@@ -67,7 +67,7 @@ test('the real runner supplies bounded local status to its conversation model',a
   observed=await contextTools.call('starport_runtime_status',{});emit({type:'replace',text:'done'});
  }}});
  await hub.listen();try{
-  const chat=hub.store.newChat({provider:'claude',workspace:root});await hub.runner.start(chat.id,'fixture');
+  const chat=hub.store.newChat({provider:'claude',workspace:root,options:{claude:{model:'fixture-model'}}});await hub.runner.start(chat.id,'fixture');
   await hub.runner.active.get(chat.id)?.done;
   assert.equal(observed.app,'Starport');assert.equal(observed.activeTasks,1);assert.equal(observed.otherActiveTasks,0);
   assert.deepEqual(observed.companionSteps,[]);assert.equal(observed.token,undefined);assert.equal(observed.messages,undefined);

@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { exec, childEnvironment } from './process.mjs';
 import { effortChoices } from './effort.mjs';
 import {requireClaudeNetworkProtection} from './claude-network.mjs';
+import {realFile} from './cli-identity.mjs';
 
 const metadataScript=fileURLToPath(new URL('../scripts/deepseek-desktop-metadata.cjs',import.meta.url));
+const cliMetadataScript=fileURLToPath(new URL('../scripts/deepseek-cli-metadata.mjs',import.meta.url));
 
 // Run the official desktop's Node entry directly; never execute a batch shell.
 export function deepseekDesktopRuntime(launcher) {
@@ -35,11 +37,31 @@ export function isDeepseekDesktop(runtime) {
     (runtime.prefixArgs[1]||'').startsWith(join(dirname(runtime.command),'resources','app.asar')+sep);
 }
 
-export async function deepseekDesktopMetadata(runtime,cwd,run=exec) {
+async function readMetadata(runtime,cwd,command,args,run,signal) {
   await requireClaudeNetworkProtection(runtime);
-  const result=await run(runtime.command,['--expose-internals',metadataScript,runtime.prefixArgs[1]],
-    {cwd,env:childEnvironment(runtime.env),timeout:15000,maxBuffer:2*1024*1024,windowsHide:true});
+  const result=await run(command,args,
+    {cwd,env:childEnvironment(runtime.env),timeout:15000,maxBuffer:2*1024*1024,windowsHide:true,signal});
   const metadata=JSON.parse(result.stdout);
-  return {...metadata,models:metadata.models.map(({reasoning,...model})=>({...model,effort:reasoning?
+  return {...metadata,models:metadata.models.map(({reasoning,...model})=>({...model,effort:Array.isArray(reasoning?.efforts)?
     effortChoices(reasoning.efforts.map(e=>({value:e.id,label:e.name,description:e.description})),{defaultLevel:reasoning.defaultEffort}):null}))};
+}
+
+export async function deepseekDesktopMetadata(runtime,cwd,run=exec,{provider='',model='',signal}={}) {
+  const [,entry,...args]=runtime.prefixArgs;
+  return readMetadata(runtime,cwd,runtime.command,['--expose-internals',metadataScript,entry,provider,model,...args],run,signal);
+}
+
+export function deepseekCliInvocation(runtime) {
+  const command=realFile(runtime.command);
+  const args=runtime.prefixArgs||[];
+  if(/\.[cm]?js$/i.test(command))return {entry:command,args};
+  const index=args.findIndex(arg=>/\.[cm]?js$/i.test(arg));
+  return index<0?null:{entry:realFile(args[index]),args:args.slice(index+1)};
+}
+
+export async function deepseekCliMetadata(runtime,cwd,{provider='',model='',signal}={}) {
+  const invocation=deepseekCliInvocation(runtime);
+  if(!invocation)return {models:[],source:'manual'};
+  const {entry,args}=invocation;
+  return readMetadata(runtime,cwd,process.execPath,[cliMetadataScript,entry,provider,model,...args],exec,signal);
 }

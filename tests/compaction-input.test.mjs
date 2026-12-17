@@ -67,7 +67,7 @@ test('a history over 100000 characters is handed over within the input limits wi
   } });
   await hub.listen(); t.after(() => hub.close());
   hub.store.setSetting('context.settings', { budgets: { deepseek: 8 }, summarizers: [{ provider: 'codex' }, { provider: 'claude' }, { provider: 'deepseek' }] });
-  const chat = hub.store.newChat({ provider: 'deepseek', workspace: mkdtempSync(join(tmpdir(), 'hub-compact-input-ws-')), title: '复现截图' });
+  const chat = hub.store.newChat({ provider: 'deepseek', options: { deepseek: { model: 'fixture-model', provider: 'deepseek-account' } }, workspace: mkdtempSync(join(tmpdir(), 'hub-compact-input-ws-')), title: '复现截图' });
   for (let i = 0; i < 30; i++) {
     hub.store.message(chat.id, 'user', 'claude', `User message ${i}: ` + 'a'.repeat(4000));
     hub.store.message(chat.id, 'assistant', 'claude', `Reply ${i}: ` + 'b'.repeat(4000));
@@ -105,7 +105,7 @@ test('a native session keeps resuming a long history without compaction; a legac
   } });
   await hub.listen(); t.after(() => hub.close());
   hub.store.setSetting('context.settings', { budgets: { claude: 8 }, summarizers: [{ provider: 'claude' }] });
-  const chat = hub.store.newChat({ provider: 'claude', workspace: mkdtempSync(join(tmpdir(), 'hub-compact-recovery-ws-')) });
+  const chat = hub.store.newChat({ provider: 'claude', options: { claude: { model: 'fixture-model' } }, workspace: mkdtempSync(join(tmpdir(), 'hub-compact-recovery-ws-')) });
   for (let i = 0; i < 20; i++) {
     hub.store.message(chat.id, 'user', 'claude', `Original goal ${i}: ` + 'a'.repeat(4000));
     hub.store.message(chat.id, 'assistant', 'claude', 'b'.repeat(4000));

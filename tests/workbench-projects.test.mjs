@@ -83,7 +83,7 @@ test('global workbench order, chat bindings and browser migration stay independe
       assert.ok(response.ok,await response.clone().text());
       return response.json();
     };
-    const a=hub.workflows.createCompanion({provider:'codex',name:'A'});
+    const a=hub.workflows.createCompanion({provider:'codex',name:'A',model:'gpt-5.5'});
     const b=hub.workflows.createCompanion({provider:'codex',name:'B'});
     const rooms=structuredClone(hub.store.setting('world.layouts'));
     const personal='workbench/roster/members';
@@ -241,7 +241,7 @@ test('empty primary supports persistent mounts, real runner dispatch and project
     };
     const make=async(path,value)=>{const r=await request(path,'POST',value);assert.ok(r.status<300,JSON.stringify(r));return r.data;};
     const p=await make('workbench/projects',{name:'空目录',workspace:'',workspaces:[extra]});
-    const chat=await make('workbench/chats',{project_id:p.id});
+    const chat=await make('workbench/chats',{project_id:p.id,provider:'codex',options:{codex:{model:'gpt-5.5'}}});
     const peer=await make('workbench/chats',{project_id:p.id});
     const foreign=await make('workbench/chats',{});
     assert.equal(chat.workspace,'');assert.deepEqual(chat.workspaces,[extra]);
@@ -342,7 +342,8 @@ test('project deletion supports move, verified export and deletion while preserv
     hub.store.setSetting('world.layouts',layouts);
     for(const mode of ['move','export','delete']){
       const p=hub.store.workbench.create({name:'项目 '+mode});
-      const chat=hub.store.newChat({title:'归档记录',project_id:p.id,project_bound:1,world_visible:0});
+      const chat=hub.store.newChat({title:'归档记录',project_id:p.id,project_bound:1,world_visible:0,
+        provider:'codex',options:{codex:{model:'gpt-5.5'}}});
       hub.store.message(chat.id,'user',null,'only this chat');
       hub.store.saveSession(chat.id,'codex','native-session',1,'original');
       if(mode==='move'){

@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE = 'starport-mobile-shell-v16';
+const CACHE = 'starport-mobile-shell-v17';
 const SHELL = ['/', '/mobile/app.js', '/mobile/invitation.js', '/mobile/composer.js', '/mobile/style.css',
   '/mobile/icon.svg', '/mobile/icon-180.png', '/mobile/icon-192.png', '/mobile/icon-512.png', '/mobile/icon-maskable-512.png',
   '/manifest.webmanifest', '/manifest.en.webmanifest', '/vendor/marked.min.js', '/vendor/purify.min.js'];

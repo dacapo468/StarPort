@@ -13,7 +13,7 @@ StarPort has a separate multi-user account and group service. Phones use a respo
 5. **Another account window** opens a separate connection. A sign-out in one window leaves other windows alone; forgetting a saved connection removes that account's saved local login and agent binding.
 6. The account information button shows the current account and server address and provides sign-out. Viewing it does not sign out. In the composer, Enter sends; Shift+Enter and Ctrl+Enter insert a newline. IME composition does not send prematurely.
 
-You can start your own server from **Settings → Connections & data → This computer's server**. Configure its port and public HTTPS address before enabling it. Source code contains no preset personal server address. See [servers and accounts](account-center.md).
+You can start your own server from **Settings → AI access → This computer's server**. Configure its port and public HTTPS address before enabling it. Source code contains no preset personal server address. See [servers and accounts](account-center.md).
 
 ## Each caller's models and quota
 

@@ -66,8 +66,8 @@ test('a called agy companion that stops mid-turn is continued, and its card says
   const runner=new Runner(store,{resolve:()=>runtime,probe:async()=>({}),record(){}},()=>{});
   const workflows=new Workflows({store,runner,dataDir});
   t.after(async()=>{workflows.runs.clear();await runner.close();store.close();});
-  const chat=store.newChat({workspace:dataDir});
-  workflows.createCompanion({name:'画师',provider:'antigravity'},{id:'painter'});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},workspace:dataDir});
+  workflows.createCompanion({model:'fixture-model',name:'画师',provider:'antigravity'},{id:'painter'});
   const run=workflows.createRun(chat,{title:'调用',trigger:'dispatch'});
   const step={key:'s',companionId:'painter',companionName:'画师',order:1,task:'画封面',notes:[],status:'waiting',attempt:0};
   run.card.details.workflowRun.steps.push(step);

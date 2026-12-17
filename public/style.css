@@ -1013,16 +1013,6 @@ button.usage-loading:disabled { opacity: 1; }
 .welcome-companion-waiting { color: var(--muted); }
 .welcome-companion-gear svg { flex: none; width: 12px; height: 12px; transform: rotate(90deg); }
 .welcome-connection-links { margin-top: 12px; font-size: 13px; text-align: left; }
-.welcome-connection-guide {
-  margin-top: 20px;
-  padding: 16px 12px;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
-  border-radius: 12px;
-  text-align: center;
-}
-.welcome-connection-guide h2 { font-size: 17px; margin: 0 0 6px; }
-.welcome-connection-guide p { font-size: 13px; margin: 0 auto 12px; max-width: 45ch; }
-.welcome-connection-guide .primary-button { padding: 9px 18px; }
 #welcome-profile-hint { margin-top: 14px; }
 #welcome-profile-hint-btn {
   padding: 5px 2px;
@@ -1036,6 +1026,38 @@ button.usage-loading:disabled { opacity: 1; }
 }
 #welcome-profile-hint-btn:hover { color: var(--ink); }
 #welcome-profile-hint-btn:focus-visible { color: var(--accent); outline: 1px solid currentColor; outline-offset: 2px; }
+#welcome-taskbar:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  margin-block-start: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+#welcome-taskbar button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 32px;
+  min-inline-size: 32px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#welcome-taskbar button:hover { color: var(--ink); }
+#welcome-taskbar button:focus-visible { color: var(--accent); outline: 1px solid currentColor; }
+#welcome-taskbar button[aria-disabled=true] { cursor: progress; }
+#welcome-taskbar-manual { text-align: start; }
+@media (pointer: coarse) {
+  #welcome-taskbar button:not([hidden]) { min-block-size: 44px; min-inline-size: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   #welcome-profile-hint-btn { transition: none; }
 }

@@ -106,7 +106,7 @@ test('editing replaces, keeps or clears attachment IDs and rejects invalid lists
   const big=Array.from({length:4},()=>attachments.insert(attachments.fileRow({
     name:'large.txt',data:Buffer.alloc(7*1024**2,65).toString('base64')
   })));
-  const chat=store.newChat({workspace:dir,provider:'codex'});
+  const chat=store.newChat({workspace:dir,provider:'codex',options:{codex:{model:'fixture-model'}}});
   let msg=store.message(chat.id,'user','codex','Original','complete',{attachments:[one]});
   const edit=fields=>request('/chats/'+chat.id+'/messages/'+msg.id+'/edit','POST',{text:'Edited',...fields});
   for(const ids of [[randomUUID()],Array(17).fill(two.id),big.map(row=>row.id),null]){

@@ -495,18 +495,31 @@ test('an implicit gear has a setup label without changing the saved name in char
 
   const gearName = () => nodes().find(node => node.attrs?.name === 'gearName');
   room.openGearDialog(companion, implicit.id);
-  assert.equal(gearName().value, 'Codex');
+  assert.equal(gearName().value, '');
   assert.equal(env.context.document.activeElement.tag, 'select');
   assert.ok(!nodes().some(node => node.textContent === '复制为新档位' || node.className === 'gear-dialog-permissions'));
 
   for (const configured of [{ model: 'sol' }, { effort: 'high' }, { service: 'local' }]) {
     const gear = { ...implicit, ...configured };
     assert.equal(ui.isImplicitDefaultGear(gear), false);
-    assert.equal(ui.gearDisplayName(gear), '默认档');
+    assert.equal(ui.gearDisplayName(gear), gear.model ? '默认档' : '请选择模型');
   }
   room.openGearDialog({ ...companion, gears: [{ ...implicit, model: 'sol' }] }, implicit.id);
   assert.equal(gearName().value, '默认档');
 });
+
+function chooseManual(env, model = 'chosen', service = '', effort = '') {
+  const nodes = env.all(env.body);
+  const select = nodes.find(n => n.tag === 'select' && n.options.some(o => o.value === '__custom__'));
+  select.value = '__custom__';
+  select.onchange();
+  const input = nodes.find(n => n.attrs?.['aria-label'] === '模型 ID');
+  input.value = model;
+  input.oninput();
+  if (service) nodes.find(n => n.attrs?.['aria-label'] === '模型服务').value = service;
+  if (effort) nodes.find(n => n.attrs?.['aria-label'] === '思考强度').value = effort;
+  nodes.find(n => n.className === 'companion-gear-fields')?._on_change?.();
+}
 
 test('reuses AI-girl avatars when creating and editing companion templates', async () => {
   const companionAvatars = [
@@ -535,6 +548,7 @@ test('reuses AI-girl avatars when creating and editing companion templates', asy
   option('chatgpt.png').onclick();
   assert.equal(option('chatgpt.png').getAttribute('aria-pressed'), 'true');
   assert.equal(env.all(preview()).find(node => node.tag === 'img').attrs.src, '/api/world/companion-avatar?name=chatgpt.png');
+  chooseManual(env);
   await submit();
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].path, '/companions');
@@ -750,6 +764,7 @@ test('the gear add dialog preserves input on older servers and counts code point
     const dialog = nodes.find(node => node.tag === 'dialog');
     const form = nodes.find(node => node.tag === 'form');
     const input = nodes.find(node => node.attrs?.name === 'gearName');
+    chooseManual(env);
     const symbol = String.fromCodePoint(0x1f600);
     const alert = nodes.find(node => node.attrs?.role === 'alert');
     const submit = () => form.onsubmit({ preventDefault() {} });
@@ -845,13 +860,15 @@ test('gear deletion allows an empty list and checks the saved list before closin
 
 test('a slow gear save keeps a dialog opened after the submitted shell was closed', async () => {
   let reply;
+  let selected = false;
   const companion = { id: 'slow-save', name: '伙伴', provider: 'codex', model: 'sol' };
   const env = companionDialogEnv({ apiImpl: async () => ({}), onWorkflowCall: async (path, method, payload) =>
     new Promise(resolve => { reply = () => resolve({ ...companion, gears: payload.gears }); }) });
   env.context.StarportWorkflows.companion = () => companion;
-  env.context.StarportAgentsRoom.openGearDialog(companion);
+  env.context.StarportAgentsRoom.openGearDialog(companion, null, () => { selected = true; });
   const nodes = env.all(env.body);
-  nodes.find(node => node.tag === 'input').value = '新档';
+  chooseManual(env);
+  nodes.find(node => node.attrs?.name === 'gearName').value = '新档';
   const pending = nodes.find(node => node.tag === 'form').onsubmit({ preventDefault() {} });
   const dialog = nodes.find(node => node.tag === 'dialog');
   dialog.close();
@@ -860,6 +877,7 @@ test('a slow gear save keeps a dialog opened after the submitted shell was close
   await pending;
   assert.equal(dialog.open, true);
   assert.equal(dialog.children[0], later.shell);
+  assert.equal(selected, false);
 });
 
 test('add-gear dialog and companion settings support independent cross-provider gears and live permission sync', async () => {
@@ -952,6 +970,7 @@ test('new and renamed Antigravity companions keep sandbox and work mode inherite
   const Room = env.context.StarportAgentsRoom;
   for (const existing of [null, buddy]) {
     Room.openCompanionConfig(existing, { defaultProvider: 'antigravity' });
+    if (!existing) chooseManual(env);
     const nodes = env.all(env.body);
     const sandbox = nodes.find(node => node.tag === 'select' && node.options.some(option => option.value === 'off'));
     assert.deepEqual(sandbox.options.map(option => option.value), ['', 'on', 'off']);
@@ -985,6 +1004,8 @@ test('automatic gear names deduplicate by effort and number within 48 code point
   const room = env.context.StarportAgentsRoom;
   room.openGearDialog(companion);
   const name = field();
+  assert.equal(name.value, '');
+  chooseManual(env, model, 'local', 'high');
   assert.equal(name.value, '🧭'.repeat(42) + ' · 高 2');
   assert.equal([...name.value].length, 48);
   name.value = '';
@@ -1000,8 +1021,38 @@ test('automatic gear names deduplicate by effort and number within 48 code point
   control.value = 'claude';
   control.onchange();
   control._on_change();
+  chooseManual(env);
   await submit();
   assert.equal(writes[1].gears[0].name, 'neon');
   assert.equal(writes[1].gears[0].provider, 'claude');
   assert.equal(writes[1].permissionEdit, undefined);
+});
+
+test('DSH keeps the chosen channel across refresh, never infers it from the model ID', async () => {
+  const models = ['deepseek-account', 'deepseek-official'].map(provider => ({provider, id:'flash', label:'Flash'}));
+  const env = companionDialogEnv({ apiImpl: async () => ({source:'native', models}) });
+  const ui = env.context.StarportUI;
+  const picker = ui.modelPicker({provider:'deepseek', model:'flash'});
+  env.body.replaceChildren(picker.model, picker.effort);
+  await new Promise(setImmediate);
+  const select = picker.model.children[0];
+  assert.equal(picker.value().model, '');
+  assert.equal(picker.value().service, '');
+  assert.deepEqual(select.options.filter(o => o.value === 'flash').map(o => o.textContent),
+    ['DeepSeek 账号 · Flash (flash)', 'DeepSeek API · Flash (flash)']);
+  select.value = 'flash';
+  for (const o of select.options) o.selected = o.dataset.service === 'deepseek-official';
+  select.onchange();
+  models.reverse();
+  await picker.reload();
+  assert.equal(picker.value().service, 'deepseek-official');
+  assert.equal(picker.value().model, 'flash');
+  select.value = '__custom__';
+  select.onchange();
+  const channel = env.all(picker.model).find(n => n.attrs?.['aria-label'] === '模型服务');
+  assert.equal(channel.hidden, false);
+  channel.value = '';
+  assert.equal(ui.hasModel(picker.value()), false);
+  channel.value = 'deepseek-account';
+  assert.equal(picker.value().service, 'deepseek-account');
 });

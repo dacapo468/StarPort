@@ -130,7 +130,10 @@ test('Edge manages multiple custom ACP tools across settings, composer and compa
   }
   await scroll('#custom-acp-settings');
   await capture('01-connections-zh-sea');
-  assert.doesNotMatch(await text('#welcome-providers'),/Orchid Bridge|Cedar Bridge/);
+  // Connected tools without a companion appear as shortcuts, never as companion cards.
+  const links = '#welcome-providers .welcome-connection-links';
+  await until(async()=>(await text(links)).includes('Orchid Bridge') && (await text(links)).includes('Cedar Bridge'),'Connected CLI shortcuts missing');
+  assert.doesNotMatch(await text('#welcome-providers .welcome-companion-grid'),/Orchid Bridge|Cedar Bridge/);
 
   await evaluate('document.querySelector("#settings-dialog").close(); StarportAgentsRoom.openCompanionConfig(null,{initialTab:"gears"});');
   await until(()=>evaluate('[...document.querySelectorAll("#agent-desk-dialog option")].some(option=>option.value==="acp-orchid-bridge")'),'Companion gear picker did not include Orchid');
@@ -179,7 +182,9 @@ test('Edge manages multiple custom ACP tools across settings, composer and compa
   await until(()=>evaluate('!document.querySelector("#custom-acp-list [data-provider=acp-cedar-bridge]") && state.selected==="codex"'),'Deletion did not refresh selection');
   assert.equal(await evaluate('localStorage.getItem("hub-provider")'),'codex');
   assert.equal(await evaluate('Object.hasOwn(StarportUI.PROVIDER_LABELS,"acp-cedar-bridge")'),false);
-  assert.doesNotMatch(await text('#welcome-providers'),/Orchid Updated/);
+  await until(async()=>(await text(links)).includes('Orchid Updated'),'Renamed CLI shortcut missing');
+  assert.doesNotMatch(await text('#welcome-providers'),/Orchid Bridge/);
+  assert.doesNotMatch(await text('#welcome-providers .welcome-companion-grid'),/Orchid Updated/);
   assert.doesNotMatch(await text('#welcome-providers'),/Cedar Bridge/);
 
   await viewport(420,850,true);

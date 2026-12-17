@@ -155,7 +155,7 @@ for(const mode of ['exhaust','avatar-exhaust'])test('unrecovered startup keeps t
     else await runCli(args);
   } });
   t.after(() => runner.close());
-  const chat = store.newChat({ provider: 'antigravity', workspace: process.cwd() });
+  const chat = store.newChat({options:{antigravity:{model:'fixture-model'}}, provider: 'antigravity', workspace: process.cwd() });
   await runner.start(chat.id, 'prior user'); await runner.active.get(chat.id).done;
   const session = { ...store.session(chat.id, 'antigravity') };
   await runner.start(chat.id, 'new user'); await runner.active.get(chat.id).done;
@@ -171,7 +171,7 @@ test('ordinary mid-turn errors still clear an unsafe native session', async t =>
   let first = true;
   const runner = new Runner(store, registry, () => {}, { antigravity: async args => { args.emit({ type: 'session', id: 'native' }); if (!first) throw new Error(failure); first = false; args.emit({ type: 'replace', text: 'done' }); } });
   t.after(() => runner.close());
-  const chat = store.newChat({ provider: 'antigravity', workspace: process.cwd() });
+  const chat = store.newChat({options:{antigravity:{model:'fixture-model'}}, provider: 'antigravity', workspace: process.cwd() });
   await runner.start(chat.id, 'one'); await runner.active.get(chat.id).done;
   await runner.start(chat.id, 'two'); await runner.active.get(chat.id).done;
   assert.equal(store.session(chat.id, 'antigravity'), undefined);

@@ -657,7 +657,8 @@
   }
 
   function suggestedGearName(tuning, gears = []) {
-    const base = tuning.model || W.PROVIDER_LABELS[tuning.provider] || tuning.provider;
+    const base = tuning.model || '';
+    if (!base) return '';
     const names = new Set(gears.map(gear => gear.name));
     const fit = (name, suffix = '') => [...name].slice(0, 48 - [...suffix].length).join('').trimEnd() + suffix;
     const first = fit(base);
@@ -691,28 +692,34 @@
     const usage = globalThis.StarportUsage;
     if (!usage?.supports) return null;
     const button = textAction(tr('查询剩余用量'), () => usage.open(currentProvider(), button));
-    return { button, sync() { button.hidden = !usage.supports(currentProvider()); } };
+    return { button, sync() {
+      const p = typeof provider === 'function' && provider(currentProvider());
+      button.hidden = !usage.supports(currentProvider()) || !p?.installed || p.loggedIn === false ||
+        p.status === 'check-failed' || p.verification?.ok === false;
+    } };
+  }
+
+  function requireModel(tuning) {
+    if (!tuning.model?.trim()) throw new Error(tr('请选择模型'));
+    if (tuning.provider === 'deepseek' && !tuning.service?.trim()) throw new Error(tr('请选择模型服务'));
   }
 
   function openGearDialog(companion, gearId = null, onSaved = null) {
     const expectedGears = companion.gears || [];
     const source = expectedGears.find(gear => gear.id === gearId);
     if (gearId && !source) { toast(tr('档位已删除')); return; }
-    const name = gearNameField(isImplicitDefaultGear(source) ? '' : source?.name);
+    const name = gearNameField(isImplicitDefaultGear(source) || (!source?.model && source?.id === 'default' && source.name === W.PROVIDER_LABELS[source.provider]) ? '' : source?.name);
     let refreshName = () => {};
-    const picker = globalThis.StarportUI.gearPicker(companion, source || companion, {
+    const picker = globalThis.StarportUI.gearPicker(companion, source || { provider: companion.provider }, {
       allowProvider: true, onModels: () => refreshName()
     });
     const naming = autoGearName(name, picker.value, () => expectedGears.filter(gear => gear.id !== source?.id));
     refreshName = naming.update;
-    const connection = el('small', { class: 'room-field-hint' });
+    const connection = picker.connection;
+    connection.className = 'setup-links';
     const quota = usageAction(() => picker.provider.value);
-    const updateConnection = () => {
-      const id = picker.provider.value;
-      const p = typeof provider === 'function' ? provider(id) : null;
-      connection.textContent = [W.PROVIDER_LABELS[id] || id, globalThis.StarportUI.providerConnection(p)].filter(Boolean).join(' · ');
-      quota?.sync();
-    };
+    const updateConnection = () => quota?.sync();
+    picker.provider.addEventListener('setup-refreshed',updateConnection);
     updateConnection();
     refreshName();
     picker.provider.addEventListener('change', () => { updateConnection(); refreshName(); });
@@ -720,12 +727,10 @@
     picker.node.addEventListener('input', refreshName);
     const instance = showDialog({
       title: tr('档位设置'), size: 'wide gear-settings-dialog sp-dialog sp-dialog-standard', eyebrow: companion.name, focus: picker.provider, showSubmitError: true,
+      onclose: picker.dispose,
       body: [el('div', { class: 'companion-gear-dialog-body' }, [
         picker.node, name.node,
-        el('div', { class: 'companion-gear-connection' }, [connection,
-          globalThis.StarportSettings?.open ? textAction(tr('连接设置'), () => globalThis.StarportSettings.open('connections')) : null,
-          quota?.button
-        ])
+        el('div', { class: 'companion-gear-connection' }, [connection, quota?.button])
       ])],
       footer: [
         el('button', { type: 'button', class: 'secondary-button', text: tr('取消'), onclick: closeDialog }),
@@ -733,13 +738,17 @@
       ],
       onsubmit: async () => {
         const tuning = picker.value();
+        requireModel(tuning);
         requireGearSupport(W.data, { equal: true, crossProvider: tuning.provider !== companion.provider });
         const gear = { id: source?.id || newGearId(), name: naming.read(), ...tuning };
         const gears = source ? expectedGears.map(item => item.id === source.id ? gear : item) : [...expectedGears, gear];
         if (gears.length > 7) throw new Error(tr('档位最多 7 个'));
         if (new Set(gears.map(item => item.name)).size !== gears.length) throw new Error(tr('档位名称和标识不能重复'));
-        const saved = await W.call('/companions/' + companion.id, 'PATCH', { gears, expectedGears, expectedProvider: companion.provider });
+        const saved = await W.call('/companions/' + companion.id, 'PATCH', {
+          gears, expectedGears, expectedProvider: companion.provider
+        });
         verifyGearList(saved, gears);
+        if (!isCurrentDialog(instance.shell)) return;
         closeDialog(instance.shell);
         if (onSaved) await onSaved(saved, gear.id);
         else await Room.refreshSavedGlobalCompanion?.(saved.id);
@@ -768,7 +777,7 @@
     };
     const add = textAction(tr('新增档位'), () => {
       const seed = rows[0] ? effectiveTuning(rows[0]) : expectedGears[0];
-      const row = append({ ...seed, id: newGearId(), name: '' }, true);
+      const row = append({ provider: seed?.provider || companion.provider, id: newGearId(), name: '' }, true);
       row.picker?.provider.focus();
     });
 
@@ -855,7 +864,11 @@
     return {
       node: el('section', { class: 'companion-gear-manager' }, [list, add]),
       changes() {
-        const values = rows.map(row => ({ id: row.id, name: row.naming.read(), ...effectiveTuning(row) }));
+        const values = rows.map(row => {
+          const next = effectiveTuning(row);
+          if (row.picker?.edited || !expectedGears.some(g => g.id === row.id)) requireModel(next);
+          return { id: row.id, name: row.naming.read(), ...next };
+        });
         return gearListMatches(values, expectedGears, companion.provider) ? null : { gears: values, expectedGears };
       }
     };
@@ -868,6 +881,8 @@
       back = null,
       worldMeta = null,
       defaultProvider = 'codex',
+      defaultName = '',
+      onCreated = null,
       initialTab = 'appearance',
       liveHarness = false,
       customEyebrow = '',
@@ -884,7 +899,7 @@
 
     const name = el('input', {
       type: 'text',
-      value: activeTarget?.name || '',
+      value: activeTarget?.name || defaultName,
       maxlength: '40',
       placeholder: tr('例如：Gemini、Claude、小 DeepSeek')
     });
@@ -994,11 +1009,13 @@
     const permissionScope = el('span', { class: 'room-field-hint companion-settings-perm-scope' });
     const currentProvider = () => picker?.provider.value || fixedProvider.value || activeTarget.provider;
     const quota = usageAction(currentProvider);
+    const fixedLinks = el('span');
     const showProvider = () => {
       const id = currentProvider();
       const label = W.PROVIDER_LABELS[id] || id;
       const p = typeof provider === 'function' ? provider(id) : null;
       const status = globalThis.StarportUI.providerConnection(p);
+      if (!picker && globalThis.StarportSetup) fixedLinks.replaceChildren(StarportSetup.controls(p,showProvider,activeTarget));
       tuningStatus.textContent = [label, status].filter(Boolean).join(' · ');
       permissionScope.textContent = isNew || isCustomMode
         ? tr('归属 {provider}', { provider: label })
@@ -1023,6 +1040,7 @@
       refreshGearName();
     }
     picker?.provider.addEventListener('change', showProvider);
+    picker?.provider.addEventListener('setup-refreshed', showProvider);
     showProvider();
     let portraitEdited = false;
     const persona = el('textarea', {
@@ -1260,7 +1278,7 @@
           modes.node,
           el('div', { class: 'companion-gear-connection' }, [
             quota?.button,
-            globalThis.StarportSettings?.open ? textAction(tr('连接设置'), () => globalThis.StarportSettings.open()) : null
+            picker ? null : fixedLinks
           ])
         ]) : null
       ]],
@@ -1342,6 +1360,10 @@
         const model = picker?.value();
         if (picker && !model.provider) throw new Error(tr('请选择厂商工具'));
 
+        if (picker) {
+          try { requireModel(model); }
+          catch (error) { selectTab(1); throw error; }
+        }
         const savedAvatarFallback = activeTarget?.avatar || fallbackAvatarChar();
 
         if (isCustomMode) {
@@ -1390,7 +1412,9 @@
           })
         ));
         if (isNew || gearChanges) requireGearSupport(W.data, { equal: true, crossProvider: touchesCrossProvider });
-        if (gearChanges) Object.assign(payload, gearChanges, { expectedProvider: templateComp.provider });
+        if (gearChanges) Object.assign(payload, gearChanges, {
+          expectedGears: gearChanges.expectedGears, expectedProvider: templateComp.provider
+        });
         if (!isNew && JSON.stringify(modes.value()) !== JSON.stringify(initialOptions)) {
           Object.assign(payload, { options: modes.value(), expectedProvider: templateComp.provider,
             expectedOptions: templateComp.rawOptions || templateComp.options || {} });
@@ -1431,6 +1455,7 @@
         Room.scheduleRender?.();
         toast(tr(isNew ? '已新建伙伴「{name}」' : '已保存伙伴「{name}」', { name: savedComp.name }));
         leave(instance.shell);
+        if (isNew) await onCreated?.(savedComp);
       }
     });
   }

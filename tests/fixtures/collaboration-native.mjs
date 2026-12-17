@@ -27,7 +27,11 @@ for await(const line of createInterface({input:process.stdin})){
     if(request.method==='initialize')respond({protocolVersion:1});
     else if(request.method==='session/new'){
       if(params.mcpServers.length)throw Error('Private tools published');
-      respond({sessionId:'group-native',modes:{currentModeId:'default',availableModes:[{id:'default'},{id:'accept_edits'}]}});
+      respond({sessionId:'group-native',models:{currentModelId:'previous-model',availableModels:[{modelId:'fixture-model'}]},
+        modes:{currentModeId:'default',availableModes:[{id:'default'},{id:'accept_edits'}]}});
+    }else if(request.method==='session/set_model'){
+      if(params.modelId!=='fixture-model')throw Error('Hosted Qoder did not use the selected model');
+      respond({});
     }else if(request.method==='session/set_mode'){
       if(params.modeId!=='accept_edits')throw Error('Hosted Qoder did not use the desktop execution policy');
       respond({});

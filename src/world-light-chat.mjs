@@ -54,12 +54,13 @@ export function parseLightChatReply(value) {
 
 export function selectLightChatGear(companion) {
   const explicit = companion.gears.find(gear => gear.id === companion.worldChatProfileId);
-  if (explicit) return { gear: explicit, automatic: false };
-  let best = companion.gears[0];
+  if (explicit) return { gear: explicit.model?.trim() ? explicit : undefined, automatic: false };
+  let best;
   let bestRank = 0;
   for (const gear of companion.gears) {
+    if (!gear.model?.trim()) continue;
     const rank = Math.max(lightModelRank(gear.model), lightModelRank(gear.name));
-    if (rank > bestRank) {
+    if (!best || rank > bestRank) {
       best = gear;
       bestRank = rank;
     }

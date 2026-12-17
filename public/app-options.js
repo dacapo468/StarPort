@@ -376,11 +376,11 @@ function renderModelField() {
       name: 'model'
     },
     [
-      el('option', { value: '', text: t('跟随工具默认') }),
+      el('option', { value: '', text: t('请选择模型'), disabled: true }),
       ...models.map(m =>
         el('option', {
           value: modelValue(m),
-          text: m.label + (m.provider ? ' · ' + m.provider : ''),
+          text: m.label + (m.provider ? ' · ' + (globalThis.StarportUI?.serviceName?.(m.provider) || m.provider) : ''),
           title: m.resolvedModel || m.id
         })
       ),
@@ -428,6 +428,12 @@ function renderModelField() {
       renderEffortField();
     };
     children.push(input);
+    if (p.id === 'deepseek') {
+      const channel = el('input', { type: 'text', value: values.provider || '', maxlength: '200',
+        placeholder: t('模型服务'), 'aria-label': t('模型服务') });
+      channel.onchange = () => saveOptions(p, { ...opts(), provider: channel.value.trim() });
+      children.push(channel);
+    }
   }
   if (!data?.loading && ['unavailable', 'manual', 'aliases'].includes(data?.source)) {
     children.push(
@@ -436,9 +442,9 @@ function renderModelField() {
         class: 'model-source',
         role: 'status',
         text: data.error ? (globalThis.StarportI18n?.notice(data.error) || data.error) : t({
-          manual: '此工具未提供模型列表，可使用默认或自定义模型',
+          manual: '暂未取得模型列表，可刷新重试或手动输入模型 ID。',
           aliases: '未取得实际版本，暂显示模型别名；可点「刷新列表」重试。',
-          unavailable: '暂未取得列表，可用默认或自定义模型'
+          unavailable: '暂未取得模型列表，可刷新重试或手动输入模型 ID。'
         }[data.source])
       })
     );
@@ -654,7 +660,7 @@ function renderFeatures() {
   }
 
   if (!p.fields.length && !p.retired) {
-    form.append(el('p', { class: 'muted', text: t('使用 DeepSeek Harness 中已配置的默认模型和工具。') }));
+    form.append(el('p', { class: 'muted', text: t('请选择模型') }));
   }
   $('#provider-note').textContent = p.custom ? customProviderNote(p) : t(p.notes);
   globalThis.StarportAgentsRoom?.renderComposerProvider(p);
@@ -693,14 +699,23 @@ async function switchProvider(id) {
   renderRun();
 }
 
+function connectionSummary(p) {
+  if (!p.custom && !p.retired && globalThis.StarportSetup?.status) return StarportSetup.status(p);
+  if (!p.installed || p.loggedIn === false || p.status === 'check-failed' || p.temporarilyUnavailable)
+    return p.error || p.statusLabel;
+  return p.verification ? p.verification.ok ? '最近一次对话成功' : p.verification.error || '最近一次调用失败'
+    : p.error || p.statusLabel;
+}
+
 function refreshConnectionStatus(p) {
   const row = document.querySelector('.connection-item[data-provider="'+p.id+'"]');
   if (!row) return;
   const verified=p.verification;
   const status=row.querySelector('.status-text');
-  status.textContent=notice(verified ? verified.ok ? '最近一次对话成功' : verified.error : p.error || p.statusLabel);
+  status.textContent=notice(connectionSummary(p));
   status.classList.toggle('error',verified?.ok===false||!!p.error);
-  row.querySelector('header small').textContent=p.version||t(p.installed?'版本未知':'未安装');
+  row.querySelector('header small').textContent=p.version || (p.custom ? t(p.installed?'版本未知':'未安装') : '');
+  globalThis.StarportSetup?.updateRow(row, p);
 }
 
 function renderConnections() {
@@ -708,52 +723,17 @@ function renderConnections() {
   root.replaceChildren();
   renderCustomAcpConnections();
   for (const p of state.providers.filter(item => !item.custom)) {
-    const status = p.verification
-      ? p.verification.ok
-        ? '最近一次对话成功'
-        : p.verification.error
-      : p.error || p.statusLabel;
+    const status = connectionSummary(p);
     const row = el('section', { class: 'connection-item', 'data-provider':p.id }, [
       el('header', {}, [
-        mark(p),
-        el('h3', { text: p.name }),
-        el('small', { text: p.version || t(p.installed ? '版本未知' : '未安装') })
-      ]),
-      el('p', {
-        class: 'status-text' + (p.verification?.ok === false ? ' error' : ''),
-        text: notice(status)
-      })
+        StarportSetup.face(p),
+        el('div', {class:'setup-description'}, [
+          el('h3', {text:p.name}), el('small', {text:p.version || ''}),
+          el('p', {class:'status-text',text:notice(status)})
+        ])
+      ])
     ]);
-    const details = el('details', {}, [el('summary', { text: t('程序路径与高级设置') })]);
-    const command = el('input', { value: p.command || '', placeholder: t('可执行文件完整路径') });
-    const args = el('input', {
-      value: JSON.stringify(p.prefixArgs || []),
-      placeholder: t('前置参数 JSON 数组，如 []')
-    });
-    details.append(el('label', {}, [t('程序'), command]), el('label', {}, [t('前置参数'), args]));
-    const save = el('button', { class: 'secondary-button', text: t('保存并检查') });
-    save.onclick = async () => {
-      save.disabled = true;
-      try {
-        await api('/providers/' + p.id, 'PUT', {
-          command: command.value,
-          prefixArgs: JSON.parse(args.value || '[]')
-        });
-        sharedCatalog.invalidate(p.id);
-        await refresh();
-        renderConnections();
-        toast('已保存');
-      } catch (e) {
-        toast(e.message);
-      } finally {
-        save.disabled = false;
-      }
-    };
-    details.append(
-      save,
-      el('p', {}, [el('a', { href: p.source, target: '_blank', rel: 'noreferrer', text: t('查看官方接入说明') })])
-    );
-    row.append(details);
+    StarportSetup.updateRow(row, p);
     root.append(row);
     sharedCatalog.watch(p.id, '', api, () => {}, () => row.isConnected && !root.closest('[hidden]') &&
       !!root.closest('dialog[open]'), status => {

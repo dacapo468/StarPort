@@ -57,7 +57,8 @@ async function openComposer(t) {
 const key = code => `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: '${code}', bubbles: true}))`;
 const waitForHeight = (evaluate, height) => until(() => evaluate(`$('#prompt').offsetHeight === ${height}`), 'Expected prompt height ' + height);
 
-test('composer keeps an IME preedit across an asynchronous send acknowledgement', {
+for (const missedStart of [false, true])
+test('composer keeps an IME preedit across an asynchronous send acknowledgement' + (missedStart ? ' without compositionstart' : ''), {
   skip: !existsSync(chromium), timeout: 45000
 }, async t => {
   const { call, evaluate } = await openComposer(t);
@@ -78,6 +79,7 @@ test('composer keeps an IME preedit across an asynchronous send acknowledgement'
   const compose = text => call('Input.imeSetComposition', {
     text, selectionStart: text.length, selectionEnd: text.length
   });
+  if (missedStart) await evaluate("window.addEventListener('compositionstart', e => e.stopImmediatePropagation(), {capture:true, once:true})");
   await compose('ni');
   assert.equal(await evaluate("$('#prompt').value"), 'sent ni');
   await evaluate("clearSentDraft(draftKey(), 'sent '); restoreDraft()");

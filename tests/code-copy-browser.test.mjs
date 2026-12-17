@@ -149,5 +149,17 @@ test('Edge keeps code copy controls stable while a reply streams', { skip: !exis
   await evaluate('codeButtons()[0].click()');
   await wait('clipboardWrites.length === 3');
   assert.equal(await evaluate('clipboardWrites[2]'), 'closed <tag>&');
+  await evaluate(`
+    window.finishCopy = null;
+    navigator.clipboard.writeText = () => new Promise(resolve => finishCopy = resolve);
+    codeButtons()[0].focus();
+    codeButtons()[0].click();
+    document.querySelector('#prompt').focus();
+  `);
+  await wait('!!finishCopy');
+  await call('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 });
+  await evaluate("finishCopy(); true");
+  await call('Input.insertText', { text: '你' });
+  assert.equal(await evaluate("document.activeElement === document.querySelector('#prompt') && document.activeElement.value.endsWith('你')"), true);
   assert.deepEqual(errors, []);
 });

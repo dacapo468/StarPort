@@ -207,7 +207,7 @@ test('Runner keeps an invalid MiniMax answer pending and excludes invalid or exp
   };
   const userHistory=id=>store.messages(id).filter(message=>message.role==='user').map(message=>message.content);
 
-  const chat=store.newChat({provider:'mcode',workspace});
+  const chat=store.newChat({provider:'mcode',workspace,options:{mcode:{model}}});
   const run=await runner.start(chat.id,'Initial prompt');
   const question=await waitForQuestion(chat.id,'-101');
   for(const value of ['unlisted','',undefined,[],['First','Second'],'questionnaire:ask-7:b7']){
@@ -223,7 +223,7 @@ test('Runner keeps an invalid MiniMax answer pending and excludes invalid or exp
     {outcome:'selected',optionId:'questionnaire:ask-7:b7'});
 
   scenario='runner-expired';
-  const nextChat=store.newChat({provider:'mcode',workspace});
+  const nextChat=store.newChat({provider:'mcode',workspace,options:{mcode:{model}}});
   const nextRun=await runner.start(nextChat.id,'Next prompt');
   const nextQuestion=await waitForQuestion(nextChat.id,'-102');
   const expiredId=nextQuestion.id.replace(/-102$/,'-101');

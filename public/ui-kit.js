@@ -54,6 +54,8 @@ globalThis.StarportUI = (() => {
   const svg = (body, fill = false) =>
     `<svg viewBox="0 0 24 24" width="14" height="14" fill="${fill ? 'currentColor' : 'none'}" stroke="${fill ? 'none' : 'currentColor'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   const ICONS = {
+    external: svg('<path d="M7 17 17 7M7 7h10v10"/>'),
+    recheck: svg('<path d="M20 10a8.2 8.2 0 1 0-.9 6M20 4v6h-6"/>'),
     star: svg('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/>'),
     heart: svg('<path d="M20.8 8.7c0 4.2-8.8 9.8-8.8 9.8s-8.8-5.6-8.8-9.8A4.6 4.6 0 0 1 12 6.8a4.6 4.6 0 0 1 8.8 1.9z"/>'),
     chat: svg('<path d="M20 14a3 3 0 0 1-3 3H9l-5 3V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/>'),
@@ -391,6 +393,14 @@ globalThis.StarportUI = (() => {
 
   const EFFORT_FALLBACK = ['low', 'medium', 'high', 'xhigh'];
 
+  function serviceName(id) {
+    return id === 'deepseek-account' ? tr('DeepSeek 账号') : id === 'deepseek-official' ? 'DeepSeek API' : id;
+  }
+
+  function hasModel(tuning) {
+    return !!tuning?.model?.trim() && (tuning.provider !== 'deepseek' || !!tuning.service?.trim());
+  }
+
   function modelPicker({ provider = '', model = '', effort = '', service = '' } = {},
     { allowNone = false, fixedService, onModels, effortLabel = (value, label = value) => tr(label) } = {}) {
     const ADD_CLI = '__add_cli__';
@@ -417,6 +427,8 @@ globalThis.StarportUI = (() => {
     let chosenProvider = providerSelect.value;
     const modelSelect = el('select', { 'aria-label': tr('模型') });
     const custom = el('input', { type: 'text', placeholder: tr('模型 ID'), 'aria-label': tr('模型 ID'), hidden: true });
+    const channel = el('input', { type: 'text', value: service, maxlength: '200', hidden: true,
+      placeholder: tr('模型服务'), 'aria-label': tr('模型服务') });
     const status = el('span', { class: 'room-field-hint', hidden: true });
     const effortSelect = el('select', { 'aria-label': tr('思考强度') });
     let catalog = { models: [] };
@@ -425,10 +437,27 @@ globalThis.StarportUI = (() => {
     let requestId = 0;
     let modelEdited = false;
     const refreshButton = textAction(tr('刷新列表'), () => drawModels({ refresh: true }));
+    const active = () => modelSelect.isConnected && !modelSelect.closest?.('dialog:not([open])');
 
+    const connection = el('span', {class:'companion-gear-connection'});
+    function syncConnection() {
+      const id = providerSelect.value;
+      const p = typeof state !== 'undefined' && state.providers?.find(item => item.id === id);
+      connection.hidden = !p || !globalThis.StarportSetup;
+      if (connection.hidden) return;
+      connection.replaceChildren(el('small', {class:'room-field-hint',text:providerConnection(p)}),
+        StarportSetup.controls(p, (_, changed) => {
+          if (!active() || providerSelect.value !== id) return;
+          fillProviders();
+          syncConnection();
+          providerSelect.dispatchEvent(new Event('setup-refreshed'));
+          if (changed) drawModels({refresh:true});
+        }, () => ({ model: current.model, service: channel.hidden ? current.service : channel.value.trim() })));
+    }
     function drawEffort() {
       const selectedId = modelSelect.value === '__custom__' ? custom.value.trim() : modelSelect.value;
-      const selectedService = modelSelect.value === '__custom__' ? '' : modelSelect.selectedOptions[0]?.dataset.service || '';
+      channel.hidden = providerSelect.value !== 'deepseek' || modelSelect.value !== '__custom__';
+      const selectedService = modelSelect.value === '__custom__' ? channel.value.trim() : modelSelect.selectedOptions[0]?.dataset.service || '';
       const matchesModel = m => m.id === selectedId && (m.provider || '') === selectedService;
       const chosen = catalog.models?.find(matchesModel) || catalog.hiddenModels?.find(matchesModel);
       const choices =
@@ -446,14 +475,16 @@ globalThis.StarportUI = (() => {
 
     async function drawModels({ refresh = false } = {}) {
       const id = providerSelect.value;
+      syncConnection();
       const seq = ++requestId;
       const none = !id;
-      const workspace=modelWorkspace(), key=JSON.stringify([id,workspace]);
-      if(watchedKey!==key){
+      const workspace = modelWorkspace(), key = JSON.stringify([id, workspace]);
+      if (watchedKey !== key) {
         stopWatching?.();
-        watchedKey=key;
-        if(id)stopWatching=sharedCatalog.watch(id,workspace,api,renderCatalog,
-          ()=>modelSelect.isConnected&&!modelSelect.closest?.('dialog:not([open])'));
+        watchedKey = key;
+        if (id) stopWatching = sharedCatalog.watch(id, workspace, api, data => {
+          if (active()) renderCatalog(data);
+        }, active);
       }
       modelSelect.disabled = effortSelect.disabled = none;
       if (none) {
@@ -462,13 +493,13 @@ globalThis.StarportUI = (() => {
         status.hidden = true;
         modelSelect.replaceChildren(el('option', { value: '', text: '—' }));
         effortSelect.replaceChildren(el('option', { value: '', text: '—' }));
-        custom.hidden = true;
+        channel.hidden = custom.hidden = true;
         return;
       }
       refreshButton.disabled = true;
       refreshButton.textContent = tr('正在读取…');
       status.hidden = true;
-      const typingCustom = modelSelect.value === '__custom__';
+      const typingCustom = !custom.hidden && modelSelect.value === '__custom__';
       // Until the list arrives, keep the current model selected so an early save keeps it,
       // while still offering manual ID entry if a slow CLI is starting up.
       if (!typingCustom) {
@@ -486,7 +517,7 @@ globalThis.StarportUI = (() => {
       const cached = !refresh && sharedCatalog.peek?.(id, workspace);
       if (cached && !cached.loading) renderCatalog(cached, false);
       const loaded = await sharedCatalog.fetch(id, workspace, api, refresh, true);
-      if (seq !== requestId || providerSelect.value !== id) return;
+      if (seq !== requestId || providerSelect.value !== id || modelSelect.closest?.('dialog:not([open])')) return;
       renderCatalog(loaded);
     }
 
@@ -512,21 +543,23 @@ globalThis.StarportUI = (() => {
       refreshButton.disabled = false;
       refreshButton.textContent = tr('刷新列表');
       const models = (catalog.models || []).filter(row => fixedService === undefined || (row.provider || '') === fixedService);
-      const stillCustom = modelSelect.value === '__custom__';
+      const stillCustom = !custom.hidden && modelSelect.value === '__custom__';
       const wanted = stillCustom ? custom.value.trim() : current.model;
       const wantedService = stillCustom ? '' : current.service;
-      const known = models.some(m => m.id === wanted && (!wantedService || (m.provider || '') === wantedService));
+      const dsh = providerSelect.value === 'deepseek';
+      const matchesService = id => !dsh || (id || '') === wantedService;
+      const known = models.some(m => m.id === wanted && matchesService(m.provider));
       modelSelect.replaceChildren(
-        el('option', { value: '', text: tr('跟随默认模型'), 'data-service': '' }),
+        el('option', { value: '', text: tr('请选择模型'), disabled: true, 'data-service': '' }),
         ...models.map(m =>
           el('option', {
             value: m.id,
-            text: m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id,
+            text: [dsh && serviceName(m.provider), m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id].filter(Boolean).join(' · '),
             'data-service': m.provider || ''
           })
         ),
-        wanted && !known && !stillCustom
-          ? el('option', { value: wanted, text: tr('{value}（当前）', { value: wanted }), 'data-service': wantedService })
+        wanted && (!dsh || wantedService) && !known && !stillCustom
+          ? el('option', { value: wanted, text: tr('{value}（当前）', { value: [serviceName(wantedService), wanted].filter(Boolean).join(' · ') }), 'data-service': wantedService })
           : '',
         el('option', { value: '__custom__', text: tr('手动输入模型 ID…'), 'data-service': '' })
       );
@@ -535,7 +568,7 @@ globalThis.StarportUI = (() => {
         custom.hidden = false;
       } else {
         const match = [...modelSelect.options].find(
-          o => o.value === wanted && o.value !== '__custom__' && (!wantedService || o.dataset.service === wantedService)
+          o => o.value === wanted && o.value !== '__custom__' && matchesService(o.dataset.service)
         );
         if (match) {
           modelSelect.value = match.value;
@@ -543,11 +576,10 @@ globalThis.StarportUI = (() => {
         } else {
           modelSelect.value = '';
         }
-        if (match && wanted && providerSelect.value === 'deepseek') current.service = match.dataset.service || '';
         custom.hidden = true;
       }
       status.textContent = catalog.error ? (globalThis.StarportI18n?.notice(catalog.error) || catalog.error) : (catalog.source === 'manual'
-        ? tr('此工具未提供模型列表，可跟随默认或手动输入模型 ID。')
+        ? tr('暂未取得模型列表，可刷新重试或手动输入模型 ID。')
         : !models.length
         ? tr('暂未取得模型列表，可刷新重试或手动输入模型 ID。')
         : catalog.source === 'aliases'
@@ -574,7 +606,7 @@ globalThis.StarportUI = (() => {
       chosenProvider = providerSelect.value;
       current = { model: '', effort: '', service: '' };
       catalog = { models: [] };
-      custom.value = '';
+      channel.value = custom.value = '';
       custom.hidden = true;
       effortSelect.replaceChildren();
       drawModels();
@@ -585,6 +617,7 @@ globalThis.StarportUI = (() => {
       custom.hidden = !isCustom;
       if (isCustom) {
         if (!custom.value && current.model) custom.value = current.model;
+        channel.value = current.service;
         custom.focus();
       } else {
         const option = modelSelect.selectedOptions[0];
@@ -596,9 +629,9 @@ globalThis.StarportUI = (() => {
     custom.oninput = () => {
       modelEdited = true;
       current.model = custom.value.trim();
-      current.service = '';
       drawEffort();
     };
+    channel.oninput = drawEffort;
     effortSelect.onchange = () => {
       current.effort = effortSelect.value;
     };
@@ -606,11 +639,16 @@ globalThis.StarportUI = (() => {
 
     return {
       provider: providerSelect,
-      model: el('span', { class: 'room-field-stack' }, [modelSelect, custom, status]),
+      connection,
+      model: el('span', { class: 'room-field-stack' }, [modelSelect, custom, status, channel, connection]),
       effort: effortSelect,
       refresh: refreshButton,
       get modelEdited() { return modelEdited; },
       reload: () => drawModels({ refresh: true }),
+      dispose() {
+        requestId++;
+        stopWatching?.();
+      },
       value() {
         const option = modelSelect.selectedOptions[0];
         const id = modelSelect.value === '__custom__' ? custom.value.trim() : modelSelect.value;
@@ -618,7 +656,7 @@ globalThis.StarportUI = (() => {
           provider: providerSelect.value,
           model: id,
           effort: effortSelect.value,
-          service: providerSelect.value === 'deepseek' && modelSelect.value !== '__custom__' ? option?.dataset.service || '' : ''
+          service: providerSelect.value !== 'deepseek' ? '' : modelSelect.value === '__custom__' ? channel.value.trim() : option?.dataset.service || ''
         };
       }
     };
@@ -630,7 +668,7 @@ globalThis.StarportUI = (() => {
   }
 
   function gearDisplayName(gear) {
-    return !gear || isImplicitDefaultGear(gear) ? tr('请选择模型') : gear.name;
+    return !hasModel(gear) ? tr('请选择模型') : gear.name;
   }
 
   const gearUpgradeError = () => new Error(tr('当前星港后台仍是旧版本，请先重启星港'));
@@ -642,8 +680,11 @@ globalThis.StarportUI = (() => {
 
   function providerConnection(provider) {
     if (!provider) return '';
+    if (!provider.custom && !provider.retired && globalThis.StarportSetup?.status) return StarportSetup.status(provider);
+    if (!provider.installed || provider.loggedIn === false || provider.status === 'check-failed')
+      return tr(provider.statusLabel || (provider.installed ? '尚未登录' : '未找到程序'));
     const verification = provider.verification;
-    return tr(verification ? verification.ok ? '已通过实际对话验证' : '最近一次调用失败 · 查看连接设置'
+    return tr(verification ? verification.ok ? '最近一次对话成功' : '最近一次调用失败'
       : provider.statusLabel || (provider.installed ? '已安装' : '待连接'));
   }
 
@@ -668,34 +709,22 @@ globalThis.StarportUI = (() => {
     const picker = modelPicker({ provider, service,
       model: tuning.model || '', effort: tuning.effort || '' },
       { fixedService: provider === 'deepseek' && !includeService && !allowProvider ? service : undefined, effortLabel: effortName, onModels });
-    const serviceInput = el('input', { type: 'text', value: service, maxlength: '200' });
-    const serviceField = field(tr('模型服务'), serviceInput);
-    const showService = () => {
-      serviceField.hidden = picker.provider.value !== 'deepseek';
-    };
-    if (includeService || allowProvider) {
-      showService();
-      picker.provider.addEventListener('change', () => {
-        serviceInput.value = '';
-        showService();
-      });
-      picker.model.addEventListener('change', () => { serviceInput.value = picker.value().service; });
-    }
     return {
       provider: picker.provider,
+      connection: picker.connection,
+      dispose: picker.dispose,
       node: el('div', { class: 'companion-gear-fields' }, [
         allowProvider ? field(tr('厂商（渠道）'), picker.provider) : null,
         field(tr('模型'), picker.model, '', picker.refresh),
-        field(tr('思考强度'), picker.effort),
-        includeService || allowProvider ? serviceField : null
+        field(tr('思考强度'), picker.effort)
       ]),
       value() {
-        const { provider, model, effort } = picker.value();
+        const { provider, model, effort, service } = picker.value();
         return { model, effort, ...(allowProvider ? { provider } : {}),
-          ...(includeService || allowProvider ? { service: provider === 'deepseek' ? serviceInput.value.trim() : '' } : {}) };
+          ...(includeService || allowProvider ? { service } : {}) };
       }
     };
   }
 
-  return { el, icon, avatar, previewAvatars, replyHeader, iconButton, textAction, optionSwitch, fastModeDescription, field, showDialog, closeDialog, isCurrentDialog, confirmDialog, menu, closeMenu, segmented, modelPicker, gearPicker, effortName, isImplicitDefaultGear, gearDisplayName, requireGearSupport, gearUpgradeError, gearListMatches, verifyGearList, providerConnection, invalidateModels, PROVIDER_LABELS, syncProviderLabels };
+  return { el, icon, avatar, previewAvatars, replyHeader, iconButton, textAction, optionSwitch, fastModeDescription, field, showDialog, closeDialog, isCurrentDialog, confirmDialog, menu, closeMenu, segmented, serviceName, hasModel, modelPicker, gearPicker, effortName, isImplicitDefaultGear, gearDisplayName, requireGearSupport, gearUpgradeError, gearListMatches, verifyGearList, providerConnection, invalidateModels, PROVIDER_LABELS, syncProviderLabels };
 })();

@@ -22,7 +22,7 @@ test('Edge reorders the queue by mouse, touch and keyboard, persists and syncs t
   const origin='http://127.0.0.1:'+await hub.listen();
   const {store,runner,workflows}=hub;
   store.setSetting('workbench.firstTheme',false);
-  const chat=store.newChat({title:'等待队列排序',provider:'codex',workspace:dir});
+  const chat=store.newChat({options:{codex:{model:'fixture-model'}},title:'等待队列排序',provider:'codex',workspace:dir});
   const records=workflows.collaborationStore;
   const people=['Claude','ChatGPT','Gemini','DeepSeek'].map((name,index)=>{
     const person=workflows.createCompanion({name,provider:'codex',avatar:name[0],gearVersion:2,

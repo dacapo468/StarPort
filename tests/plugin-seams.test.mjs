@@ -379,7 +379,7 @@ test('ctx.ai selects an available gear, runs in a read-only empty desk and cance
     assert.equal(countDesks(), 0);
 
     const controller = new AbortController();
-    const running = ai.runOnce({ provider: 'codex', prompt: 'hold the turn', signal: controller.signal });
+    const running = ai.runOnce({ provider: 'codex', model: 'mock-selected', prompt: 'hold the turn', signal: controller.signal });
     const rejected = assert.rejects(running, { status: 499 });
     await entered.promise;
     assert.equal(countDesks(), 1);

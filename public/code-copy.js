@@ -54,11 +54,12 @@ globalThis.StarportCodeCopy = (() => {
     node.className = className;
     show('idle');
     node.onclick = async () => {
+      // The clipboard may resolve after the user has started composing elsewhere.
+      // Leave focus with the control that currently owns it.
       const text = readText();
       const clipboard = globalThis.StarportMessageClipboard;
       const ok = attachments.length && clipboard?.copyMessage ? await clipboard.copyMessage(text, attachments)
         : (!iconOnly || !!text.trim()) && await write(text);
-      node.focus({ preventScroll: true });
       show(ok ? 'done' : 'failed');
       clearTimeout(timer);
       timer = setTimeout(() => show('idle'), ok ? 1600 : 2400);

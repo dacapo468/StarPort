@@ -150,7 +150,9 @@ async function sendMessage(text, metadata = {}) {
     }
     const p = currentProvider();
     if (p?.retired) return refuse(p.statusLabel);
-    if (!p?.installed) return refuse('尚未找到 {name}，请在连接与数据中配置程序。', { name: p?.name || currentId() });
+    if (!metadata.replyTo && !p?.installed &&
+        globalThis.StarportSetup?.recover(p)) return;
+    if (!p?.installed) return refuse('尚未找到 {name}，请在AI接入中配置程序。', { name: p?.name || currentId() });
     if (!metadata.replyTo) globalThis.StarportAgentsRoom?.reconcileActiveCompanionOptions?.();
     const target = !metadata.replyTo && (globalThis.StarportAgentsRoom?.resolveComposerGear || globalThis.StarportMobileOffline)
       ? snapshotChatTarget(state.chat?.id) : undefined;
@@ -192,6 +194,10 @@ async function sendMessage(text, metadata = {}) {
   } catch (error) {
     if (error?.cancelled === true) return;
     if (metadata.replyTo) throw error;
+    if (sourceDraft === draftKey() && (error.code === 'model_required' || error.message === '请选择模型' || error.message === t('请选择模型')) &&
+        globalThis.StarportAgentsRoom?.requestModel?.()) return;
+    if (sourceDraft === draftKey() && globalThis.StarportSetup?.connectionError(error.message) &&
+        StarportSetup.recover(currentProvider())) return;
     if (!globalThis.StarportMobileOffline?.revoked) toast(error.message);
   } finally {
     sendingMessage = false;
@@ -223,8 +229,10 @@ async function sendGuidance(text, metadata = {}) {
   if (!metadata.replyTo) {
     const targetProv = currentProvider();
     if (targetProv?.retired) throw new Error(t(targetProv.statusLabel));
+    if (targetProv && !targetProv.installed &&
+        globalThis.StarportSetup?.recover(targetProv)) return;
     if (targetProv && !targetProv.installed) {
-      throw new Error(t('尚未找到 {name}，请在连接与数据中配置程序。', { name: targetProv.name }));
+      throw new Error(t('尚未找到 {name}，请在AI接入中配置程序。', { name: targetProv.name }));
     }
   }
   const key = draftKey();
@@ -313,6 +321,7 @@ function snapshotChatTarget(chatId) {
   if (comp && Array.isArray(comp.gears) && !comp.gears.length) throw new Error(t('请选择模型'));
   const companion = comp && (comp.provider === provider || gear) ? { id: comp.id, name: comp.name,
     ...(gear ? { gearId: gear.id, gearName: gear.name } : {}) } : null;
+  if (gear && (!gear.model?.trim() || provider === 'deepseek' && !gear.service?.trim())) throw new Error(t('请选择模型'));
   if (gear) {
     options.model = gear.model || '';
     options.effort = gear.effort || '';

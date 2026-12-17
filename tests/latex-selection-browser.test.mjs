@@ -191,6 +191,22 @@ function editorApi() {
   return mock;
 }
 
+test('TeX autosave waits for committed IME text', { skip: !existsSync(chromium), timeout: 30000 }, async t => {
+  const mock = editorApi();
+  const { evaluate, load, call } = await openEditor(t, { route: mock.route, fullPage: true });
+  await load(1);
+  await until(() => mock.watchCount && evaluate('!!latexTest.state.file'), 'editor did not load');
+  await evaluate('latexTest.source.view.focus(); true');
+  const original = mock.disk.text;
+  await call('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 });
+  await until(() => evaluate('latexTest.source.view.compositionStarted && latexTest.state.dirty'), 'no preedit');
+  await delay(1400);
+  assert.equal(mock.disk.text, original);
+  await call('Input.insertText', { text: '你' });
+  await until(() => mock.disk.text.includes('你'), 'committed text not saved');
+  assert.equal(mock.disk.text.replace('你', ''), original);
+});
+
 test('manual compile drains saves and rebases, blocks conflicts and failed writes, and ignores a late watch', {
   skip: !existsSync(chromium), timeout: 60000
 }, async t => {

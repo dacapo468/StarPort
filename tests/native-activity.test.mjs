@@ -103,7 +103,7 @@ test('runner persists ordered native activity across reload and leaves unconfirm
     emit({type:'tool',id:'t',name:'Bash',status:'running',input:{command:'echo hi'}});
     emit({type:'activity',item:{id:'a',kind:'text',text:'Final',status:'complete'}});emit({type:'replace',text:'Final'});
   }});
-  const chat=store.newChat({provider:'claude',workspace:process.cwd()});await runner.start(chat.id,'hi');await runner.active.get(chat.id).done;
+  const chat=store.newChat({provider:'claude',workspace:process.cwd(),options:{claude:{model:'fixture-model'}}});await runner.start(chat.id,'hi');await runner.active.get(chat.id).done;
   const saved=store.messages(chat.id,{trace:true}).at(-1);assert.deepEqual(saved.details.activity.map(row=>row.id),['think','t','a']);assert.equal(saved.details.tools[0].status,'unknown');
   assert.equal(saved.details.activity[1].status,'unknown');assert.equal(saved.content,'Final');
   store.close();store=new Store(file);assert.deepEqual(store.messages(chat.id,{trace:true}).at(-1).details.activity,saved.details.activity);

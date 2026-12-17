@@ -592,7 +592,7 @@ test('the runner adds plugin context to a turn and tells the part whether the se
   runner.prompts.add(async info => { seen.push(info.resumed); return info.resumed ? '' : '插件上下文：主文件 main.tex\n'; });
   runner.prompts.add(() => { throw new Error('a broken part is left out'); });
   try {
-    const chat = store.newChat({ workspace: project({}) });
+    const chat = store.newChat({ workspace: project({}), options:{codex:{model:'fixture-model'}} });
     const turn = async text => { await runner.start(chat.id, text); await runner.active.get(chat.id)?.done; return calls.at(-1); };
     assert.match((await turn('one')).prompt, /插件上下文：主文件 main\.tex/);
     assert.doesNotMatch((await turn('two')).prompt, /插件上下文/);

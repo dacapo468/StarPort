@@ -50,9 +50,13 @@ globalThis.StarportComposer = (() => {
     if (changed) prompt.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  prompt.addEventListener('compositionstart', () => {
+  function beginComposition() {
     finishComposition(composition);
     composition = { key: draftKey(), updates: [] };
+  }
+  prompt.addEventListener('compositionstart', beginComposition);
+  prompt.addEventListener('beforeinput', event => {
+    if (event.isComposing && !composition) beginComposition();
   });
   function finishAfterInput() {
     const session = composition;

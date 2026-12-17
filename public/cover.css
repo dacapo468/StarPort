@@ -32,7 +32,7 @@
   max-width: none;
 }
 
-.theme-cover-open #welcome :is(.welcome-label, .provider-grid, .welcome-note, #welcome-profile-hint) {
+.theme-cover-open #welcome :is(.welcome-label, .provider-grid, .welcome-note, #welcome-profile-hint, #welcome-taskbar) {
   display: none;
 }
 

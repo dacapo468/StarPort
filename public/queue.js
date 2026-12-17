@@ -388,7 +388,7 @@ globalThis.StarportQueue=(()=>{
       const models=catalog?.models||[];
       const selectedModel=models.find(m=>m.id===target.model&&(!m.provider||m.provider===target.service));
       const modelOptions=[
-        el('option',{value:'',text:t('跟随工具默认')}),
+        el('option',{value:'',text: t('请选择模型'), disabled: true}),
         ...models.map(m=>el('option',{value:modelKey(m),text:m.label+(m.provider?' · '+m.provider:'')})),
         target.model&&!selectedModel?el('option',{value:'__saved__',text:target.model+' · '+t('当前设置')}):null,
         el('option',{value:'__custom__',text:t('手动输入模型 ID…')})
@@ -412,6 +412,12 @@ globalThis.StarportQueue=(()=>{
         const manual=el('input',{type:'text',class:'queue-target-select queue-model-input','aria-label':t('模型 ID'),value:target.model,disabled:locked});
         manual.oninput=()=>{target.model=manual.value.trim();};
         bar.append(manual);
+        if(target.provider==='deepseek'){
+          const channel=el('input',{type:'text',class:'queue-target-select','aria-label':t('模型服务'),
+            placeholder:t('模型服务'),value:target.service||'',disabled:locked});
+          channel.oninput=()=>{target.service=channel.value.trim();};
+          bar.append(channel);
+        }
       }
 
       const matchModel=m=>(m.id===target.model||m.resolvedModel===target.model)&&(!m.provider||m.provider===target.service);
@@ -540,10 +546,14 @@ globalThis.StarportQueue=(()=>{
         if(choices&&draft.target)item.append(renderTargetEditor(draft,choices,catalogs.get(row.id),{el,t,locked,draw,onError}));
         const input=el('textarea',{class:'queue-editor',rows:3,maxlength:100000,'aria-label':t('修改排队消息')});input.value=draft.text;input.disabled=locked;
         item.append(input);
-        input.addEventListener('compositionstart',()=>{
+        const beginComposition=()=>{
           const pending=composition?.pending;
           clearComposition();
           composition={input,rowId:row.id,pending};
+        };
+        input.addEventListener('compositionstart',beginComposition);
+        input.addEventListener('beforeinput',event=>{
+          if(event.isComposing&&composition?.input!==input)beginComposition();
         });
         const finishAfterInput=()=>{
           // The final input event may follow compositionend. Blur also covers a lost event.
@@ -662,11 +672,11 @@ globalThis.StarportQueue=(()=>{
           collab?collaborationSeats(seats,el):null,buttons
         ].filter(Boolean)));
         item.append(el('div',{class:'queue-preview-row'},[el('div',{class:'queue-content',text:row.content}),attachments].filter(Boolean)));
+        if(clipboard)button('复制',()=>copy(row.content,row.details?.attachments||[])).classList.add('queue-copy');
         button('修改',async()=>{
           busy.add(id);draw();try{const result=await action('begin-edit',row),updated=result.queue.find(item=>item.id===row.id);if(updated)drafts.set(id,{text:updated.content,original:updated.content,attachments:[...(updated.details?.attachments||[])],revision:updated.revision,target:choices?initialTarget(updated,choices):null});}
           catch(error){onError(error);}finally{busy.delete(id);draw();[...root.querySelectorAll('.queue-item')].find(item=>item.dataset.queueId===row.id)?.querySelector('textarea')?.focus();}
         });
-        if(clipboard)button('复制',()=>copy(row.content,row.details?.attachments||[])).classList.add('queue-copy');
         runActions.push({node:button('',null),row,locked,perform,buttons});
         button('删除',()=>perform('delete')).classList.toggle('queue-delete',true);
         if(row.state==='held'&&row.details?.seatSnapshotInvalid){

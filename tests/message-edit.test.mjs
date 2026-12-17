@@ -19,7 +19,7 @@ test('editing preflights the run and atomically replaces its suffix above the ol
   t.after(async()=>{gate.resolve();await hub.close();await rm(dir,{recursive:true,force:true,maxRetries:5});});
   const {store,runner,workflows}=hub;
   const project=store.workbench.create({name:'Edit',workspace:dir});
-  const chat=store.newChat({project_id:project.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex'});
+  const chat=store.newChat({project_id:project.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex',options:{codex:{model:'fixture-model'}}});
   const old=store.message(chat.id,'assistant','codex','kept');
   const attachment=await runner.attachments.upload({name:'note.txt',data:Buffer.from('file body').toString('base64')});
   const target=store.message(chat.id,'user','codex','discard original','complete',{attachments:[attachment]});
@@ -120,7 +120,7 @@ test('mounted workflow edits replace attachments and roll back if the run card c
   t.after(async()=>{gate.resolve();await hub.close();await rm(dir,{recursive:true,force:true,maxRetries:5});});
   const {store,runner,workflows}=hub;
   const chat=store.newChat({workspace:dir,provider:'codex'});
-  const partner=workflows.createCompanion({name:'Reviewer',provider:'codex'});
+  const partner=workflows.createCompanion({name:'Reviewer',provider:'codex',model:'fixture-model'});
   const workflow=workflows.createWorkflow({name:'Edit workflow',stages:[{name:'Review',positions:[{id:'review',name:'Review',task:'Review the request'}]}]});
   const mount=workflows.createMount(chat.id,{workflowId:workflow.id,trigger:{type:'manual'},assignments:{review:partner.id}});
   const upload=(name,body)=>runner.attachments.upload({name,data:Buffer.from(body).toString('base64')});

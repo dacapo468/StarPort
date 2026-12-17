@@ -26,7 +26,7 @@ test('every provider pushes a settled terminal packet for completion, failure an
     };
     const runner=new Runner(store,registry(),(type,data)=>events.push({type,data:structuredClone(data)}),{[provider]:fake});
     try{
-      const chat=store.newChat({provider,workspace:process.cwd()});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
+      const chat=store.newChat({provider,workspace:process.cwd(),options:{[provider]:{model:'fixture-model',...(provider==='deepseek'?{provider:'deepseek-account'}:{})}}});await runner.start(chat.id,'start');const run=runner.active.get(chat.id);
       if(status==='interrupted'){await new Promise(resolve=>setImmediate(resolve));await runner.stop(chat.id);}
       await run.done;
       const final=events.filter(e=>e.type==='message').at(-1)?.data;
@@ -42,7 +42,7 @@ test('late adapter events cannot change a saved terminal result or interfere wit
   const store=new Store(':memory:'),callbacks=[],release=deferred(),events=[];
   const runner=new Runner(store,registry(),(type,data)=>events.push({type,data:structuredClone(data)}),{codex:async({emit})=>{callbacks.push(emit);emit({type:'replace',text:'answer'});if(callbacks.length===2)await release.promise;}});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()});await runner.start(chat.id,'one');await runner.active.get(chat.id).done;const saved=store.lastAssistant(chat.id),count=events.length;
+    const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});await runner.start(chat.id,'one');await runner.active.get(chat.id).done;const saved=store.lastAssistant(chat.id),count=events.length;
     callbacks[0]({type:'tool',id:'late',status:'running'});assert.deepEqual(store.lastAssistant(chat.id),saved);assert.equal(events.length,count);
     await runner.start(chat.id,'two');await new Promise(resolve=>setImmediate(resolve));const newRun=runner.state(chat.id);
     callbacks[0]({type:'replace',text:'stale result'});assert.equal(runner.state(chat.id).id,newRun.id);assert.equal(runner.live(chat.id).message.content,'answer');release.resolve();await runner.active.get(chat.id).done;
@@ -54,7 +54,7 @@ test('lightweight live status bypasses provider probes and history, remains auth
   const verification={ok:true,date:'2026-10-11T18:28:04.901Z'};reg.verifications=()=>({antigravity:verification});
   const hub=createHub({port:0,dataDir:await mkdtemp(join(tmpdir(),'starport-live-')),registry:reg,implementations:{codex:async({emit})=>{emit({type:'tool',id:'tool',status:'running'});emit({type:'replace',text:'answer'});}}});
   const port=await hub.listen(),base='http://127.0.0.1:'+port,headers={'X-Hub-Token':hub.token};t.after(async()=>{gate.resolve();await hub.close();});
-  const chat=hub.store.newChat({provider:'codex',workspace:process.cwd()});hub.runner.messages=async()=>{historyReads++;throw Error('must not recover history');};
+  const chat=hub.store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});hub.runner.messages=async()=>{historyReads++;throw Error('must not recover history');};
   assert.equal((await fetch(base+'/api/live')).status,401);
   assert.equal((await fetch(base+'/api/live',{headers:{...headers,Origin:'https://evil.example'}})).status,403);
   assert.equal((await fetch(base+'/api/live?chatId=missing',{headers})).status,404);
@@ -71,7 +71,7 @@ test('full chat and app snapshots remain coherent when completion or chat creati
   reg.list=async()=>{listEntered.resolve();await listGate.promise;return [];};
   const hub=createHub({port:0,dataDir:await mkdtemp(join(tmpdir(),'starport-coherent-')),registry:reg,implementations:{codex:async({emit})=>{emit({type:'replace',text:'answer'});await finish.promise;}}});
   const port=await hub.listen(),base='http://127.0.0.1:'+port,headers={'X-Hub-Token':hub.token};t.after(async()=>{gate.resolve();finish.resolve();listGate.resolve();await hub.close();});
-  const chat=hub.store.newChat({provider:'codex',workspace:process.cwd()});await hub.runner.start(chat.id,'hello');const run=hub.runner.active.get(chat.id);
+  const chat=hub.store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});await hub.runner.start(chat.id,'hello');const run=hub.runner.active.get(chat.id);
   hub.runner.messages=async id=>{const old=hub.store.messages(id);entered.resolve();await gate.promise;return old;};
   const pending=fetch(base+'/api/chats/'+chat.id,{headers});await entered.promise;finish.resolve();await run.done;gate.resolve();
   const snapshot=await(await pending).json();assert.equal(snapshot.run,null);assert.equal(snapshot.messages.at(-1).status,'complete');assert.equal(snapshot.messages.at(-1).details.tools?.length||0,0);
@@ -250,7 +250,7 @@ test('a run card added below a running reply does not make that reply\'s own end
 test('live status reads back followed messages of its own chat only',async()=>{
   const store=new Store(':memory:'),runner=new Runner(store,registry(),()=>{},{});
   try{
-    const chat=store.newChat({provider:'codex',workspace:process.cwd()}),other=store.newChat({provider:'codex',workspace:process.cwd()});
+    const chat=store.newChat({provider:'codex',workspace:process.cwd()}),other=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});
     const card=store.message(chat.id,'assistant',null,'card','running',{liveRevision:1,workflowRun:{status:'running'}});
     store.message(chat.id,'assistant','codex','answer','complete',{});
     const foreign=store.message(other.id,'assistant',null,'elsewhere','running',{});
@@ -407,7 +407,7 @@ test('live packets carry triggering user messages and heal dropped start packets
   const store=new Store(':memory:'),events=[];
   const runner=new Runner(store,registry(),(type,data)=>events.push({type,data:structuredClone(data)}),{codex:async({emit})=>emit({type:'replace',text:'ok'})});
   t.after(async()=>{await runner.close();store.close();});
-  const row=store.newChat({provider:'codex',workspace:process.cwd()});
+  const row=store.newChat({provider:'codex',workspace:process.cwd(),options:{codex:{model:'fixture-model'}}});
   const started=await runner.start(row.id,'排队普通消息');
   await runner.active.get(row.id)?.done;
   const firstPush=events.find(e=>e.type==='message'&&e.data.message?.id===started.assistant.id)?.data;

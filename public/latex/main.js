@@ -442,7 +442,9 @@ function renderSave(note) {
 function scheduleSave() {
   state.dirty = true; renderSave();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => save(), 1000);
+  saveTimer = setTimeout(() => {
+    if (!source.view.compositionStarted) void save();
+  }, 1000);
 }
 async function save({ force = false, keepalive = false } = {}) {
   clearTimeout(saveTimer);
@@ -466,7 +468,7 @@ async function save({ force = false, keepalive = false } = {}) {
         if (error.status !== 409 || keepalive || ++rebases > 3) { toast(error.message); return; }
         if (!await changedOnDisk({ duringSave: true })) return;
       }
-    } while (pluginEnabled && state.dirty && !keepalive);
+    } while (pluginEnabled && state.dirty && !keepalive && !source.view.compositionStarted);
     if (state.auto && !manualBuild && !state.dirty) void compile();
   })().finally(() => { state.saving = null; renderSave(); });
   renderSave();
@@ -1075,6 +1077,10 @@ async function start() {
       onSave: compileManual,
       scrollbarLabel: t('源码'),
       onWorldSwitchTalk: inWorld ? focusWorldTalkFromTex : null,
+    });
+    // The final commit can equal the last preedit, with no further onChange.
+    source.view.contentDOM.addEventListener('compositionend', () => {
+      if (state.dirty) scheduleSave();
     });
   }
   if (state.visual) { await refreshContext(); source.setVisual(visual.extension); }

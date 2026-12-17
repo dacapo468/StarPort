@@ -122,7 +122,7 @@ test('custom ACP CRUD, request/restore, historical portability and store isolati
   const chat=await call('POST','/chats',{provider:first.id,workspace:dir,options:{[first.id]:{model:'bridge-large',effort:'high'}}},201);
   assert.equal(chat.options[first.id].permissionMode,'plan');
   const companion=hub.workflows.createCompanion({name:'Custom Partner',provider:first.id,gears:[
-    {id:'local',name:'Local',provider:first.id},{id:'extra',name:'Other',provider:second.id,model:'gpt-5.6'}
+    {id:'local',name:'Local',provider:first.id,model:'bridge-large'},{id:'extra',name:'Other',provider:second.id,model:'gpt-5.6'}
   ],gearVersion:2});
   assert.equal(companion.gears[1].provider,second.id);
   assert.ok(hub.workflows.state().deskFields[first.id].some(field=>field.key==='permissionMode'));

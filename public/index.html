@@ -151,6 +151,8 @@
   <script defer src="/desktop-fullscreen.js"></script>
   <script defer src="/world-dock.js"></script>
   <script defer src="/app-options.js"></script>
+  <link rel="stylesheet" href="/provider-setup.css">
+  <script defer src="/provider-setup.js"></script>
   <script defer src="/codex-session.js"></script>
   <script defer src="/app-messages.js"></script>
   <script defer src="/work-request.js"></script>
@@ -169,6 +171,7 @@
   <script defer src="/composer.js"></script>
   <script defer src="/permissions.js"></script>
   <script defer src="/chat-transfer.js"></script>
+  <script defer src="/history-memory.js"></script>
   <script defer src="/imports.js"></script>
   <script defer src="/chat-actions.js"></script>
   <script defer src="/sidebar-order.js"></script>
@@ -416,6 +419,20 @@
       <div id="welcome-providers" role="group" aria-label="对话伙伴" data-i18n-aria-label="对话伙伴"></div>
       <div id="welcome-profile-hint" hidden>
         <button id="welcome-profile-hint-btn" type="button" aria-haspopup="dialog" data-i18n="设置你的称呼">设置你的称呼</button>
+      </div>
+      <div id="welcome-taskbar" hidden>
+        <button id="welcome-taskbar-pin" type="button" hidden>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m9 2 5 5-2.5.5-2 2 .5 2.5-6-6 2.5.5 2-2L9 2ZM7 9l-4 4"/>
+          </svg>
+          <span data-i18n="固定到任务栏">固定到任务栏</span>
+        </button>
+        <span id="welcome-taskbar-manual" data-i18n="在开始菜单搜索 Starport，右键选择「固定到任务栏」。" hidden>在开始菜单搜索 Starport，右键选择「固定到任务栏」。</span>
+        <button id="welcome-taskbar-dismiss" type="button" title="关闭任务栏提示" aria-label="关闭任务栏提示" data-i18n-title="关闭任务栏提示" data-i18n-aria-label="关闭任务栏提示">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="m5 5 6 6m0-6-6 6"/>
+          </svg>
+        </button>
       </div>
     </section>
 
@@ -821,8 +838,8 @@
         <b class="i18n-text" data-i18n="模型与工具">模型与工具</b>
       </button>
       <button type="button" role="tab" id="settings-tab-connections" data-settings-tab="connections" aria-controls="settings-connections" aria-selected="false" tabindex="-1">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>
-        <b class="i18n-text" data-i18n="连接与数据">连接与数据</b>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>
+        <b class="i18n-text" data-i18n="AI接入">AI接入</b>
       </button>
     </div>
     <div class="dialog-body settings-panels">
@@ -881,6 +898,18 @@
             <button id="runtime-force-restart-btn" type="button" class="danger-button">强制重启</button>
           </div>
         </div>
+        <div class="data-actions">
+          <h3><b class="i18n-text" data-i18n="数据备份与恢复">数据备份与恢复</b></h3>
+          <p class="muted"><b class="i18n-text" data-i18n="备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。">备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。</b></p>
+          <button id="export-all" class="secondary-button"><b class="i18n-text" data-i18n="导出全部记录">导出全部记录</b></button>
+          <button id="import-all" class="secondary-button"><b class="i18n-text" data-i18n="导入备份">导入备份</b></button>
+          <input id="import-file" type="file" accept="application/json,.json" hidden>
+        </div>
+        <details class="about">
+          <summary><b class="i18n-text" data-i18n="关于星港">关于星港</b></summary>
+          <p><b class="i18n-text" data-i18n="Starport 0.2 · 前端和对话数据独立运行。">Starport 0.2 · 前端和对话数据独立运行。</b></p>
+          <p><b class="i18n-text" data-i18n="复用">复用</b> <a href="https://github.com/Misaka16384/magi" target="_blank" rel="noreferrer">MAGI 2.8.0</a> <b class="i18n-text" data-i18n="的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。">的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。</b></p>
+        </details>
       </section>
       <section id="settings-notifications" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-notifications" hidden>
         <div class="settings-row">
@@ -1002,18 +1031,6 @@
           <button id="server-hosting-settings" type="button" class="secondary-button"><b class="i18n-text" data-i18n="本机服务器">本机服务器</b></button>
           <button id="group-account-settings" type="button" class="secondary-button"><b class="i18n-text" data-i18n="群聊连接设置">群聊连接设置</b></button>
         </div>
-        <div class="data-actions">
-          <h3><b class="i18n-text" data-i18n="自己的记录，自己保存">自己的记录，自己保存</b></h3>
-          <p class="muted"><b class="i18n-text" data-i18n="备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。">备份包含项目与对话，不包含登录凭据。导入会添加副本，不覆盖现有记录。</b></p>
-          <button id="export-all" class="secondary-button"><b class="i18n-text" data-i18n="导出全部记录">导出全部记录</b></button>
-          <button id="import-all" class="secondary-button"><b class="i18n-text" data-i18n="导入备份">导入备份</b></button>
-          <input id="import-file" type="file" accept="application/json,.json" hidden>
-        </div>
-        <details class="about">
-          <summary><b class="i18n-text" data-i18n="关于这个工作台">关于这个工作台</b></summary>
-          <p><b class="i18n-text" data-i18n="Starport 0.2 · 前端和对话数据独立运行。">Starport 0.2 · 前端和对话数据独立运行。</b></p>
-          <p><b class="i18n-text" data-i18n="复用">复用</b> <a href="https://github.com/Misaka16384/magi" target="_blank" rel="noreferrer">MAGI 2.8.0</a> <b class="i18n-text" data-i18n="的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。">的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。</b></p>
-        </details>
       </section>
     </div>
   </div>

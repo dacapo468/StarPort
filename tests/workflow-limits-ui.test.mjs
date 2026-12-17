@@ -93,8 +93,8 @@ test('temporary mentions describe parallel delivery in English even with legacy 
 test('multi-companion settings persist preset IDs, an empty list, and future-inclusive permission', async () => {
   const settings = { stepLimitEnabled: false, stepMinutes: 30, companionCallAllowlist: null };
   const companions = [
-    { id: 'comp_gpt', name: 'ChatGPT', gears: [{ id: 'g1', name: 'Sol' }, { id: 'g2', name: 'Astra' }] },
-    { id: 'comp_claude', name: 'Claude', gears: [{ id: 'same-id', name: 'Opus' }] },
+    { id: 'comp_gpt', name: 'ChatGPT', gears: [{ id: 'g1', name: 'Sol', model: 'fixture-model' }, { id: 'g2', name: 'Astra', model: 'fixture-model' }] },
+    { id: 'comp_claude', name: 'Claude', gears: [{ id: 'same-id', name: 'Opus', model: 'fixture-model' }] },
     { id: 'comp_empty', name: 'No presets', gears: [] }
   ];
   const f = ui(settings, 'zh', { companions });
@@ -134,7 +134,7 @@ test('multi-companion settings persist preset IDs, an empty list, and future-inc
   all().find(node => node.textContent === '全部不选').onclick();
   assert.deepEqual((await submit()).companionCallAllowlist, {});
 
-  companions[0].gears.push({ id: 'g3', name: 'New preset' });
+  companions[0].gears.push({ id: 'g3', name: 'New preset', model: 'fixture-model' });
   await render();
   assert.equal(gear('New preset').checked, false);
   assert.equal(partner('Claude').checked, false);
@@ -142,7 +142,7 @@ test('multi-companion settings persist preset IDs, an empty list, and future-inc
   allowAll.checked = true;
   allowAll.onchange();
   assert.equal((await submit()).companionCallAllowlist, null);
-  companions[0].gears.push({ id: 'g4', name: 'Another preset' });
+  companions[0].gears.push({ id: 'g4', name: 'Another preset', model: 'fixture-model' });
   await render();
   assert.equal(gear('Another preset').checked, true);
 });

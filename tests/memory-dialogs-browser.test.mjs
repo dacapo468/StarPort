@@ -11,6 +11,7 @@ import { PROVIDERS } from '../src/providers.mjs';
 import { createHub } from '../src/server.mjs';
 import { Store } from '../src/storage.mjs';
 import { MemorySync } from '../src/memory-sync.mjs';
+import { fixtureHistoryConnect } from './fixtures/history.mjs';
 
 const edge = process.env.STARPORT_TEST_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const screenshots = process.env.STARPORT_MEMORY_SCREENSHOTS;
@@ -25,12 +26,13 @@ async function until(check, message) {
   assert.fail(message);
 }
 
-async function openWorkbench(t,{projectName='Dialog fixture'}={}) {
+async function openWorkbench(t,{projectName='Dialog fixture', historyConnect, implementations}={}) {
   const dir = await mkdtemp(join(tmpdir(), 'starport-memory-dialogs-'));
   const hub = createHub({
-    dataDir: join(dir, 'data'), port: 0, mobilePort: 0,
+    dataDir: join(dir, 'data'), port: 0, mobilePort: 0, historyConnect, implementations,
     registry: { list: async () => [{ ...PROVIDERS.codex, installed: true }],
-      resolve: () => null, probe: async () => ({ loggedIn: true }), record() {} }
+      resolve: () => historyConnect ? {command: process.execPath, prefixArgs: []} : null,
+      probe: async () => ({ loggedIn: true }), models: async () => ({ models: [] }), record() {} }
   });
   let child, exited, socket;
   t.after(async () => {
@@ -120,6 +122,67 @@ async function openWorkbench(t,{projectName='Dialog fixture'}={}) {
   }
   return { call, contexts, evaluate, click, tap, wait, viewport, screenshot, escape, hub, project, chat, source, dir };
 }
+
+test('opt-in extraction on import and a second scan use the same checkpoint', browserOptions, async t => {
+  const evidence = '本项目采样结果统一用秒记录';
+  const historyConnect = async () => {
+    const rpc = await fixtureHistoryConnect()();
+    return { ...rpc, async request(method, params) {
+      const result = await rpc.request(method, params);
+      if (method === 'thread/turns/list' && !params.cursor)
+        result.data[0].items[0].content = [{ type: 'text', text: evidence }];
+      return result;
+    }};
+  };
+  const prompts = [];
+  const implementations = { async codex({ prompt, emit }) {
+    prompts.push(prompt);
+    const text = JSON.stringify([{ scope:'project', kind:'knowledge', title:'采样单位', content:evidence, evidence }]);
+    emit({type:'replace', text});
+    emit({type:'final-answer', text});
+  }};
+  const { evaluate, click, tap, wait, hub, viewport, escape, screenshot } = await openWorkbench(t, {historyConnect, implementations});
+  await click('#import-conversations');
+  await wait("!!$('.history-row input')");
+  assert.equal(await evaluate("$('#history-auto-scan').checked"), false);
+  await click('.history-row input');
+  await click('#history-auto-scan');
+  await wait("!$('.history-memory .scan-settings button').disabled");
+  await tap('#history-dialog .dialog-footer .primary-button');
+  await wait("$('.scan-progress').innerText.includes('新增候选 1')");
+  assert.equal(hub.store.memory.list({view:'candidate'}).total, 1);
+  await evaluate("(() => { const review=$('.scan-progress select'); review.selectedIndex=1; review.dispatchEvent(new Event('change')); })()");
+  await wait("$('#memory-dialog').open && !!$('#memory-dialog .memory-source blockquote')");
+  assert.equal(await evaluate("$('#memory-dialog .memory-source blockquote').textContent"), evidence);
+  await escape();
+  await wait("!$('#memory-dialog').open");
+  await click('#import-conversations');
+  await wait("!!$('.history-row input')");
+  await click('#history-scan-open');
+  await wait("!!$('.scan-list input')");
+  await wait("!$('#history-scan-dialog .scan-settings button').disabled");
+  assert.equal(await evaluate("$('#history-scan-start').disabled"), true);
+  await click('.scan-filters input');
+  await screenshot('history-scan');
+  assert.equal(await evaluate("$('.scan-list input').checked"), true);
+  await tap('#history-scan-start');
+  await wait("$('.scan-progress').innerText.includes('跳过 1')");
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0], /Second page answer|missing\.png/);
+  await escape();
+  await wait("!$('#history-scan-dialog')");
+  await escape();
+  await wait("!$('#history-dialog').open");
+  await evaluate("applyLanguage('en')");
+  await viewport(390,760);
+  await click('#import-conversations');
+  await wait("!!$('.history-row input')");
+  await click('#history-scan-open');
+  await wait("!!$('.scan-list input')");
+  await screenshot('history-scan-en');
+  assert.equal(await evaluate("$('#history-scan-start').textContent"), 'Start scan');
+  assert.ok(await evaluate("$('#history-scan-dialog .history-body').scrollWidth <= $('#history-scan-dialog .history-body').clientWidth + 1"));
+});
 
 const memory = '#settings-dialog';
 const projectMemory = '#memory-dialog';

@@ -112,7 +112,7 @@ test('Edge verifies gear names, global permissions, background quota and ACP con
   const openGear = () => evaluate('StarportAgentsRoom.openGearDialog({id:"fixture",name:"Gemini",provider:"antigravity",gears:[]})');
   await evaluate('StarportTheme.set("sea")');
   await openGear();
-  const gearUsage = dialog+' .companion-gear-connection button:last-child';
+  const gearUsage = dialog+' .companion-gear-connection > button:last-child';
   const gearProvider = dialog+' select:has(option[value="grok"])';
   await choose(gearProvider,'grok');
   assert.ok(await evaluate(hidden(gearUsage)));
@@ -121,7 +121,7 @@ test('Edge verifies gear names, global permissions, background quota and ACP con
   const model=dialog+' select[aria-label="模型"]';
   await wait(has(model+' option[value="gemini-fixture"]'));
   assert.equal(await evaluate('document.activeElement.tagName'),'SELECT');
-  assert.equal(await evaluate('document.querySelector('+q(dialog+' input[name=gearName]')+').value'),'Antigravity');
+  assert.equal(await evaluate('document.querySelector('+q(dialog+' input[name=gearName]')+').value'),'');
   await choose(model,'gemini-fixture');
   assert.ok(await evaluate('(()=>{const d=$(".gear-settings-dialog"), name=d.querySelector("[name=gearName]");return name.value==="gemini-fixture" && d.querySelector(".companion-gear-fields").getBoundingClientRect().bottom<name.getBoundingClientRect().top && !d.textContent.includes("复制为新档位") && !d.querySelector(".gear-dialog-permissions");})()'));
   await shot('01-gear');
@@ -133,7 +133,7 @@ test('Edge verifies gear names, global permissions, background quota and ACP con
   assert.equal(await evaluate('$("#agent-desk-dialog").open'),false);
   await evaluate('StarportAgentsRoom.openCompanionConfig(null,{defaultProvider:"grok",initialTab:"gears"})');
   const config = '#agent-desk-dialog.companion-settings-dialog';
-  const configUsage = config+' .companion-gear-connection button:first-child';
+  const configUsage = config+' .companion-gear-connection > button:first-child';
   const configProvider = config+' select:has(option[value="grok"])';
   assert.ok(await evaluate(hidden(configUsage)));
   await choose(configProvider,'antigravity');

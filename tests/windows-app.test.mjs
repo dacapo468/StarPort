@@ -27,7 +27,7 @@ after(async () => {
 function buildTestWindowsApp() {
   return testBuild ??= (async () => {
     const dir = testBuildDir = await mkdtemp(join(tmpdir(), 'starport-windows-test-build-'));
-    for (const file of ['scripts/windows/StarPort.cs', 'scripts/windows/DesktopSession.cs', 'scripts/windows/chrome.js',
+    for (const file of ['scripts/windows/StarPort.cs', 'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'scripts/windows/chrome.js',
       'public/assets/starport-desktop-azure.ico', 'public/i18n.js']) {
       const copy = join(dir, file);
       await mkdir(dirname(copy), { recursive: true });
@@ -92,6 +92,70 @@ test('Windows uses the isolated Edge app window when native startup fails', asyn
   }
 });
 
+test('Windows reports the browser fallback only after native startup fails', async t => {
+  let calls = 0;
+  const failed = await fixture(t, 'init-error');
+  assert.equal(await openWindowsWindow(url, { ...failed.options, readyTimeout: 100, onFallback: () => calls++ }), true);
+  assert.equal(calls, 1);
+  const ready = await fixture(t, 'ready');
+  assert.equal(await openWindowsWindow(url, { ...ready.options, onFallback: () => calls++ }), true);
+  assert.equal(calls, 1);
+  assert.deepEqual(ready.launched.map(entry => entry.command), [nativeApp]);
+});
+
+test('installed browser fallback uses the fixed marker and concise notice', async () => {
+  const launch = await readFile(new URL('../scripts/launch.mjs', import.meta.url), 'utf8');
+  const host = await readFile(new URL('../scripts/windows/StarPort.cs', import.meta.url), 'utf8');
+  assert.match(launch, /onFallback:\s*release\s*\?\s*\(\)\s*=>\s*console\.warn\('\[STARPORT_BROWSER_FALLBACK\]/);
+  assert.match(host, /FallbackMarker = "\[STARPORT_BROWSER_FALLBACK\]"/);
+  assert.match(host, /MessageBox\.Show\(Runtime\.FallbackNotice, "Starport", MessageBoxButtons\.OK, MessageBoxIcon\.Information\)/);
+});
+
+test('compiled Windows host scans standard WebView2 roots and orders numeric versions', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-webview-roots-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const script = join(dir, 'verify.ps1');
+  await writeFile(script, `param($Exe, $Dir)
+$ErrorActionPreference = 'Stop'
+$assembly = [Reflection.Assembly]::LoadFrom($Exe)
+$runtime = $assembly.GetType('Runtime')
+$static = [Reflection.BindingFlags]'Static, NonPublic'
+$find = $runtime.GetMethod('CandidateLibraries', $static)
+function New-TestRuntime([string]$Root, [string]$Version, [string]$Arch = 'x64', [bool]$Exe = $true, [bool]$Dll = $true) {
+  $base = Join-Path $Root $Version
+  $dir = Join-Path $base "EBWebView\\$Arch"
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  if ($Exe) { New-Item -ItemType File -Path (Join-Path $base 'msedgewebview2.exe') -Force | Out-Null }
+  if ($Dll) { New-Item -ItemType File -Path (Join-Path $dir 'EmbeddedBrowserWebView.dll') -Force | Out-Null }
+}
+$rootA = Join-Path $Dir 'a'
+$rootB = Join-Path $Dir 'b'
+$missing = Join-Path $Dir 'missing'
+foreach ($v in @('158.0.4370.61','159.0.4402.9','159.0.4402.55','99.0.0.1','100.0.0.1','9.0.0.9','9.0.0.10','latest','1.2.3')) { New-TestRuntime $rootA $v }
+New-TestRuntime $rootA '160.0.0.1' -Exe $false
+New-TestRuntime $rootA '161.0.0.1' -Dll $false
+New-TestRuntime $rootA '162.0.0.1' -Arch 'x86'
+New-Item -ItemType Directory -Path (Join-Path $rootA '163.0.0.1') -Force | Out-Null
+New-Item -ItemType File -Path (Join-Path $rootA '164.0.0.1') -Force | Out-Null
+New-TestRuntime $rootB '159.0.4402.60'
+$compileRoots = [string[]]@($rootA, $rootB, $missing, 'relative')
+$invokeArgs = [object[]]@('x64', $null)
+$invokeArgs[1] = $compileRoots
+$actual = @($find.Invoke($null, $invokeArgs))
+$versions = @($actual | ForEach-Object { $_.Split([IO.Path]::DirectorySeparatorChar)[-4] })
+$expected = '159.0.4402.60,159.0.4402.55,159.0.4402.9,158.0.4370.61,100.0.0.1,99.0.0.1,9.0.0.10,9.0.0.9'
+if (($versions -join ',') -ne $expected) { throw "Unexpected runtime order: $versions" }
+$marker = $runtime.GetField('FallbackMarker', $static).GetValue($null)
+if ($marker -cne '[STARPORT_BROWSER_FALLBACK]') { throw "Unexpected marker: $marker" }
+$notice = $runtime.GetField('FallbackNotice', $static).GetValue($null)
+if ($notice.Contains('STARPORT_BROWSER_FALLBACK') -or -not $notice.Contains('WebView2')) { throw "Unexpected notice: $notice" }
+`);
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+    await buildTestWindowsApp(), dir], { windowsHide: true, timeout: 20000, stdio: 'pipe' });
+});
+
 test('Windows opens a framed window by default, including the Edge fallback', async t => {
   for (const mode of ['ready', 'init-error']) {
     const { launched, options } = await fixture(t, mode);
@@ -133,6 +197,52 @@ test('installed launchers stage distinct desktop artifacts without replacing a r
   assert.equal(await readFile(second, 'utf8'), 'second binary');
 });
 
+test('compiled taskbar integration limits access to registered installations and the main workbench', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'starport-taskbar-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'StarPort.exe'), 'stable launcher');
+  await writeFile(join(root, 'starport-release.json'), '{}');
+  const script = join(root, 'verify.ps1');
+  await writeFile(script, `param($Exe, $Root)
+$ErrorActionPreference = 'Stop'
+$assembly = [Reflection.Assembly]::LoadFrom($Exe)
+$static = [Reflection.BindingFlags]'Static, NonPublic'
+$instance = [Reflection.BindingFlags]'Instance, NonPublic'
+$taskbar = $assembly.GetType('TaskbarPin')
+$identity = $taskbar.GetField('AppId', $static).GetRawConstantValue()
+if ($identity -cne 'StarPort.Desktop') { throw "Unexpected taskbar AppID: $identity" }
+$isInstalled = $taskbar.GetMethod('IsRegisteredInstall', $static)
+if (-not $isInstalled.Invoke($null, @($Root, ($Root + '\\')))) { throw 'Registered install rejected' }
+foreach ($other in @($null, ($Root + '-other'))) {
+  if ($isInstalled.Invoke($null, @($Root, $other))) { throw 'Unregistered install accepted' }
+}
+$options = $assembly.GetType('Options')
+$parse = $options.GetMethod('Parse', $static)
+$argsForApp = [string[]]@('--url','http://127.0.0.1:40123/', '--desktop-root', $Root, '--desktop-node', $Exe)
+$hostOptions = $parse.Invoke($null, (,$argsForApp))
+$canUseTaskbar = $options.GetMethod('IsTaskbarPage', $instance)
+$isInstalled = $options.GetField('InstalledTaskbarIdentity', $instance)
+$workbench = [uri]'http://127.0.0.1:40123/'
+if ($canUseTaskbar.Invoke($hostOptions, @($workbench))) { throw 'Development host accepted' }
+$isInstalled.SetValue($hostOptions, $true)
+if (-not $canUseTaskbar.Invoke($hostOptions, @($workbench))) { throw 'Installed welcome page rejected' }
+foreach ($url in @('http://localhost:40123/', 'http://127.0.0.1:40124/', 'http://127.0.0.1:40123/world/',
+    'http://127.0.0.1:40123/latex/', 'http://127.0.0.1:40123/?other', 'https://example.com/')) {
+  if ($canUseTaskbar.Invoke($hostOptions, @([uri]$url))) { throw "Untrusted page accepted: $url" }
+}
+if ($taskbar.GetMethod('DesktopSupported', $static).Invoke($null, @())) {
+  $api = [Type]::GetType('Windows.UI.Shell.TaskbarManager, Windows.UI.Shell, ContentType=WindowsRuntime', $true)
+  $manager = $api.GetMethod('GetDefault').Invoke($null, @())
+  $pinned = $taskbar.GetMethod('InvokeAsync', $static).Invoke($null, @($api, $manager, 'IsCurrentAppPinnedAsync'))
+  if (-not $pinned.Wait(5000) -or ($pinned.Result -isnot [bool])) { throw 'WinRT status query failed' }
+}
+`);
+  execFileSync('powershell.exe', ['-NoProfile', '-MTA', '-ExecutionPolicy', 'Bypass', '-File', script,
+    await buildTestWindowsApp(), root], { windowsHide: true, timeout: 20000, stdio: 'pipe' });
+});
+
 test('compiled Windows host isolates, validates and merges per-origin zoom', { skip: process.platform !== 'win32' }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'starport-zoom-unit-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -162,6 +272,11 @@ Check-Key 'https://external.example/' $null
 Check-Key 'about:blank' $null
 Check-Key 'blob:https://groups.example/123' $null
 $type = $assembly.GetType('ZoomStore')
+$fit = $type.GetMethod('Fit', $static)
+foreach ($case in @(@(1804,1029,96,1.60), @(3608,2058,192,1.60), @(1804,1029,144,1.05),
+    @(1024,600,96,1.0), @(3608,2058,96,1.75))) {
+  if ($fit.Invoke($null, @($case[0],$case[1],$case[2])) -ne $case[3]) { throw "Unexpected initial zoom for $case" }
+}
 $step = $type.GetMethod('Step', $static)
 function Check-Step([double]$Current, [int]$Direction, [double]$Expected) {
   $actual = $step.Invoke($null, @($Current, $Direction))
@@ -208,6 +323,8 @@ Check-Factor $storeB $group 1.35
 Start-Sleep -Milliseconds 20
 $save.Invoke($storeB, @($group, [double]1.0))
 $flush.Invoke($storeA, $null)
+$type.GetField('InitialFactor', $internal).SetValue($storeA, [double]1.6)
+Check-Factor $storeA 'http://localhost:3210' 1.6
 Check-Factor $storeA $group 1
 Check-Factor $storeB $account 1.25
 `);

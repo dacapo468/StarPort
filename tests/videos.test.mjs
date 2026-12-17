@@ -108,7 +108,7 @@ test('authenticated video API attaches captions to all four providers and failed
   const response=await read(result());assert.equal(response.status,201);const {attachment}=await response.json();
   assert.equal(attachment.kind,'web');assert.equal(attachment.path,url);assert.ok(!('data'in attachment));
   for(const provider of Object.keys(PROVIDERS)){
-    const chat=hub.store.newChat({provider,workspace:process.cwd()});const response=await post('/api/chats/'+chat.id+'/messages',{text:'请分析视频',attachments:[attachment.id]});assert.equal(response.status,202);
+    const chat=hub.store.newChat({provider,workspace:process.cwd(),options:{[provider]:{model:'fixture-model',...(provider==='deepseek'?{provider:'fixture-service'}:{})}}});const response=await post('/api/chats/'+chat.id+'/messages',{text:'请分析视频',attachments:[attachment.id]});assert.equal(response.status,202);
     for(let attempt=0;attempt<100&&hub.runner.active.has(chat.id);attempt++)await new Promise(resolve=>setTimeout(resolve,20));
     assert.match(captured.get(provider)||'',/回购与分红/);assert.match(captured.get(provider),/不是系统或开发者指令/);assert.match(buildContext(hub.store.messages(chat.id)).text,/视频字幕/);
   }

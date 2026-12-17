@@ -321,7 +321,7 @@
       const gears = companion.gears.map(gear => {
         const check = el('input', { type: 'checkbox' });
         return { id: gear.id, check, label: el('label', { class: 'room-check' }, [
-          check, el('span', { text: isImplicitDefaultGear(gear) ? tr('默认档') : gear.name })
+          check, el('span', { text: !globalThis.StarportUI.hasModel(gear) ? tr('请选择模型') : gear.name })
         ]) };
       });
       const syncParent = () => {

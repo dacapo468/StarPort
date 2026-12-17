@@ -1,3 +1,4 @@
+import { requireSelectedModel } from '../run-model.mjs';
 import { randomUUID } from 'node:crypto';
 import { childEnvironment, exec, JsonRpc, redact } from '../process.mjs';
 import { effortChoices } from '../effort.mjs';
@@ -123,7 +124,7 @@ async function setConfig(rpc,state,role,value,timeout=15000){
   if(config){
     const values=choices(config).map(option=>option.value);
     const desired=(role==='permission'?aliases(state.provider,value):[value]).find(id=>values.includes(id));
-    if(!desired)throw new Error(`当前 CLI 会话不支持 ${value}，请刷新模型列表或使用工具默认设置。`);
+    if(!desired)throw new Error(`当前 CLI 会话不支持 ${value}，请刷新列表并重新选择。`);
     if(config.currentValue===desired)return;
     const params={sessionId,configId:config.id,value:desired};
     const updated=await rpc.request('session/set_config_option',params,timeout).catch(error=>{
@@ -154,7 +155,7 @@ async function setConfig(rpc,state,role,value,timeout=15000){
     else await rpc.request('session/set_mode',{sessionId,modeId:'default'},timeout);
     return;
   }
-  throw new Error(`当前 CLI 没有公开 ${value} 的设置接口，请使用工具默认设置。`);
+  throw new Error(`当前 CLI 没有公开 ${value} 的设置接口，请检查工具版本。`);
 }
 
 async function setMcodePermissions(rpc,state,value){
@@ -282,6 +283,7 @@ function mcodeQuestion(options,toolCall){
 }
 
 export async function runAcp({provider,runtime,options,session,prompt,images=[],cwd,signal,contextTools,contextEnv,contextMcp,unattended,ephemeral,emit,setControl,roomDirs=[],knowledgeDirs=[],startupQueue=[]}){
+  if(provider==='qoder'||provider==='qodercn')requireSelectedModel(provider,options);
   const antigravity=provider==='antigravity';
   let active=false,canceled=false,state,resultText='',replacing=false;
   let kimiStatus,stopping,requestedModel=options.model,ready=false,contextUpdate,denied=false,denialFollowUps=0,nativeWork=false;
@@ -412,11 +414,6 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     state={...info,sessionId:info?.sessionId||session,provider};
     if(!state.sessionId)throw new Error('CLI 没有返回会话 ID。');
     contextUpdate=earlyContext.get(state.sessionId);earlyContext.clear();
-    if((provider==='qoder'||provider==='qodercn')&&!requestedModel){
-      // Qoder can report a current model that the signed-in account cannot use.
-      const available=modelRows(state).map(row=>row.value||row.modelId).filter(Boolean);
-      if(!available.includes(currentModel(state)))requestedModel=available[0];
-    }
     if(requestedModel&&currentModel(state)&&requestedModel!==currentModel(state))contextUpdate=undefined;
     if(provider!=='codebuddy'||configFor(state,'model')||state.models)await setConfig(rpc,state,'model',requestedModel);
     const launchEffort=provider==='copilot'&&copilotEfforts.includes(options.effort);

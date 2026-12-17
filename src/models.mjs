@@ -1,16 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { connectCodex } from './adapters/codex.mjs';
 import { temporaryAntigravityStartup } from './adapters/antigravity-startup.mjs';
 import { exec, childEnvironment } from './process.mjs';
 import { claudeModels } from './claude-models.mjs';
 import { effortChoices } from './effort.mjs';
-import { isDeepseekDesktop, deepseekDesktopMetadata } from './deepseek-desktop.mjs';
+import { isDeepseekDesktop, deepseekDesktopMetadata, deepseekCliMetadata } from './deepseek-desktop.mjs';
 import { ollamaHost, ollamaModels } from './adapters/ollama.mjs';
 import { isAcpProviderId } from './provider-ids.mjs';
 import { acpModels } from './adapters/acp.mjs';
-import { realFile } from './cli-identity.mjs';
 import { zcodeModels } from './adapters/zcode.mjs';
 
 export function parseAntigravityModels(stdout) {
@@ -57,29 +55,6 @@ export async function codexModels(runtime,cwd,{wait=delay,connect=connectCodex}=
   }
 }
 
-export function deepseekConfiguredModels(settings={},bundled=[]) {
-  const models=[],add=(m,provider)=>{if(typeof m?.id==='string')models.push({id:m.id,label:m.name||m.id,provider});};
-  for(const model of settings['llm-deepseek']?.models??bundled)add(model,'deepseek-official');
-  for(const [provider,config] of Object.entries(settings['llm-pi-ai']?.providers||{}))
-    for(const model of config.models||[])add(model,provider);
-  const saved=settings['agent-default-model'];
-  if(saved?.model&&saved?.provider&&!models.some(m=>m.id===saved.model&&m.provider===saved.provider))add({id:saved.model},saved.provider);
-  return models;
-}
-
-const deepseekMetadataScript=fileURLToPath(new URL('../scripts/deepseek-cli-metadata.mjs',import.meta.url));
-
-export async function deepseekCliMetadata(runtime,cwd){
-  const entry=realFile(runtime.command);
-  const script=runtime.prefixArgs.find(arg=>/\.[cm]?js$/i.test(arg))||
-    (/\.[cm]?js$/i.test(entry)?entry:null);
-  if(!script)return {models:[],source:'manual',selection:{}};
-  const result=await exec(process.execPath,[deepseekMetadataScript,script],{
-    cwd,env:childEnvironment(runtime.env),timeout:15000,maxBuffer:2*1024*1024,windowsHide:true
-  });
-  return JSON.parse(result.stdout);
-}
-
 export async function antigravityModels(runtime,cwd,{run=exec,wait=delay}={}) {
   const delays=[800,2000];
   for(let attempt=0;;attempt++){
@@ -106,8 +81,7 @@ export async function loadModels(id,runtime,cwd,root) {
   if(id==='codex')return codexModels(runtime,cwd);
   if(id==='antigravity')return antigravityModels(runtime,cwd);
   if(id==='deepseek'){
-    const {selection,...catalog}=await (isDeepseekDesktop(runtime)?deepseekDesktopMetadata(runtime,cwd):deepseekCliMetadata(runtime,cwd));
-    return catalog;
+    return isDeepseekDesktop(runtime)?deepseekDesktopMetadata(runtime,cwd):deepseekCliMetadata(runtime,cwd);
   }
   if(id==='zcode')return zcodeModels(runtime,cwd);
   if(isAcpProviderId(id))return acpModels(id,runtime,cwd);
@@ -130,7 +104,8 @@ export class ModelCatalog {
   recordKnown(id,identity,cwd,result){
     if(!result||['unavailable','aliases'].includes(result.source))return;
     const rows=[...(result.models||[]),...(result.hiddenModels||[])].filter(model=>
-      model?.effort||(id==='codex'&&Array.isArray(model?.serviceTiers)));
+      model?.effort||(id==='deepseek'&&Number.isSafeInteger(model?.contextWindow)&&model.contextWindow>0)||
+      (id==='codex'&&Array.isArray(model?.serviceTiers)));
     const key=JSON.stringify([id,identity,cwd]);
     this.known.delete(key);
     if(!rows.length&&!result.effort)return;

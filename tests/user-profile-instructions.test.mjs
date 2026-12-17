@@ -19,7 +19,7 @@ test('native turns receive a nickname only on change and preserve it across bare
     emit({ type: 'replace', text: '收到。' });
   } });
   t.after(async () => { await runner.close(); store.close(); rmSync(workspace, { force: true, recursive: true }); });
-  const chat = store.newChat({ workspace, provider: 'claude' });
+  const chat = store.newChat({ workspace, provider: 'claude', options: {claude:{model:'fixture-model'}} });
   const turn = async (metadata = {}) => {
     await runner.start(chat.id, '继续', [], metadata);
     for (let attempt = 0; attempt < 100 && runner.active.has(chat.id); attempt++) await delay(10);

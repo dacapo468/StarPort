@@ -31,7 +31,7 @@ test('Edge saves seats before sending and keeps each queue row and running card 
     });
     const {store,workflows}=hub;
     const records=workflows.collaborationStore;
-    const chat=store.newChat({title:'席位快照验收',workspace:folder,project_bound:true,world_visible:false});
+    const chat=store.newChat({options:{codex:{model:'fixture-model'}},title:'席位快照验收',workspace:folder,project_bound:true,world_visible:false});
     const people=['Claude','Sol','Gemini','DeepSeek','第三组名称很长的测试伙伴 Long Name'].map((name,index)=>{
       const person=workflows.createCompanion({name,provider:'codex',avatar:['C','S','G','D','T'][index],
         gearVersion:2,gears:[{id:'main',name:'Standard',model:'isolated-'+index}]},{id:'person'+index});
@@ -273,9 +273,9 @@ test('Edge retries a lost queue receipt on the original route after the collabor
       await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});
     });
     const {store,runner,workflows}=hub;
-    const chat=store.newChat({title:'重放测试',workspace:folder,project_bound:true,world_visible:false});
-    const reviewer=workflows.createCompanion({name:'Reviewer',provider:'codex'}).id;
-    const other=workflows.createCompanion({name:'Other',provider:'codex'}).id;
+    const chat=store.newChat({options:{codex:{model:'fixture-model'}},title:'重放测试',workspace:folder,project_bound:true,world_visible:false});
+    const reviewer=workflows.createCompanion({model:'fixture-model',name:'Reviewer',provider:'codex'}).id;
+    const other=workflows.createCompanion({model:'fixture-model',name:'Other',provider:'codex'}).id;
     workflows.setPersonalPresence(reviewer,true);
     const mount=workflows.saveCollabMount(chat.id,{collabId:'builtin_review',assignments:{reviewer_1:reviewer}});
     const q=JSON.stringify;
@@ -378,7 +378,7 @@ test('Edge retries a lost queue receipt on the original route after the collabor
     });
 
     await t.test('a hung seat save times out, rejects a late write, and leaves other chats free to send',async()=>{
-      const secondChat=store.newChat({title:'另一个对话',workspace:folder,project_bound:true,world_visible:false});
+      const secondChat=store.newChat({options:{codex:{model:'fixture-model'}},title:'另一个对话',workspace:folder,project_bound:true,world_visible:false});
       workflows.saveCollabMount(secondChat.id,{collabId:mount.collabId,assignments:{reviewer_1:reviewer}});
       const snapshots=process.env.STARPORT_SEAT_SCREENSHOTS;
       if(snapshots)await mkdir(snapshots,{recursive:true});
@@ -455,11 +455,11 @@ for(const mobile of [false,true])test(`Edge starts a new collaboration after ${m
       await rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:200});
     });
     const {workflows,store}=hub;
-    const chat=store.newChat({workspace:directory,title:'重试接收验收',project_bound:true,world_visible:false,provider:'codex'});
-    const reviewer=workflows.createCompanion({name:'Reviewer',provider:'codex'}).id;
+    const chat=store.newChat({options:{codex:{model:'fixture-model'}},workspace:directory,title:'重试接收验收',project_bound:true,world_visible:false,provider:'codex'});
+    const reviewer=workflows.createCompanion({model:'fixture-model',name:'Reviewer',provider:'codex'}).id;
     workflows.setPersonalPresence(reviewer,true);
     if(mobile){
-      const second=workflows.createCompanion({name:'Mobile Reviewer',provider:'codex'}).id;
+      const second=workflows.createCompanion({model:'fixture-model',name:'Mobile Reviewer',provider:'codex'}).id;
       workflows.setPersonalPresence(second,true);
     }
     const mount=workflows.saveCollabMount(chat.id,{collabId:'builtin_review',assignments:{reviewer_1:reviewer}});
@@ -601,10 +601,10 @@ test('Edge starts fresh after changing, continuing or cancelling a queue entry w
       await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});
     });
     const {store,runner,workflows}=hub;
-    const reviewer=workflows.createCompanion({name:'Reviewer',provider:'codex'}).id;
+    const reviewer=workflows.createCompanion({model:'fixture-model',name:'Reviewer',provider:'codex'}).id;
     workflows.setPersonalPresence(reviewer,true);
     const actions=['edit-auto','send-ready','send-held','refresh-seats','delete','cancel-edit','dispatch-push'];
-    const chats=actions.map(title=>store.newChat({title,workspace:folder,project_bound:true,world_visible:false}));
+    const chats=actions.map(title=>store.newChat({options:{codex:{model:'fixture-model'}},title,workspace:folder,project_bound:true,world_visible:false}));
     const mounts=chats.map(chat=>workflows.saveCollabMount(chat.id,{collabId:'builtin_review',assignments:{reviewer_1:reviewer}}));
     const port=await hub.listen();
     assert.notEqual(port,3210);

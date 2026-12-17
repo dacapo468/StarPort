@@ -41,7 +41,7 @@ else if(command==='auth'){
    emit({type:'delta',text:'OK'});
    return {exitCode:0,completed:true};
   }});
-  const chat=store.newChat({provider:'claude',workspace:f.workspace});
+  const chat=store.newChat({options:{claude:{model:'fixture-model'}},provider:'claude',workspace:f.workspace});
   await assert.rejects(runner.start(chat.id,'Before login'),/Claude Code 尚未登录/);
   assert.equal(started,0);
   assert.equal(store.messages(chat.id).length,0);

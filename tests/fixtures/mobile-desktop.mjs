@@ -42,7 +42,7 @@ export async function mobileFixture({ port = 0, interval = 120 } = {}) {
       emit({ type: 'final-answer', text: answer });
     } };
     const runner = new Runner(store, registry, () => {}, handlers);
-    const chat = store.newChat({ title, workspace, provider });
+    const chat = store.newChat({ title, workspace, provider, options: {[provider]:{model:'fixture-model',...(provider==='deepseek'?{provider:'fixture-service'}:{})}} });
     const hidden = store.newChat({ title: 'Outside', workspace: outside, provider });
     const desk = store.newChat({ title: 'Hidden desk', workspace, provider, options: { desk: { parentChatId: chat.id } } });
     store.message(chat.id, 'assistant', provider, 'Existing desktop conversation on ' + label);

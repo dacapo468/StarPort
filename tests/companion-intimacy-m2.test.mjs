@@ -444,7 +444,7 @@ async function serverFixture(t) {
     return result;
   };
   const room = hub.store.group('甲'), second = hub.store.group('乙');
-  const companion = hub.workflows.createCompanion({ name: '轨道伙伴', provider: 'codex', bondPack: customPack('gentle') });
+  const companion = hub.workflows.createCompanion({ name: '轨道伙伴', provider: 'codex', model: 'fixture', bondPack: customPack('gentle') });
   hub.workflows.addMember(room.id, companion.id); hub.workflows.addMember(second.id, companion.id);
   const id = companion.id, { intimacy, store } = hub;
   await api('/world/default-roster', 'POST', { companionId: id });
@@ -783,8 +783,9 @@ test('a stationary narrow-lane occupant stops an existing approach without overl
 test('queue SSE cancels a cross-room telegraph and older busy snapshots cannot clear it', async t => {
   const f = await serverFixture(t);
   const { hub } = f;
-  const chat = hub.store.newChat({ group_id: f.second.id, provider: 'codex', workspace: f.dataDir });
-  const other = hub.workflows.createCompanion({ name: '备用伙伴', provider: 'codex' });
+  const chat = hub.store.newChat({ group_id: f.second.id, provider: 'codex', workspace: f.dataDir,
+    options: { codex: { model: 'fixture' } } });
+  const other = hub.workflows.createCompanion({ name: '备用伙伴', provider: 'codex', model: 'fixture' });
   hub.workflows.addMember(f.second.id, other.id);
   const waiting = hub.runner.waiting.bind(hub.runner);
   hub.runner.waiting = id => id === chat.id || waiting(id);

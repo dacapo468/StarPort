@@ -34,7 +34,8 @@ test('Little Planet resolves desk attention IDs from older conversations to the 
   const base = 'http://127.0.0.1:' + await hub.listen();
   const a = hub.store.group('游玩客厅');
   const b = hub.store.group('共事客厅');
-  const newChat = options => hub.store.newChat({ provider: 'codex', workspace: dataDir, ...options });
+  const newChat = ({ options, ...fields }) => hub.store.newChat({ provider: 'codex', workspace: dataDir,
+    ...fields, options: { codex: { model: 'gpt-5.5' }, ...options } });
   const parent = newChat({ group_id: b.id, title: '正在共事的对话' });
   const desk = newChat({ title: '[工位] 主线', options: { desk: { parentChatId: parent.id, companionId: 'test-companion' } } });
   const direct = newChat({ title: '个人对话' });

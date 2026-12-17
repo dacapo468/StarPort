@@ -51,7 +51,7 @@ test('global memory shortcut, conversation avatars and links in isolated Edge', 
   const people = [
     { name: 'ChatGPT', avatarImage: 'chatgpt.png' },
     { name: 'Claude', avatarImage: 'claude.png' }
-  ].map((person, index) => workflows.createCompanion({ ...person, provider: 'codex', avatar: '✦' }, { id: 'layout_' + index }));
+  ].map((person, index) => workflows.createCompanion({model:'fixture-model', ...person, provider: 'codex', avatar: '✦' }, { id: 'layout_' + index }));
   store.message(source.id, 'user', 'codex', '请核对这段对话的头像、行高和链接。');
   store.message(source.id, 'user', 'codex', '长消息也要保持头像在气泡顶部。'.repeat(10));
   const reply = store.message(source.id, 'assistant', 'codex', [

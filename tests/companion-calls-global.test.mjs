@@ -43,8 +43,8 @@ test('standalone turns use the actual replying companion and apply a gear only t
   });
   t.after(async () => { await hub.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5 }); });
   const { store, runner, workflows } = hub;
-  const lead = workflows.createCompanion({ name: 'Claude', provider: 'claude' });
-  const second = workflows.createCompanion({ name: '第二位', provider: 'claude', callTargets: [] });
+  const lead = workflows.createCompanion({ name: 'Claude', provider: 'claude', model: 'lead-model' });
+  const second = workflows.createCompanion({ name: '第二位', provider: 'claude', model: 'second-model', callTargets: [] });
   const worker = workflows.createCompanion({
     name: 'ChatGPT', provider: 'codex', access: 'readonly', options: { permissionMode: 'read-only' }, gearVersion: 2,
     gears: [
@@ -180,9 +180,9 @@ test('startup drops populated legacy authorization tables and never copies their
   const dir = await mkdtemp(join(tmpdir(), 'starport-old-call-tables-'));
   const hubOptions = { port: 0, mobilePort: 0, dataDir: dir, registry };
   const old = createHub(hubOptions);
-  const a = old.workflows.createCompanion({ name: 'A', provider: 'codex' });
-  const b = old.workflows.createCompanion({ name: 'B', provider: 'codex' });
-  const c = old.workflows.createCompanion({ name: 'C', provider: 'codex' });
+  const a = old.workflows.createCompanion({ name: 'A', provider: 'codex', model: 'fixture' });
+  const b = old.workflows.createCompanion({ name: 'B', provider: 'codex', model: 'fixture' });
+  const c = old.workflows.createCompanion({ name: 'C', provider: 'codex', model: 'fixture' });
   const project = old.store.workbench.create({ name: '旧项目' });
   const room = old.store.group('旧房间');
   const chat = old.store.newChat({ title: '旧对话', project_id: project.id, project_bound: 1, workspace: dir });
@@ -211,9 +211,9 @@ test('legacy disabled setting and intersection of custom callers migrate once wi
   const dir = await mkdtemp(join(tmpdir(), 'starport-call-migration-'));
   const options = { port: 0, mobilePort: 0, dataDir: dir, registry };
   const old = createHub(options);
-  const a = old.workflows.createCompanion({name:'A',provider:'codex'});
-  const b = old.workflows.createCompanion({name:'B',provider:'codex'});
-  const c = old.workflows.createCompanion({name:'C',provider:'codex'});
+  const a = old.workflows.createCompanion({name:'A',provider:'codex',model:'fixture'});
+  const b = old.workflows.createCompanion({name:'B',provider:'codex',model:'fixture'});
+  const c = old.workflows.createCompanion({name:'C',provider:'codex',model:'fixture'});
   old.workflows.updateCompanion(a.id,{callTargets:[a.id,b.id]});
   old.workflows.updateCompanion(c.id,{callTargets:[b.id,c.id]});
   old.store.setSetting('workflows.settings',{companionCallsEnabled:false});
@@ -260,7 +260,7 @@ test('an excluded pinned gear cannot be used explicitly or by default, including
     workflows.rememberDirectGear('default',id,'blocked');
   }
   workflows.saveSettings({companionCallAllowlist:{worker:['allowed'],leaf:['allowed']}});
-  const chat=store.newChat({provider:'codex',workspace:dir});
+  const chat=store.newChat({provider:'codex',workspace:dir,options:{codex:{model:'root-model'}}});
   const started=await runner.start(chat.id,'请找几个伙伴一起完成');
   await started.done;
   assert.equal(store.messageById(chat.id,started.assistant.id).status,'complete');

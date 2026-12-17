@@ -235,7 +235,7 @@ test('Edge sends light chat through the subtitle bar and resumes the scene after
     const project = hub.store.workbench.create({ name: 'Light chat test', workspace: dir });
     const chat = hub.store.newChat({ project_id: project.id, project_bound: 1, world_visible: 1, title: 'Light chat test', workspace: dir, provider: 'codex' });
     const worker = hub.workflows.createCompanion({ name: '小雨', provider: 'codex', gearVersion: 2, gears: [
-      { id: 'work', name: '工作档', provider: 'codex', model: '', effort: '' },
+      { id: 'work', name: '工作档', provider: 'codex', model: 'gpt-5.5', effort: '' },
       { id: 'quick', name: '轻量档', provider: 'claude', model: 'haiku', effort: '' },
     ] }, { id: 'test_worker' }).id;
     const port = await hub.listen();
@@ -643,7 +643,7 @@ test('Edge sends light chat through the subtitle bar and resumes the scene after
 
     const parent = hub.store.newChat({ title: '远处的审批', workspace: dir, provider: 'codex' });
     const desk = hub.store.newChat({ title: '[工位] 隔壁任务', workspace: dir, provider: 'codex',
-      options: { desk: { parentChatId: parent.id, companionId: worker } } });
+      options: { codex: { model: 'gpt-5.5' }, desk: { parentChatId: parent.id, companionId: worker } } });
     await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
     const livingRoom = await readFile(new URL('../public/world/scenes/living-room.js', import.meta.url), 'utf8');
     const showModule = livingRoom.match(/from '\.\.\/(engine\/light-chat-show\.js[^']*)'/)?.[1];
@@ -901,6 +901,10 @@ test('Edge starts with an empty planet and admits only successful conversation p
   t.after(() => hub.close());
   const port = await hub.listen();
   assert.notEqual(port, 3210);
+  await hub.plugins.queue;
+  hub.workflows.updateCompanion('default_claude', { gears: [
+    { id: 'sonnet', name: 'Sonnet', provider: 'claude', model: 'sonnet' }
+  ] });
   const origin = 'http://127.0.0.1:' + port;
   const main = await readFile(new URL('../public/world/main.js', import.meta.url), 'utf8');
   const sceneModule = main.match(/from '\.\/(scenes\/living-room\.js[^']*)'/)[1];
@@ -984,14 +988,14 @@ test('Edge starts with an empty planet and admits only successful conversation p
   await until(() => independent.evaluate(
     'JSON.stringify(window.__firstChatScene.companions.map(a => a.resident.companionId)) === "[\\"default_claude\\"]"'),
   'The first successful workbench reply welcomes Claude to the independent planet');
-  const worldChat = hub.store.newChat({ provider: 'claude', workspace: dir });
+  const worldChat = hub.store.newChat({ provider: 'claude', workspace: dir, options: { claude: { model: 'sonnet' } } });
   await (await hub.runner.start(worldChat.id, 'Hello from the planet')).done;
   assert.equal(await independent.evaluate('window.__firstChatScene.companions.length'),1,
     'The later planet reply does not place a duplicate companion');
   await ev('document.querySelector("#theme-cover-button").click()');
   await check(scene + '?.companions?.some(a => a.resident.companionId === "default_claude")', 'Embedded planet catches up on reveal');
 
-  const mini = hub.store.newChat({ provider: 'mcode', workspace: dir });
+  const mini = hub.store.newChat({ provider: 'mcode', workspace: dir, options: { mcode: { model: 'MiniMax-M2.1' } } });
   await (await hub.runner.start(mini.id, 'Hello MiniMax')).done;
   await check(scene + '.companions.length === 2 && ' + scene + '.companions.some(a => a.spriteSet?.idle === "minimax_idle")',
     'Previously open embedded planet receives MiniMax');
@@ -1084,7 +1088,7 @@ test('Edge shows the activation hint once after visible entry, with responsive a
     await check('Math.abs(hintTestScene.playerFloorPoint.x - beforeWalkX) > 4', 'Movement works with the hint visible');
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
 
-    const chat = standalone.store.newChat({ provider: 'codex', workspace: dir });
+    const chat = standalone.store.newChat({ provider: 'codex', workspace: dir, options: { codex: { model: 'gpt-5.5' } } });
     await (await standalone.runner.start(chat.id, 'Hello')).done;
     await check('hintTestScene.companions.length === 1', 'A successful chat adds the first companion');
     await evaluate('hintTestScene.lightChatTarget = () => hintTestScene.companions[0]');

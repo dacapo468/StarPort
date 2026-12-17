@@ -60,7 +60,8 @@ test('workbench menus in isolated Edge', { skip: !existsSync(edge), timeout: 120
   const project = store.workbench.create({ name: 'Project atlas', workspace: defaults });
   const chat = store.newChat({
     title: 'Field notes from the test workspace',
-    project_id: project.id, project_bound: 1, workspace, world_visible: 0, provider: 'codex'
+    project_id: project.id, project_bound: 1, workspace, world_visible: 0, provider: 'codex',
+    options: { codex: { model: 'gpt-5.5' } }
   });
   const plainChat = store.newChat({
     title: 'Minimal provider', project_bound: 1, workspace, world_visible: 0, provider: 'ollama'

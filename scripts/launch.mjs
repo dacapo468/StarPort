@@ -104,12 +104,13 @@ if(!process.argv.includes('--no-open')){
     try { nativeApp=release?stageInstalledWindowsApp(root):buildWindowsApp(root); }
     catch(error){ console.warn('星港桌面窗口构建失败，尝试浏览器启动。',error.message); }
     const opened=await openWindowsWindow(url,{nativeApp,dataDir:data,profile:windowProfile(data),desktopRoot:root,
-      onFallback:release?()=>console.warn('WebView2 is unavailable. Opening Starport in your browser. / WebView2 不可用，星港将在浏览器中打开。'):undefined}).catch(()=>false);
+      onFallback:release?()=>console.warn('[STARPORT_BROWSER_FALLBACK]'):undefined}).catch(()=>false);
     if(!opened) await openExternal(url);
   }else if(release&&process.platform==='linux'){
     let opened=false;
     for(const browser of ['chromium','chromium-browser','google-chrome','microsoft-edge','brave-browser','brave']){
       const child=spawn(browser,['--user-data-dir='+join(data,'browser-window'),
+        '--class=starport',
         ...(process.env.STARPORT_MUTE_ALERTS==='1'?['--mute-audio']:[]),'--app='+url],{stdio:'ignore',detached:true});
       opened=await new Promise(resolve=>{child.once('spawn',()=>resolve(true));child.once('error',()=>resolve(false));});
       if(opened){child.unref();break;}

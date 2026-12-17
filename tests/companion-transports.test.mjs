@@ -65,7 +65,8 @@ for await(const line of createInterface({input:process.stdin})){
     }else if(['session/new','session/load','session/create','session/resume'].includes(method)){
       [server]=params.mcpServers||[];
       if(!acp)assert.equal(server.isolation,'session');
-      reply(acp?{sessionId:'fixture',...provider==='mcode'?{modes:{currentModeId:'default',availableModes:[{id:'default'}]},configOptions:[{id:'permissionMode',currentValue:'default',options:[{value:'default'}]}]}:{}}:{session:{sessionId:'fixture'}});
+      reply(acp?{sessionId:'fixture',models:{currentModelId:'fixture',availableModels:[{modelId:'fixture',name:'Fixture'}]},
+        ...provider==='mcode'?{modes:{currentModeId:'default',availableModes:[{id:'default'}]},configOptions:[{id:'permissionMode',currentValue:'default',options:[{value:'default'}]}]}:{}}:{session:{sessionId:'fixture'}});
     }else if(method==='session/subscribe'){
       reply({});
     }else if(method==='session/prompt'){
@@ -102,7 +103,7 @@ for(const provider of [...ACP_PROVIDER_IDS,'zcode']){
       endpoints.push(bridge.env.STARPORT_CONTEXT_URL);
       const events=[];
       try{
-        await (provider==='zcode'?runZCode:runAcp)({provider,options:{},session,
+        await (provider==='zcode'?runZCode:runAcp)({provider,options:provider==='zcode'?{}:{model:'fixture'},session,
           runtime:{command:process.execPath,prefixArgs:['--input-type=module','-e',agentCode,'--',provider]},
           cwd:process.cwd(),prompt:'Delegate this test',contextEnv:bridge.env,contextMcp:bridge.mcp,
           unattended:true,emit:event=>events.push(event),setControl(){}});
@@ -144,7 +145,8 @@ for(const provider of ['codebuddy','qoder','qodercn','mcode'])test(provider+' de
   });
   const workflows=new Workflows({store,runner,registry,dataDir:workspace});
   t.after(async()=>{await workflows.close();await runner.close();store.close();rmSync(workspace,{recursive:true,force:true});});
-  const room=store.group(provider+' hooks'),chat=store.newChat({group_id:room.id,provider,workspace});
+  const room=store.group(provider+' hooks'),chat=store.newChat({group_id:room.id,provider,workspace,
+    options:{[provider]:{model:'fixture'}}});
   workflows.createCompanion({name:'levi',provider:'codex',gearVersion:2,gears:[{id:'field',name:'实测',provider:'codex',model:'fixture'}]},{id:'levi'});
   workflows.addMember(room.id,'levi');
   const run=await runner.start(chat.id,'Delegate work to Levi');

@@ -27,6 +27,7 @@ internal static class StarPort
                 if (args.Length == 1 && args[0] == "--close-windows") return CloseInstalledWindows();
             }
             options = Options.Parse(args);
+            options.InstalledTaskbarIdentity = TaskbarPin.RegisterInstalledApp(options.DesktopRoot);
             Native.EnablePerMonitorDpi();
             Application.EnableVisualStyles();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -59,9 +60,12 @@ internal static class StarPort
             {
                 string diagnostics = launcher.StandardError.ReadToEnd().Trim();
                 launcher.WaitForExit();
-                if (launcher.ExitCode != 0 || diagnostics.Contains("WebView2 unavailable"))
+                bool fallback = diagnostics.Contains(Runtime.FallbackMarker);
+                if (launcher.ExitCode == 0 && fallback)
+                    MessageBox.Show(Runtime.FallbackNotice, "Starport", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else if (launcher.ExitCode != 0)
                     MessageBox.Show(diagnostics.Length == 0 ? "Starport could not start." : diagnostics,
-                        "Starport", MessageBoxButtons.OK, launcher.ExitCode == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+                        "Starport", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return launcher.ExitCode;
             }
         }
@@ -123,7 +127,7 @@ internal sealed class Options
     internal Uri Url, GroupOrigin, LocalOrigin, AccountOrigin;
     internal string Profile, ReadyFile, Title = "星港 · Starport";
     internal string DesktopRoot, DesktopNode, Handoff;
-    internal bool Fullscreen;
+    internal bool Fullscreen, InstalledTaskbarIdentity;
     internal static readonly Regex Connect = new Regex(@"^#connect=[A-Za-z0-9_-]{43}(?:&room=[a-f0-9-]{36})?\z");
     internal static readonly Regex LocalGroup = new Regex(@"^/group-windows/[A-Za-z0-9_-]{43}\z");
 
@@ -250,7 +254,13 @@ internal sealed class Options
         return title.Length > 240 ? title.Substring(0, 240) : title;
     }
 
-    internal string ChromeConfig(bool fullscreen, string title)
+    internal bool IsTaskbarPage(Uri url)
+    {
+        return InstalledTaskbarIdentity && GroupOrigin == null && SameOrigin(Url, url) &&
+            url.UserInfo.Length == 0 && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0;
+    }
+
+    internal string ChromeConfig(bool fullscreen, string title, string taskbarToken)
     {
         var origins = new HashSet<string>();
         if (LocalOrigin != null)
@@ -258,7 +268,9 @@ internal sealed class Options
                 origins.Add(Authority(new UriBuilder(LocalOrigin) { Host = host }.Uri));
         if (GroupOrigin != null) origins.Add(Authority(GroupOrigin));
         if (GroupOrigin != null && AccountOrigin != null) origins.Add(Authority(AccountOrigin));
-        return StarPort.Json.Serialize(new { origins, fullscreen, title, managed = DesktopRoot != null, doubleClickTime = SystemInformation.DoubleClickTime,
+        string taskbarOrigin = taskbarToken == null ? null : Authority(Url);
+        return StarPort.Json.Serialize(new { origins, fullscreen, title, taskbarOrigin, taskbarToken,
+            managed = DesktopRoot != null, doubleClickTime = SystemInformation.DoubleClickTime,
             doubleClickWidth = SystemInformation.DoubleClickSize.Width, doubleClickHeight = SystemInformation.DoubleClickSize.Height,
             dragWidth = SystemInformation.DragSize.Width, dragHeight = SystemInformation.DragSize.Height });
     }
@@ -286,6 +298,17 @@ internal sealed class ZoomStore
 
     internal ZoomStore(string profile) { path = Path.Combine(profile, "starport-zoom.json"); }
     internal static bool IsValid(double factor) { return factor >= 0.25 && factor <= 5.0; }
+
+    internal double InitialFactor = 1.0;
+
+    // WebView2 already applies Windows display scaling. Reserve a usable
+    // three-column layout and about 640 CSS pixels of vertical space.
+    internal static double Fit(int width, int height, int dpi)
+    {
+        double scale = 96.0 / Math.Max(1, dpi);
+        double fit = Math.Min(width * scale / 1100, height * scale / 640);
+        return Math.Max(1.0, Math.Min(1.75, Math.Floor(fit * 20 + 0.5) / 20));
+    }
 
     internal static double Step(double current, int direction)
     {
@@ -346,7 +369,7 @@ internal sealed class ZoomStore
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         if (entry != null && (saved == null || entry.ChangedAt > saved.ChangedAt)) return entry.Factor;
-        return saved == null ? 1.0 : saved.Factor;
+        return saved == null ? InitialFactor : saved.Factor;
     }
 
     internal void Save(string key, double factor)
@@ -417,10 +440,16 @@ internal sealed class DesktopWindow : Form
     Controller controller;
     WebView view;
     string chromeScript;
+    readonly string taskbarToken;
+    int taskbarNavigation;
+    bool taskbarBusy;
     Action<WebView> attachPopup;
     bool fullscreen, ready, frameUpdatePending;
     bool focusPending;
     int focusRequest;
+    const int FocusMessage = 0x8051; // WM_APP + 81
+    bool clickActivation;
+    Timer focusCheck;
     string lease = "";
     Native.Placement previousPlacement;
     int previousStyle;
@@ -438,6 +467,8 @@ internal sealed class DesktopWindow : Form
         this.opener = opener;
         this.session = session;
         this.restore = restore;
+        if (opener == null && session != null && options.IsTaskbarPage(options.Url))
+            taskbarToken = Guid.NewGuid().ToString("N");
         if (restore != null)
         {
             Opacity = 0;
@@ -484,6 +515,31 @@ internal sealed class DesktopWindow : Form
         int dpi = Native.MonitorDpi(monitor);
         int width = Math.Min(Native.Scale(1240, dpi), work.Width);
         int height = Math.Min(Native.Scale(820, dpi), work.Height);
+        if (opener == null && options.GroupOrigin == null && options.Url.AbsolutePath == "/")
+        {
+            // Older profiles with no manual zoom have always used 100%. Remember
+            // which profiles started with adaptive sizing before WebView2 opens.
+            string marker = Path.Combine(options.Profile, "starport-adaptive-window");
+            bool adaptive = File.Exists(marker);
+            if (!adaptive && !Directory.Exists(Path.Combine(options.Profile, "EBWebView")) &&
+                !File.Exists(Path.Combine(options.Profile, "starport-zoom.json")))
+            {
+                adaptive = true;
+                try
+                {
+                    Directory.CreateDirectory(options.Profile);
+                    File.WriteAllText(marker, "1");
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (adaptive)
+            {
+                width = Math.Max(width, work.Width * 94 / 100);
+                height = Math.Max(height, work.Height * 99 / 100);
+                zoomStore.InitialFactor = ZoomStore.Fit(width, height, dpi);
+            }
+        }
         int left = work.Left + (work.Width - width) / 2, top = work.Top + (work.Height - height) / 2;
         Native.Position(Handle, new Native.Rect { Left = left, Top = top, Right = left + width, Bottom = top + height }, 0x14);
         if (restore != null)
@@ -554,7 +610,8 @@ internal sealed class DesktopWindow : Form
         view.AddWebMessage(callbacks, out token);
         view.AddNewWindow(callbacks, out token);
         view.AddWindowClose(callbacks, out token);
-        chromeScript = StarPort.ReadResource("StarPort.Chrome.js").Replace("/* STARPORT_CONFIG */ null", options.ChromeConfig(fullscreen, Text));
+        chromeScript = StarPort.ReadResource("StarPort.Chrome.js").Replace("/* STARPORT_CONFIG */ null",
+            options.ChromeConfig(fullscreen, Text, taskbarToken));
         if (restore != null && sessionStorage.Count != 0)
         {
             string marker = StarPort.Json.Serialize("starport-restored-" + Guid.NewGuid().ToString("N"));
@@ -598,6 +655,7 @@ internal sealed class DesktopWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        CancelFocusRequest();
         var pending = attachPopup;
         attachPopup = null;
         if (pending != null) pending(null);
@@ -628,9 +686,16 @@ internal sealed class DesktopWindow : Form
 
     protected override void OnDeactivate(EventArgs e)
     {
-        focusPending = false;
-        focusRequest++;
+        CancelFocusRequest();
         base.OnDeactivate(e);
+    }
+
+    void CancelFocusRequest()
+    {
+        focusPending = false;
+        clickActivation = false;
+        focusRequest++;
+        if (focusCheck != null) { focusCheck.Dispose(); focusCheck = null; }
     }
 
     bool Minimized { get { return WindowState == FormWindowState.Minimized || Native.IsIconic(Handle); } }
@@ -638,36 +703,58 @@ internal sealed class DesktopWindow : Form
     void FocusWebView()
     {
         int request = ++focusRequest;
+        if (focusCheck != null) { focusCheck.Dispose(); focusCheck = null; }
         if (IsDisposed || !IsHandleCreated || !Visible) return;
         // WM_ACTIVATE can arrive before Windows restores the WebView's parent HWND.
         focusPending = Minimized;
         if (focusPending || controller == null) return;
-        // Give Windows and the WebView child time to finish the native focus change.
-        // Moving focus during activation can leave the IME bound to the wrong window.
-        BeginInvoke((Action)(() => ApplyWebViewFocus(request, true)));
+        // WinForms can drain nested BeginInvoke calls in the same dispatch. Always
+        // leave the current activation/restore callback before touching WebView2.
+        if (!Native.PostMessage(Handle, FocusMessage, new IntPtr(request), IntPtr.Zero))
+            ScheduleFocusCheck(request, 1);
     }
 
-    bool WebViewHasFocus()
+    void ScheduleFocusCheck(int request, int pass)
     {
-        IntPtr focus = Native.GetFocus();
-        int processId;
-        return focus != IntPtr.Zero && focus != Handle && Native.IsChild(Handle, focus) &&
-            Native.GetWindowThreadProcessId(focus, out processId) != Native.GetCurrentThreadId();
+        // WM_TIMER runs after queued input. A client click must get the first
+        // chance to establish its own TSF document before a fallback handoff.
+        var timer = new Timer { Interval = 30 };
+        focusCheck = timer;
+        timer.Tick += delegate {
+            timer.Dispose();
+            if (focusCheck != timer) return;
+            focusCheck = null;
+            ApplyWebViewFocus(request, pass);
+        };
+        timer.Start();
     }
 
-    void ApplyWebViewFocus(int request, bool retry)
+    bool CurrentFocusRequest(int request)
     {
-        if (request != focusRequest || IsDisposed || !IsHandleCreated || !Visible ||
-            controller == null || Minimized || Native.GetForegroundWindow() != Handle) return;
-        if (frameUpdatePending || normalRestorePending)
+        return request == focusRequest && !IsDisposed && IsHandleCreated && Visible &&
+            controller != null && !Minimized && Native.GetForegroundWindow() == Handle;
+    }
+
+    void ApplyWebViewFocus(int request, int pass)
+    {
+        if (!CurrentFocusRequest(request) || focusCheck != null) return;
+        if (frameUpdatePending || normalRestorePending || (pass == 0 && clickActivation))
         {
-            BeginInvoke((Action)(() => ApplyWebViewFocus(request, retry)));
+            if (pass < 2) ScheduleFocusCheck(request, pass + 1);
             return;
         }
+        clickActivation = false;
+        // Layout and COM callbacks can re-enter WndProc. Recheck ownership after each.
         LayoutWebView();
-        // Hand off only when the WebView renderer HWND does not already own focus
-        // (for example, when focus sits on the top-level HWND, wrapper HWND, or null after restore).
-        if (WebViewHasFocus()) return;
+        if (!CurrentFocusRequest(request)) return;
+        IntPtr focus = Native.ForegroundFocus();
+        int processId;
+        if (focus != IntPtr.Zero && focus != Handle &&
+            (!Native.IsChild(Handle, focus) ||
+             Native.GetWindowThreadProcessId(focus, out processId) != Native.GetCurrentThreadId())) return;
+        // A transient null or host-side wrapper is common during a restore.
+        if (focus != Handle && pass == 0) { ScheduleFocusCheck(request, 1); return; }
+        if (!CurrentFocusRequest(request)) return;
         try
         {
             if (controller.MoveFocus(0) == 0) return;
@@ -675,8 +762,7 @@ internal sealed class DesktopWindow : Form
         catch (COMException) { }
         catch (InvalidOperationException) { }
         catch (ArgumentException) { }
-        if (retry && !IsDisposed && IsHandleCreated)
-            BeginInvoke((Action)(() => ApplyWebViewFocus(request, false)));
+        if (pass < 2 && CurrentFocusRequest(request)) ScheduleFocusCheck(request, pass + 1);
     }
 
     int Grip { get { return fullscreen || Native.IsZoomed(Handle) ? 0 : Math.Max(1, (6 * Native.WindowDpi(Handle) + 48) / 96); } }
@@ -697,6 +783,12 @@ internal sealed class DesktopWindow : Form
     {
         switch (m.Msg)
         {
+            case 0x06: // WM_ACTIVATE, low word WA_CLICKACTIVE
+                clickActivation = (m.WParam.ToInt64() & 0xffff) == 2;
+                break;
+            case FocusMessage:
+                ApplyWebViewFocus(unchecked((int)m.WParam.ToInt64()), 0);
+                return;
             case 0x24: // WM_GETMINMAXINFO: keep the outer maximized frame inside the work area as well.
                 base.WndProc(ref m);
                 if (!fullscreen && m.LParam != IntPtr.Zero)
@@ -1027,6 +1119,7 @@ internal sealed class DesktopWindow : Form
         {
             ulong id;
             args.GetId(out id);
+            taskbarNavigation++;
             zoomNavigation = id;
             pendingZoomKey = options.ZoomKey(url);
             zoomNavigationEdited = false;
@@ -1161,7 +1254,42 @@ internal sealed class DesktopWindow : Form
                     OpenGroup(Field(message, "url"), Field(message, "launchCode"), Field(message, "roomId"));
                 Post(new { channel = "starport-window", id, result = new { ok = opened, opened } });
                 break;
+            case "taskbarStatus":
+            case "taskbarPin":
+                if (taskbarToken != null && Field(message, "token") == taskbarToken &&
+                    options.IsTaskbarPage(origin) && options.IsTaskbarPage(current))
+                    HandleTaskbarRequest(id, Field(message, "action") == "taskbarPin");
+                break;
         }
+    }
+
+    void HandleTaskbarRequest(string id, bool request)
+    {
+        if (taskbarBusy || (request && (!Visible || Minimized || Native.GetForegroundWindow() != Handle)))
+        {
+            Post(new { channel = "starport-window", id, result = new { status = request ? "ready" : "manual" } });
+            return;
+        }
+        taskbarBusy = true;
+        int navigation = taskbarNavigation;
+        Func<bool> onWelcomePage = () => {
+            if (view == null || navigation != taskbarNavigation) return false;
+            string source;
+            Uri url;
+            view.GetSource(out source);
+            return Uri.TryCreate(source, UriKind.Absolute, out url) && options.IsTaskbarPage(url);
+        };
+        BeginInvoke((Action)(async () => {
+            try
+            {
+                if (!onWelcomePage()) return;
+                string status = await TaskbarPin.Run(request, () =>
+                    onWelcomePage() && Visible && !Minimized && Native.GetForegroundWindow() == Handle);
+                if (onWelcomePage()) Post(new { channel = "starport-window", id, result = new { status } });
+            }
+            catch (COMException) { } // The WebView can close during the asynchronous request.
+            finally { taskbarBusy = false; }
+        }));
     }
 
     bool OpenGroup(string value, string code, string room)
@@ -1187,6 +1315,8 @@ internal sealed class DesktopWindow : Form
 internal static class Runtime
 {
     const string Client = @"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    internal const string FallbackMarker = "[STARPORT_BROWSER_FALLBACK]";
+    internal const string FallbackNotice = "Starport could not start its WebView2 window and opened in browser mode.\n星港未能启动 WebView2 窗口，已切换到浏览器模式。";
     static IntPtr library;
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
@@ -1208,6 +1338,18 @@ internal static class Runtime
     static IntPtr FindLibrary()
     {
         string arch = Native.ProcessArchitecture();
+        foreach (var path in LibraryPaths(arch))
+        {
+            var found = Native.LoadLibraryEx(path, IntPtr.Zero, 0x1100);
+            if (found == IntPtr.Zero) continue;
+            if (Native.GetProcAddress(found, "CreateWebViewEnvironmentWithOptionsInternal") != IntPtr.Zero) return found;
+            Native.FreeLibrary(found);
+        }
+        return IntPtr.Zero;
+    }
+
+    static IEnumerable<string> LibraryPaths(string architecture)
+    {
         foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
             foreach (var registryView in new[] { RegistryView.Registry32, RegistryView.Registry64 })
                 using (var root = RegistryKey.OpenBaseKey(hive, registryView))
@@ -1222,13 +1364,59 @@ internal static class Runtime
                         var baseFolder = hive == RegistryHive.CurrentUser ? Environment.SpecialFolder.LocalApplicationData : Environment.SpecialFolder.ProgramFilesX86;
                         location = Path.Combine(Environment.GetFolderPath(baseFolder), "Microsoft", "EdgeWebView", "Application");
                     }
-                    if (!Path.IsPathRooted(location)) continue;
-                    var path = Path.Combine(location, version.ToString(), "EBWebView", arch, "EmbeddedBrowserWebView.dll");
-                    if (!File.Exists(path)) continue;
-                    var found = Native.LoadLibraryEx(path, IntPtr.Zero, 0x1100);
-                    if (found != IntPtr.Zero) return found;
+                    string path;
+                    try
+                    {
+                        if (!Path.IsPathRooted(location)) continue;
+                        path = RuntimeLibrary(Path.Combine(location, version.ToString()), architecture);
+                    }
+                    catch (ArgumentException) { continue; }
+                    if (path != null) yield return path;
                 }
-        return IntPtr.Zero;
+
+        // Edge updates can leave pv behind the files on disk. Only enumerate standard install roots.
+        foreach (var path in CandidateLibraries(architecture, StandardRoots())) yield return path;
+    }
+
+    static string RuntimeLibrary(string folder, string architecture)
+    {
+        string dll = Path.Combine(folder, "EBWebView", architecture, "EmbeddedBrowserWebView.dll");
+        return File.Exists(Path.Combine(folder, "msedgewebview2.exe")) && File.Exists(dll) ? dll : null;
+    }
+
+    static IEnumerable<string> StandardRoots()
+    {
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.LocalApplicationData })
+        {
+            string baseFolder = Environment.GetFolderPath(folder);
+            if (!String.IsNullOrEmpty(baseFolder)) yield return Path.Combine(baseFolder, "Microsoft", "EdgeWebView", "Application");
+        }
+    }
+
+    internal static string[] CandidateLibraries(string architecture, IEnumerable<string> roots)
+    {
+        var candidates = new List<KeyValuePair<Version, string>>();
+        foreach (var root in roots)
+        {
+            if (String.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) continue;
+            string[] folders;
+            try { folders = Directory.GetDirectories(root); }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            catch (ArgumentException) { continue; }
+            catch (NotSupportedException) { continue; }
+            foreach (var folder in folders)
+            {
+                Version version;
+                string name = Path.GetFileName(folder);
+                if (!Version.TryParse(name, out version) || version.Revision < 0 || version.Major == 0 || version.ToString() != name) continue;
+                string path = RuntimeLibrary(folder, architecture);
+                if (path != null) candidates.Add(new KeyValuePair<Version, string>(version, path));
+            }
+        }
+        candidates.Sort((left, right) => right.Key.CompareTo(left.Key));
+        return candidates.ConvertAll(pair => pair.Value).ToArray();
     }
 }
 
@@ -1272,6 +1460,7 @@ public static class Native
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr LoadLibraryEx(string path, IntPtr file, int flags);
+    [DllImport("kernel32.dll")] internal static extern bool FreeLibrary(IntPtr library);
     [DllImport("kernel32.dll", ExactSpelling = true)] internal static extern IntPtr GetProcAddress(IntPtr library, string name);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr handle, int attr, ref int value, int size);
     [DllImport("kernel32.dll")] static extern void GetSystemInfo(out SystemInfo info);
@@ -1292,6 +1481,19 @@ public static class Native
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr handle);
     [DllImport("user32.dll")] internal static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32.dll")] internal static extern IntPtr GetFocus();
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiThreadInfo
+    {
+        internal int Size, Flags;
+        internal IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal Rect CaretRect;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+    internal static IntPtr ForegroundFocus()
+    {
+        var info = new GuiThreadInfo { Size = Marshal.SizeOf(typeof(GuiThreadInfo)) };
+        return GetGUIThreadInfo(0, ref info) ? info.Focus : GetFocus();
+    }
     [DllImport("user32.dll")] internal static extern bool IsChild(IntPtr handle, IntPtr child);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr handle, out int processId);
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr handle, out Rect bounds);

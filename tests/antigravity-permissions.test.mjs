@@ -29,12 +29,12 @@ test('Antigravity selected policy reaches the real child argv including on resum
   }
 });
 test('changing Antigravity policy persists per chat and is passed again on native resume',async()=>{
-  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd(),options:{antigravity:{mode:'accept-edits'}}}),observed=[];
+  const store=new Store(':memory:'),chat=store.newChat({provider:'antigravity',workspace:process.cwd(),options:{antigravity:{model:'fixture-model',mode:'accept-edits'}}}),observed=[];
   const registry={resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({}),record:()=>{}};
   const runner=new Runner(store,registry,()=>{},{antigravity:async({options,session,emit})=>{observed.push({options,session});emit({type:'session',id:'native-test'});emit({type:'replace',text:'ok'});}});
   try{
     await runner.start(chat.id,'one');await runner.active.get(chat.id).done;
-    store.updateChat(chat.id,{options:{antigravity:{mode:'accept-edits',permissionMode:'configured'}}});
+    store.updateChat(chat.id,{options:{antigravity:{model:'fixture-model',mode:'accept-edits',permissionMode:'configured'}}});
     await runner.start(chat.id,'two');await runner.active.get(chat.id).done;
     assert.equal(observed[0].options.permissionMode,'allow-all');assert.equal(observed[1].options.permissionMode,'configured');assert.equal(observed[1].session,'native-test');
   }finally{store.close();}

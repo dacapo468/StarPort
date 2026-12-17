@@ -4,7 +4,7 @@ English | [Chinese](zh-CN/account-center.md)
 
 ## Start a server from StarPort
 
-Open **Settings → Connections & data → This computer's server**. Choose a local port (3218 by default), configure a stable public HTTPS address if other networks need access, then start the server. Account and group services start together; account endpoints use `/account` on the same public address.
+Open **Settings → AI access → This computer's server**. Choose a local port (3218 by default), configure a stable public HTTPS address if other networks need access, then start the server. Account and group services start together; account endpoints use `/account` on the same public address.
 
 Each server owns its accounts, password verification data, group members, messages and invitations. Administrators can create accounts, control self-registration, disable or re-enable accounts and reset passwords. Passwords use salted scrypt hashes and are not displayed. Disabling an account or resetting its password revokes that account's existing logins and agent connections; other accounts and saved group messages remain intact.
 

@@ -146,7 +146,7 @@ test('Antigravity can report idle gaps and prefix changes with unknown models', 
 test('legacy compaction and in-place assistant writes are reflected in the cached snapshot', t => {
   const store = new Store(':memory:');
   t.after(() => store.close());
-  const chat = store.newChat({ provider: 'claude', workspace: process.cwd() });
+  const chat = store.newChat({options:{claude:{model:'fixture-model'}}, provider: 'claude', workspace: process.cwd() });
   const runner = new Runner(store, registry, () => {});
   store.message(chat.id, 'assistant', 'claude', 'earlier', 'complete', { usage: claude(10, 90) });
   const reply = store.message(chat.id, 'assistant', 'claude', 'legacy', 'pending', {
@@ -167,7 +167,7 @@ test('legacy compaction and in-place assistant writes are reflected in the cache
 test('Store and Runner preserve the delta across pagination and stream through final and followed replies', async t => {
   const store = new Store(':memory:');
   t.after(() => store.close());
-  const chat = store.newChat({ provider: 'codex', workspace: process.cwd() });
+  const chat = store.newChat({options:{codex:{model:'fixture-model'}}, provider: 'codex', workspace: process.cwd() });
   const history = store.message(chat.id, 'assistant', 'codex', 'old', 'complete', {
     usage: { total: codex(100, 90) }, sessionId: 'native', model: 'model'
   });
@@ -233,9 +233,9 @@ test('isolated HTTP chat and workflow carry live, historical and desk cache data
     assert.equal(res.ok, true, path);
     return res;
   };
-  const person = hub.workflows.createCompanion({ name: 'Probe', provider: 'claude', role: 'Check output' });
+  const person = hub.workflows.createCompanion({ name: 'Probe', provider: 'claude', model: 'fixture-model', role: 'Check output' });
   const project = hub.store.workbench.create({name:'Cache test',workspaces:[dataDir]});
-  const chat = hub.store.newChat({project_id:project.id,project_bound:1,world_visible:0,provider:'claude',workspace:dataDir});
+  const chat = hub.store.newChat({options:{claude:{model:'fixture-model'}},project_id:project.id,project_bound:1,world_visible:0,provider:'claude',workspace:dataDir});
   const start = await hub.runner.start(chat.id, 'Test cache');
   await start.done;
   assert.equal((await (await request('/api/chats/' + chat.id + '/context')).json()).promptCache.latest.percent, 80);

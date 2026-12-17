@@ -3,6 +3,7 @@ import { randomBytes,randomUUID,createHash,createHmac,scrypt,timingSafeEqual } f
 import { promisify } from 'node:util';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { requireSelectedModel } from '../run-model.mjs';
 
 const derive=promisify(scrypt),now=()=>Date.now(),uuid=()=>randomUUID(),secret=()=>randomBytes(32).toString('base64url');
 const hash=value=>createHash('sha256').update(String(value)).digest('hex');
@@ -150,6 +151,7 @@ export class CollaborationStore {
     return this.transaction(()=>{
       const old=this.db.prepare('SELECT * FROM messages WHERE user_id=? AND client_id=?').get(userId,clientId);
       if(old){const job=old.job_id&&this.db.prepare('SELECT * FROM jobs WHERE id=?').get(old.job_id);if(!job||old.room_id!==roomId||old.content!==content||job.provider!==provider||job.workspace_id!==workspaceId||job.options!==JSON.stringify(options))throw fail('消息标识已用于其他请求',409);return this.jobView(userId,job);}
+      requireSelectedModel(provider,options);
       const binding=this.db.prepare('SELECT device_id FROM bindings WHERE user_id=?').get(userId);if(!binding)throw fail('请先绑定你自己的电脑',409);
       const device=this.ownedDevice(userId,binding.device_id),published=JSON.parse(device.published);
       if(!published.workspaces?.some(x=>x.id===workspaceId)||!published.providers?.some(x=>x.id===provider&&x.available))throw fail('所选电脑未开放这个工作目录或工具',409);

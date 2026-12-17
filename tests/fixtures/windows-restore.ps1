@@ -13,6 +13,12 @@ public static class WindowProbe {
     [DllImport("user32.dll")] public static extern IntPtr GetFocus();
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsChild(IntPtr h, IntPtr child);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    public static bool BrowserFocused(IntPtr parent) {
+        var focus = GetFocus();
+        return IsChild(parent, focus) && GetWindowThreadProcessId(parent, IntPtr.Zero)
+            != GetWindowThreadProcessId(focus, IntPtr.Zero);
+    }
     [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool taskSwitch);
 }
 '@
@@ -122,12 +128,12 @@ function Check-Restore($Form, $Kind, $Restore, [switch]$Caption) {
     try { Wait-For "restore ($Restore, $size)" {
         !$Form.IsDisposed -and !$pending.GetValue($Form) -and ![WindowProbe]::IsIconic($handle) -and
         $Form.ClientSize -eq $size -and
-        (!$interactiveDesktop -or [WindowProbe]::IsChild($handle, [WindowProbe]::GetFocus()))
+        (!$interactiveDesktop -or [WindowProbe]::BrowserFocused($handle))
     } } catch {
         throw "$_ actual=$($Form.ClientSize) pending=$($pending.GetValue($Form)) state=$($Form.WindowState) focus=$([WindowProbe]::GetFocus()) parent=$handle active=$([Windows.Forms.Form]::ActiveForm -eq $Form)"
     }
     if ($size.Width -le 160 -or $size.Height -le 28) { throw 'Invalid restored size' }
-    "$Restore WA=$Kind $size WebView focus=$([WindowProbe]::IsChild($handle, [WindowProbe]::GetFocus()))"
+    "$Restore WA=$Kind $size WebView focus=$([WindowProbe]::BrowserFocused($handle))"
 }
 try {
     $main.Show()
@@ -150,6 +156,22 @@ try {
     Activate-Iconic $main.Handle 1
     [void][WindowProbe]::SendMessage($main.Handle, 6, 0x10000, [IntPtr]::Zero)
     if ($pending.GetValue($main)) { throw 'Deactivation retained pending focus' }
+    # Exercise click vs keyboard activation and timer invalidation even on a private desktop.
+    $click = $type.GetField('clickActivation', $instance)
+    $check = $type.GetField('focusCheck', $instance)
+    $request = $type.GetField('focusRequest', $instance)
+    foreach ($kind in 2,1) {
+        Activate-Iconic $main.Handle $kind
+        if ($click.GetValue($main) -ne ($kind -eq 2)) { throw "Activation type lost: $kind" }
+        $old = $request.GetValue($main)
+        $type.GetMethod('ScheduleFocusCheck', $instance).Invoke($main,@($old,1))
+        if (!$check.GetValue($main).Enabled) { throw 'No fallback check scheduled' }
+        [void][WindowProbe]::SendMessage($main.Handle, 6, 0x10000, [IntPtr]::Zero)
+        if ($check.GetValue($main) -or $click.GetValue($main) -or $request.GetValue($main) -eq $old) {
+            throw 'Deactivation retained a stale focus check'
+        }
+    }
+    'Click and keyboard activation, cancellation of deferred input handoff passed'
     [void][WindowProbe]::ShowWindow($main.Handle, 4) # SW_SHOWNOACTIVATE
     Wait-For 'background restore' { ![WindowProbe]::IsIconic($main.Handle) }
     if ([WindowProbe]::IsChild($main.Handle, [WindowProbe]::GetFocus())) { throw 'Background restore stole focus' }
@@ -197,7 +219,7 @@ try {
         if ([WindowProbe]::GetFocus() -ne $popup.Handle) { throw 'Could not stage parent HWND focus' }
         $activate.Invoke($popup, @([EventArgs]::Empty))
         if ([WindowProbe]::GetFocus() -ne $popup.Handle) { throw 'WebView focus moved inside activation' }
-        Wait-For 'posted popup focus' { [WindowProbe]::IsChild($popup.Handle, [WindowProbe]::GetFocus()) }
+        Wait-For 'posted popup focus' { [WindowProbe]::BrowserFocused($popup.Handle) }
         foreach ($cycle in 1..3) {
             # Queue a handoff on the old parent, then switch before it can run.
             foreach ($pair in @(@($popup, $main), @($main, $popup))) {
@@ -207,7 +229,7 @@ try {
                 $activate.Invoke($from, @([EventArgs]::Empty))
                 $to.Activate()
                 Wait-For "multiwindow focus cycle $cycle" {
-                    [WindowProbe]::IsChild($to.Handle, [WindowProbe]::GetFocus())
+                    [WindowProbe]::BrowserFocused($to.Handle)
                 }
             }
         }
@@ -231,6 +253,7 @@ try {
         [Windows.Forms.Application]::DoEvents()
         if ($zoom.GetValue($popup) -ne $Expected) { throw "Unexpected accelerator zoom for $Key" }
     }
+    Check-Accelerator 0x30 1.00
     Check-Accelerator 0xbb 1.05
     Check-Accelerator 0xbb 1.10 @(0x11, 0x10) $true
     Check-Accelerator 0xbd 1.05 @(0x11, 0x10)

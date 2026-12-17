@@ -160,7 +160,7 @@ export async function loadUsage(id,runtime,cwd,root,options={}){
   if(Object.hasOwn(PLAN_USAGE_SOURCES,id))return readPlanUsage(id,runtime,cwd,root,options);
   if(Object.hasOwn(KIMI_USAGE_SOURCES,id))return readKimiUsage(id,runtime,cwd,root,options);
   if(Object.hasOwn(SDK_USAGE_SOURCES,id))return readSdkUsage(id,runtime,cwd,root,options);
-  if(!runtime)return {status:'unavailable',reason:'未找到原工具，请先在连接与数据中配置'};
+  if(!runtime)return {status:'unavailable',reason:'未找到原工具，请先在AI接入中配置'};
   if(id==='codex'){
     const rpc=await connectCodex(runtime,cwd);
     try{return codexUsage(await rpc.request('account/rateLimits/read',{},25000));}finally{await rpc.close();}

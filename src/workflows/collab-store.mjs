@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { fail, newId, now } from './common.mjs';
 import { BUILTIN_COLLAB_IDS, builtinCollaboration, collabData, collabPolicy, collabPolicyLimits, parsePortableCollaborations, portableCollaboration, portableCollaborations, positiveCollabInteger, retainSelfCallDepth, validateCollabTemplateSave } from './collab.mjs';
@@ -206,7 +207,14 @@ export class CollaborationStore {
     for(const role of template.roles){
       const id=mount.assignments?.[role.id],companion=id&&this.workflows.companion(id);
       if(id&&!companion)absent.push(companion?.name||role.name);
-      if(companion&&!companion.gears.length)blockers.push(`「${role.name}」的伙伴 ${companion.name} 请选择模型`);
+      if(companion){
+        const gear=this.effectiveSeatGear(id,mount.seatGears?.[role.id],chat);
+        try{this.workflows.snapshotSpec(id,gear,chat);}
+        catch(error){
+          if(error.status!==400)throw error;
+          blockers.push(`「${role.name}」${error.message}`);
+        }
+      }
       if(!companion&&role.required)empty.push(role.name);
     }
     if(empty.length)blockers.push(`位置空缺：${empty.join('、')}`);
@@ -258,7 +266,7 @@ export class CollaborationStore {
       service};
     if(!tuning&&target.provider===base.provider&&target.model===base.model&&target.effort===base.effort&&
       (target.service||'')===(base.service||''))return first;
-    try{return seatGearData(target,base);}
+    try{return seatGearData(target,base,{allowUnselected:true});}
     catch(error){if(error.status!==400)throw error;return first;}
   }
 
@@ -280,7 +288,7 @@ export class CollaborationStore {
       const gear=seats?.seatGears?.[roleId];
       if(!companion?.gears.length||gear===undefined)continue;
       try{
-        const valid=seatGearData(gear,companion);
+        const valid=seatGearData(gear,companion,{allowUnselected:true});
         if(valid?.mode==='adhoc'&&!isRegisteredProvider(this.workflows.store,valid.provider||companion.provider))continue;
         seatGears[roleId]=valid;
       }catch(error){if(error.status!==400)throw error;}
@@ -388,8 +396,11 @@ export class CollaborationStore {
       if(!Object.hasOwn(next,roleId))throw fail('协作席位不存在');
     }
     const gears=Object.fromEntries(Object.entries(next).flatMap(([roleId,id])=>{
-      const gear=Object.hasOwn(requested,roleId)?seatGearData(requested[roleId],this.workflows.companion(id)):
-        previous?.assignments[roleId]===id?previous.seatGears?.[roleId]:id?initialGear(id):null;
+      const sameCompanion=previous?.assignments[roleId]===id;
+      const oldGear=sameCompanion?previous.seatGears?.[roleId]:undefined;
+      const gear=Object.hasOwn(requested,roleId)
+        ?seatGearData(requested[roleId],this.workflows.companion(id),{allowUnselected:isDeepStrictEqual(requested[roleId],oldGear)})
+        :sameCompanion?oldGear:id?initialGear(id):null;
       // Missing entries preserve pre-gear room behavior; null selects the default.
       return id&&gear!==undefined?[[roleId,gear]]:[];
     }));
@@ -510,10 +521,14 @@ export class CollaborationStore {
         ?(mount.seatParallel?.[role.id]??role.maxParallel??2):null;
       if(capacity!==null)seatParallel[role.id]=capacity;
       const person=id&&this.workflows.companion(id);
-      if(!person?.gears.length)continue;
+      if(!person)continue;
       const gear=seatGears[role.id]=this.effectiveSeatGear(id,mount.seatGears?.[role.id],chat,projectId);
-      if(gear?.mode==='preset'&&!person.gears.some(item=>item.id===gear.gearId))continue;
-      const spec=this.workflows.snapshotSpec(id,gear,chat);
+      let spec;
+      try{spec=this.workflows.snapshotSpec(id,gear,chat);}
+      catch(error){
+        if(strict||error.status!==400)throw error;
+        continue;
+      }
       if(strict&&!isRegisteredProvider(this.workflows.store,spec.provider))throw fail(`${person.name} 的工具已移除`,409);
       tuning[role.id]=tuningFingerprint(spec);
       seats.push({roleId:role.id,roleName:role.name,roleNameEn:role.nameEn,companionId:id,

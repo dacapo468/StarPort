@@ -48,7 +48,7 @@ for(const mode of ['stream','exit','running','exhausted','settled','stop']){
     t.after(async()=>{release.resolve();await workflows.close();await runner.close();store.close();rmSync(workspace,{recursive:true,force:true});});
     const room=store.group('协作测试'),chat=store.newChat({group_id:room.id,workspace});
     for(const [id,name,provider] of [['lead','Gemini','antigravity'],['work','Sol','codex'],['audit','Astra','codex']])
-      workflows.createCompanion({name,provider},{id});
+      workflows.createCompanion({name,provider,model:'fixture-model'},{id});
     const route=(method,path,data)=>workflows.handle(method,`/api/chats/${chat.id}/collab${path}`,async()=>data);
     const {data:mount}=await route('PUT','',{collabId:'builtin_all_hands',assignments:{commander:'lead',builder:'work',inspector:'audit'}});
     const {data}=await route('POST','/run',{text:'隔离测试'});

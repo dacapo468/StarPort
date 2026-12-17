@@ -19,7 +19,7 @@ test('message layout, citation, avatars, draft forks and edit across two windows
   const port=await hub.listen();assert.notEqual(port,3210);t.diagnostic('Isolated workbench port '+port);
   const {store}=hub;
   const project=store.workbench.create({name:'Message area',workspace:dir});
-  const chat=title=>store.newChat({project_id:project.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex',title});
+  const chat=title=>store.newChat({options:{codex:{model:'fixture-model'}},project_id:project.id,project_bound:1,world_visible:0,workspace:dir,provider:'codex',title});
   const other=chat('资料'), note=store.message(other.id,'assistant','codex','引用位置');
   const source=chat('消息区');
   const link='[《资料》](#starport-chat='+other.id+'&message='+note.id+')';
@@ -106,6 +106,11 @@ test('message layout, citation, avatars, draft forks and edit across two windows
     await evaluate('StarportTheme.set('+JSON.stringify(theme)+')');
     assert.ok(await evaluate("(()=>{const [cancel,save]=$('.message-edit-buttons').children; const style=getComputedStyle(area);return style.boxSizing==='border-box' && style.outlineStyle!=='none' && getComputedStyle(cancel).backgroundColor!==getComputedStyle(save).backgroundColor})()"));
   }
+  await c.call('Input.imeSetComposition',{text:'ni',selectionStart:2,selectionEnd:2});
+  await evaluate("state.chat.title+='!';renderMessages({stickToBottom:false});true");
+  assert.ok(await evaluate("area.isConnected && document.activeElement===area && area.value.endsWith('ni')"));
+  await c.call('Input.insertText',{text:'你'});
+  assert.ok(await evaluate("area.value.endsWith('你')"));
   await evaluate("$('.message-edit-form').scrollIntoView({block:'center',behavior:'instant'})");
   await wait("(()=>{const box=$('#conversation').getBoundingClientRect(),form=$('.message-edit-form').getBoundingClientRect();return form.top>=box.top && form.bottom<=box.bottom})()");
   if(shots){

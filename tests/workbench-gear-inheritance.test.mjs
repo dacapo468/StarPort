@@ -49,6 +49,6 @@ test('chat pins, legacy snapshots and explicit collaboration seats survive other
   assert.equal(workflows.workbenchGear(companion, a), first);
   assert.equal(workflows.workbenchGear(companion, b), second);
   assert.equal(workflows.workbenchGear(companion, null, 'research'), second);
-  assert.equal(workflows.snapshotSpec(companion.id, 'research', undefined, a).gearName, first.name);
-  assert.equal(workflows.snapshotSpec(companion.id, 'research', { mode: 'preset', gearId: first.id }, b).gearName, first.name);
+  assert.equal(workflows.snapshotSpec(companion.id, undefined, a).gearName, first.name);
+  assert.equal(workflows.snapshotSpec(companion.id, { mode: 'preset', gearId: first.id }, b).gearName, first.name);
 });

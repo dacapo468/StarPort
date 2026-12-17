@@ -4,7 +4,9 @@ Use the package for your operating system and architecture. The Node runtime and
 
 ## Windows x64
 
-Run the installer as your own user. The default install directory is `%LOCALAPPDATA%\Programs\StarPort`. Open StarPort from Start. A desktop shortcut and launch after installation are available in Setup.
+Run the installer as your own user. Setup uses Clear Sky in Windows light mode and Deep Space in dark mode. The default folder is `%LOCALAPPDATA%\Programs\StarPort`. Setup adds StarPort to Start. Creating a desktop shortcut and launching StarPort are checked by default on first installation. An upgrade keeps your installation folder and leaves a deleted desktop shortcut off unless you select it again.
+
+To pin StarPort, use **Pin to taskbar** on the native welcome screen and confirm in Windows. If unavailable, search for StarPort in Start, right-click it and choose **Pin to taskbar**. If an older pin appears separately from the running app after an upgrade, unpin the old icon and pin StarPort again from Start.
 
 Run a newer installer over the same directory to upgrade. Wait for conversations and workflows to finish before trying again if Setup reports that StarPort is busy. Uninstall from Windows Settings. Choose the option to delete user data only when you intend to remove your history, projects and settings.
 
@@ -14,11 +16,15 @@ Unsigned downloads may trigger SmartScreen. Verify the published SHA-256 and the
 
 Extract the ZIP for Apple silicon or Intel and drag **StarPort.app** to Applications or your own Applications folder. On upgrade, wait for tasks to complete, quit StarPort, then replace the app at the same path. Launch again to load the new release. To uninstall, stop the service from Terminal and remove the app bundle.
 
+Choose **Starport → Create Desktop Alias** for a Finder shortcut. To keep the app in the Dock, Control-click its Dock icon and select **Options → Keep in Dock**.
+
 The ad-hoc signed build is not notarized. After trying to open a verified download, use **System Settings → Privacy & Security → Open Anyway**. This is the route on macOS 15 and later. [Apple Support](https://support.apple.com/en-us/102445)
 
 ## Linux x64
 
 Extract the tarball and run `./install.sh` as your own user. Open StarPort from the application menu or run `~/.local/bin/starport`. Re-run the new archive’s installer to upgrade. If it reports active conversations or workflows, wait for them to finish and retry. Run `~/.local/opt/starport/uninstall.sh` to uninstall, or pass `--purge` to remove user data as well. The package uses a Chromium-family browser when available and falls back to the default browser via `xdg-open`.
+
+On a first install with a desktop directory, press Enter to accept the desktop shortcut. Use `./install.sh --no-desktop-shortcut` to opt out or `./install.sh --desktop-shortcut` to add it later. Desktop environments control whether icons appear. In GNOME, right-click StarPort in Applications and add it to Favorites. In KDE Plasma, choose **Pin to Task Manager**.
 
 ## Data, startup and recovery
 
@@ -36,4 +42,13 @@ To import data from an older source ZIP, stop the old StarPort first, then pass 
 - macOS from the app’s `Contents/Resources/app` directory: `./runtime/node scripts/package-control.mjs import-data '/path/to/old/.data'`. Use `stop` to stop the background service.
 - Linux: `~/.local/bin/starport import-data /path/to/old/.data`.
 
-Providers that use a local CLI need that CLI and its own login. The first Claude conversation or history import downloads the pinned Claude Agent SDK from the npm registry. If setup fails, check the connection or configured npm registry and retry. The rest of StarPort remains available. TeX compilation and optional project tools require the tools associated with those features. [安装说明](zh-CN/install.md)
+## Connect your first companion
+
+When no tools are connected, open a new chat and pick a companion that works with your account or API key. Choose Ollama for local models. To add more tools later, open **Settings → AI access**.
+
+1. StarPort looks for the tool on your computer. If it is missing, follow the link to the official installation guide. Return to StarPort to check again. If you have several installations, choose the executable you want to use.
+2. Sign in or configure a key in the original tool. For Ollama, start the service and download a model.
+3. Choose a model and save your first preset. For DeepSeek Harness, choose the account or API entry that matches your setup. If an older preset is missing a model or service, edit it before sending a message.
+4. Send a message to verify the connection. A reply confirms that the call succeeded. The chat is saved and usage may be billed.
+
+The first Claude conversation or history import downloads the pinned Claude Agent SDK from the npm registry. If setup fails, check the connection or configured npm registry and retry. The rest of StarPort remains available. TeX compilation and optional project tools require the tools associated with those features. [安装说明](zh-CN/install.md)

@@ -102,7 +102,7 @@ test('model settings render in both languages, four themes and the narrow layout
       }
     }
   }
-  await evaluate("Array.from(document.querySelectorAll('#settings-model-manager button')).find(button => button.dataset.i18n === '连接与数据').click()");
+  await evaluate("Array.from(document.querySelectorAll('#settings-model-manager button')).find(button => button.dataset.i18n === 'AI接入').click()");
   assert.equal(await evaluate('StarportSettings.tab'), 'connections');
   await click('#settings-tab-model-manager');
   await viewport(1440, 1000);

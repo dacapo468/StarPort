@@ -1,12 +1,114 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,unlinkSync,readFileSync,rmSync} from 'node:fs';
-import {join} from 'node:path';
+import {delimiter,dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {ACP_PROVIDER_IDS,PROVIDER_IDS} from '../src/provider-ids.mjs';
 import {discover,ProviderRegistry,PROVIDERS} from '../src/providers.mjs';
 import {Store} from '../src/storage.mjs';
-import {dirname} from 'node:path';
+
+function sandbox(t,environment={}){
+  const root=mkdtempSync(join(tmpdir(),'starport-provider-discovery-'));
+  const changes={
+    [process.platform==='win32'?'USERPROFILE':'HOME']:root,
+    LOCALAPPDATA:join(root,'local'),APPDATA:join(root,'roaming'),...environment
+  };
+  const before=Object.fromEntries(Object.keys(changes).map(key=>[key,process.env[key]]));
+  for(const [key,value] of Object.entries(changes)){
+    if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+  t.after(()=>{
+    for(const [key,value] of Object.entries(before)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+    rmSync(root,{recursive:true,force:true});
+  });
+  const write=(file,content='fixture')=>{
+    const path=join(root,file);
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,content,{mode:0o755});
+    return path;
+  };
+  return {root,write};
+}
+
+test('Windows discovery keeps configured, PATH, Store and native fallback precedence', {skip:process.platform!=='win32'}, t=>{
+  const {root,write}=sandbox(t);
+  const discoverWith=(id,override={},searchPath='',packagedCodex=()=>null)=>discover(root,id,override,{searchPath,packagedCodex});
+  const direct=write('local/OpenAI/Codex/bin/codex.exe');
+  const cached=write('local/OpenAI/Codex/bin/cache/codex.exe');
+  assert.equal(discoverWith('codex').command,direct);
+  const native=write('local/Programs/OpenAI/Codex/bin/codex.exe');
+  assert.equal(discoverWith('codex').command,native);
+  const store=write('store/codex.exe');
+  assert.equal(discoverWith('codex',{},dirname(direct),()=>store).command,store);
+  assert.equal(discoverWith('codex',{command:cached},dirname(direct),()=>store).command,cached);
+  assert.equal(discoverWith('codex',{},dirname(native),()=>store).command,native);
+
+  const pkg=write('local/Microsoft/WinGet/Packages/GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe/copilot.exe');
+  assert.equal(discoverWith('copilot').command,pkg);
+  const link=write('local/Microsoft/WinGet/Links/copilot.exe');
+  assert.equal(discoverWith('copilot').command,link);
+  const msi=write('local/GitHubCopilotCLI/copilot.exe');
+  assert.equal(discoverWith('copilot').command,msi);
+  const fromPath=write('first/copilot.exe');
+  assert.equal(discoverWith('copilot',{},dirname(fromPath)).command,fromPath);
+  assert.equal(discoverWith('copilot',{command:link},dirname(fromPath)).command,link);
+  assert.equal(discoverWith('copilot',{command:join(root,'missing.exe')}),null);
+});
+
+test('Windows Qwen standalone uses the bundled Node, while earlier npm and explicit choices win', {skip:process.platform!=='win32'},t=>{
+  const {root,write}=sandbox(t,{QWEN_INSTALL_ROOT:undefined,QWEN_INSTALL_BIN_DIR:undefined,QWEN_INSTALL_LIB_DIR:undefined});
+  const archive='local/qwen-code/qwen-code/';
+  const launcher=write(archive+'bin/qwen.cmd','@echo off');
+  const shim=write('local/qwen-code/bin/qwen.cmd','@echo off\r\ncall "'+launcher+'" %*\r\n');
+  const manifest=write(archive+'manifest.json',JSON.stringify({name:'@qwen-code/qwen-code'}));
+  const command=write(archive+'node/node.exe'),entry=write(archive+'lib/cli.js');
+  const lookup=(override={},searchPath='')=>discover(root,'qwen',override,{searchPath});
+  assert.deepEqual(lookup(),{command,prefixArgs:[entry]});
+  assert.deepEqual(lookup({command:shim,prefixArgs:['--help']}),{command,prefixArgs:[entry,'--help']});
+  const relocated=write('tools/qwen.cmd','@echo off\r\ncall "'+launcher+'" %*\r\n');
+  assert.deepEqual(lookup({command:relocated}),{command,prefixArgs:[entry]});
+
+  const npm=write('roaming/npm/qwen.cmd','@node "%~dp0\\node_modules\\fixture\\index.cjs" %*');
+  const npmEntry=write('roaming/npm/node_modules/fixture/index.cjs');
+  assert.deepEqual(lookup({},dirname(npm)+delimiter+dirname(shim)),{command:process.execPath,prefixArgs:[npmEntry]});
+  assert.deepEqual(lookup({},dirname(shim)+delimiter+dirname(npm)),{command,prefixArgs:[entry]});
+  const stale=write('stale/qwen.cmd','@echo unsupported'),exe=write('next/qwen.exe');
+  assert.deepEqual(lookup({},dirname(stale)+delimiter+dirname(exe)),{command:exe,prefixArgs:[]});
+  assert.deepEqual(lookup(),{command:process.execPath,prefixArgs:[npmEntry]});
+  unlinkSync(npm);
+  unlinkSync(manifest);
+  assert.equal(lookup(),null);
+});
+
+test('Kimi and Qoder resolve native install roots with stale PATH',t=>{
+  const {root,write}=sandbox(t,{KIMI_INSTALL_DIR:undefined,QODER_CLI_BIN:undefined});
+  const suffix=process.platform==='win32'?'.exe':'';
+  const kimi=write('.kimi-code/bin/kimi'+suffix);
+  const qoder=write('.local/bin/qodercli'+suffix);
+  const lookup=id=>discover(root,id,{},{searchPath:''})?.command;
+  assert.equal(lookup('kimi'),kimi);
+  assert.equal(lookup('qoder'),qoder);
+});
+
+test('POSIX discovery checks known user CLI paths without PATH', {skip:process.platform==='win32'},t=>{
+  const {root,write}=sandbox(t,{GROK_HOME:undefined});
+  for(const [id,file] of Object.entries({
+    antigravity:'.local/bin/agy', codex:'.local/bin/codex', claude:'.local/bin/claude',
+    deepseek:'.local/bin/dsh', grok:'.grok/bin/grok', qwen:'.local/bin/qwen'
+  })){
+    assert.equal(discover(root,id,{},{searchPath:''})?.command,write(file));
+  }
+  const release='.minimax-code/releases/1.0.0/';
+  write('.minimax-code/current','1.0.0');
+  const pkg=release+'lib/node_modules/@minimax-ai/code/';
+  write(pkg+'package.json',JSON.stringify({name:'@minimax-ai/code',bin:{mcode:'cli.js'}}));
+  const entry=write(pkg+'cli.js');
+  const command=write('.minimax-code/runtime/node/bin/node');
+  write(release+'.mcode-launcher',"#!/bin/sh\nnode='"+command+"'\n");
+  assert.deepEqual(discover(root,'mcode',{},{searchPath:''}),{command,prefixArgs:[entry]});
+});
 
 test('managed ZCode follows the newest built release even after the old directory disappears', {skip:process.platform!=='win32'},t=>{
   const dir=mkdtempSync(join(tmpdir(),'sp-zcode-upgrade-'));
@@ -214,4 +316,81 @@ test('a call that worked keeps the program check, a failed one checks again, and
     assert.equal((await registry.probe('antigravity')).verification.ok,false);assert.equal(launches(),2);
     await registry.probe('antigravity',true);assert.equal(launches(),3);
   }finally{store.close();}
+});
+
+test('Codex stays installed when exporting optional capability schema fails',async t=>{
+  const {root,write}=sandbox(t);
+  const cli=write('codex.mjs',[
+    "if(process.argv[2]==='--version')console.log('codex 1.0.0');",
+    "else{console.error('unsupported subcommand');process.exitCode=2;}"
+  ].join('\n'));
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const registry=new ProviderRegistry(root,root,store);
+  registry.configure('codex',{command:process.execPath,prefixArgs:[cli]});
+  const result=await registry.probe('codex',true);
+  assert.equal(result.status,'installed');
+  assert.equal(result.version,'codex 1.0.0');
+  assert.equal(result.loggedIn,undefined);
+  assert.equal(result.nativeAutoReview,false);
+  assert.deepEqual(result.fields.find(field=>field.key==='mode').choices.map(choice=>choice.value),['chat']);
+});
+
+test('an explicitly configured Windows script is found even when its wrapper is unsupported',
+  {skip:process.platform!=='win32'},async t=>{
+    const {root,write}=sandbox(t);
+    const command=write('wrapper.cmd','@echo unsupported');
+    const store=new Store(':memory:');
+    t.after(()=>store.close());
+    const registry=new ProviderRegistry(root,root,store);
+    registry.configure('qwen',{command,prefixArgs:[]});
+    const result=await registry.probe('qwen');
+    assert.equal(result.installed,true);
+    assert.equal(result.status,'check-failed');
+    assert.match(result.error,/无法直接启动此 Windows 脚本/);
+    unlinkSync(command);
+    assert.equal((await registry.probe('qwen',true)).status,'missing');
+  });
+
+test('auth probes leave ambiguous failures unknown and never return login output',async t=>{
+  const {root,write}=sandbox(t);
+  const cli=write('agy.mjs',[
+    "const [mode,...args]=process.argv.slice(2);",
+    "if(args[0]==='--version')console.log('agy 1.0.0');",
+    "if(args.join(' ')==='help login')console.log('--status');",
+    "if(args.join(' ')==='login --status'){",
+    "  console.error(mode==='logout'?'Not logged in':'Authentication service unavailable: private-account');",
+    "  process.exitCode=1;",
+    "}"
+  ].join('\n'));
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const registry=new ProviderRegistry(root,root,store);
+  const probe=mode=>registry.check('antigravity',{command:process.execPath,prefixArgs:[cli,mode]},'fixture');
+  const ambiguous=await probe('error');
+  assert.equal(ambiguous.status,'installed');
+  assert.equal(ambiguous.loggedIn,undefined);
+  assert.doesNotMatch(JSON.stringify(ambiguous),/private-account/);
+  assert.equal((await probe('logout')).loggedIn,false);
+});
+
+test('a disappearing launcher gets an update grace period and can recover without caching missing',async t=>{
+  const {root,write}=sandbox(t);
+  const command=write(process.platform==='win32'?'agy.exe':'agy');
+  const store=new Store(':memory:');
+  t.after(()=>store.close());
+  const registry=new ProviderRegistry(root,root,store);
+  registry.configure('antigravity',{command,prefixArgs:[]});
+  registry.check=async (_id,runtime)=>({installed:!!runtime,status:runtime?'installed':'missing'});
+  assert.equal((await registry.probe('antigravity')).status,'installed');
+  unlinkSync(command);
+  const updating=await registry.probe('antigravity');
+  assert.equal(updating.status,'check-failed');
+  assert.equal(updating.temporarilyUnavailable,true);
+  write(process.platform==='win32'?'agy.exe':'agy','replacement');
+  assert.equal((await registry.probe('antigravity')).status,'installed');
+  unlinkSync(command);
+  assert.equal((await registry.probe('antigravity')).temporarilyUnavailable,true);
+  registry.installGaps.set('antigravity',Date.now()-1);
+  assert.equal((await registry.probe('antigravity')).status,'missing');
 });

@@ -41,7 +41,7 @@ test('HTTP deletion is authenticated, blocks running work, and project membershi
   const hub=createHub({port:0,dataDir:mkdtempSync(join(tmpdir(),'starport-actions-')),registry,implementations:{codex:async({setControl})=>{await new Promise(resolve=>setControl({stop:resolve}));}}});
   const port=await hub.listen();t.after(()=>hub.close());const base='http://127.0.0.1:'+port,headers={'X-Hub-Token':hub.token,'Content-Type':'application/json'};
   const project=hub.store.workbench.create({name:'Project',workspace:process.cwd()});
-  const chat=hub.store.newChat({workspace:process.cwd(),project_bound:1,world_visible:0});
+  const chat=hub.store.newChat({workspace:process.cwd(),project_bound:1,world_visible:0,options:{codex:{model:'fixture'}}});
   const url=base+'/api/chats/'+chat.id;
   assert.equal((await fetch(url,{method:'DELETE'})).status,401);
   assert.equal((await fetch(url,{method:'DELETE',headers:{...headers,Origin:'https://evil.example'}})).status,403);
