@@ -698,7 +698,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           const input=await body(req,4096);
           json(res,{ok:true,...await plugins.setEnabled(pluginToggle[1],input?.enabled,{confirmed:input?.confirmed})});return;
         }
-        const pluginBodyLimit=(path==='/api/world/avatar'||path==='/api/world/prop')?96*1024*1024:(path==='/api/world/portrait'||path==='/api/world/companion-avatar')?16*1024*1024:4*1024*1024;
+        const pluginBodyLimit=(path==='/api/world/avatar'||path==='/api/world/prop')?96*1024*1024:path==='/api/world/portrait'?33*1024*1024:path==='/api/world/companion-avatar'?16*1024*1024:4*1024*1024;
         const pluginResult=await plugins.handle(req.method,path,limit=>body(req,Math.min(Number(limit)||pluginBodyLimit,96*1024*1024)),
           pluginRequest(req,res,url));
         if(pluginResult?.status===200&&path==='/api/world/state'&&req.method==='GET'){

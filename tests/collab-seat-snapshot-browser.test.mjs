@@ -182,14 +182,20 @@ test('Edge saves seats before sending and keeps each queue row and running card 
       const transport=window.fetch;
       window.fetch=(...args)=>{
         if(args[1]?.method==='PATCH'&&String(args[0]).includes('/collab-mounts/'))
-          return Promise.resolve(new Response(JSON.stringify({error:'隔离验收：席位保存失败'}),{status:409}));
+          return new Promise(resolve=>{ window.rejectSeatSave=()=>resolve(
+            new Response(JSON.stringify({error:'隔离验收：席位保存失败'}),{status:409})); });
         return transport(...args);
       };
       window.restoreTransport=()=>{window.fetch=transport;};
     })()`);
     await pick('erwin','Gemini');
+    // Keep the save in flight until sendInput has joined it. Sending after an already
+    // rejected save is a different operation, exercised by the retry below.
+    await desktop.wait('typeof window.rejectSeatSave==="function"');
     await type(desktop,'保留这条草稿');
     await desktop.evaluate('void sendInput()');
+    assert.equal(store.queue.list(chat.id).length,3);
+    await desktop.evaluate('window.rejectSeatSave()');
     await desktop.wait("document.querySelector('#toast').textContent.includes('席位保存失败')");
     assert.equal(await desktop.evaluate("document.querySelector('#prompt').value"),'保留这条草稿');
     assert.equal(store.queue.list(chat.id).length,3);

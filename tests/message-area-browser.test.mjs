@@ -78,8 +78,19 @@ test('message layout, citation, avatars, draft forks and edit across two windows
   await c.call('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
   for(const theme of ['sea','port','deep-space']){
     await evaluate('StarportTheme.set('+JSON.stringify(theme)+')');
+    // Wait for the theme transition. Deep Space uses an amber link and the other two use blue.
+    await wait(`(() => {
+      const link = $('.starport-chat-link');
+      const sample = document.createElement('span');
+      sample.style.color = 'var(--chat-link-blue)';
+      document.body.append(sample);
+      const expected = getComputedStyle(sample).color;
+      sample.remove();
+      return getComputedStyle(link).color === expected;
+    })()`, 'Link did not settle on the ' + theme + ' theme color');
     const [color,notice,bar]=await evaluate("[getComputedStyle($('.starport-chat-link')).color,getComputedStyle($('.notice')).backgroundColor,getComputedStyle($('.notice')).borderLeftWidth]");
-    const rgb=color.match(/\d+/g).map(Number);assert.ok(rgb[2]>rgb[0],theme+' '+color);
+    const rgb=color.match(/\d+/g).map(Number);
+    assert.ok(theme==='deep-space' ? rgb[0]>rgb[1] && rgb[1]>rgb[2] : rgb[2]>rgb[0],theme+' '+color);
     assert.match(notice,/0\.07/);assert.equal(bar,'2px');
     if(shots)await c.screenshot(join(shots,theme+'.png'));
   }

@@ -98,7 +98,11 @@ test('the sidebar clocks follow the active conversation on desktop and mobile', 
   const shot = (browser, file) => output && browser.screenshot(join(output, file + '.png'));
   const renderAt = (browser, started, seconds) => browser.evaluate(`(() => {
     const now = Date.now;
-    try { Date.now = () => Date.parse(${q(started)}) + ${seconds * 1000}; StarportWorkflows.tick(); }
+    try {
+      Date.now = () => Date.parse(${q(started)}) + ${seconds * 1000};
+      StarportWorkflows.tick();
+      return ${time};
+    }
     finally { Date.now = now; }
   })()`);
 
@@ -186,8 +190,8 @@ test('the sidebar clocks follow the active conversation on desktop and mobile', 
     await expectRun(desktop, older);
     assert.ok(await desktop.evaluate(box('#features') + '.width <= 221'));
     assert.equal(await checkLong(desktop), true);
-    await renderAt(desktop, older.started, 3730);
-    assert.equal(await desktop.evaluate(time), '1:02:10');
+    // Read in the same tick, before the real one-second timer can repaint.
+    assert.equal(await renderAt(desktop, older.started, 3730), '1:02:10');
     await shot(desktop, '03-long-name-narrow-220');
     await desktop.viewport(2560, 1440);
     await desktop.evaluate("document.documentElement.style.zoom = '75%'");

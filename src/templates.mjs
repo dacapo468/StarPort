@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve, sep } from 'node:path';
+import { customPortraitDirectory, exportedPortrait } from './portrait-gallery.mjs';
 import { sanitizeBondPack } from '../public/world/engine/bond-pack.js';
 import { BOND_PACK_LIMIT, importedBondAsset, readBondAsset, writeBondAsset } from './bond-assets.mjs';
 import { withTx } from './intimacy.mjs';
@@ -360,8 +361,11 @@ export class TemplatesManager {
       const av = this.readAssetIfPresent(this.companionAvatarsDir, portable.avatarImage, 12 * 1024 * 1024);
       if (av) assets.avatarImage = { ...av, mime: imageMime(av.filename) };
     }
+    const portrait = exportedPortrait(this.store, id, portable.portrait);
+    portable.portrait = portrait.filename;
     if (portable.portrait && (includeBuiltinAssets || !BUILTIN_STANDARD_PORTRAITS.has(portable.portrait))) {
-      const pt = this.readAssetIfPresent(this.portraitsDir, portable.portrait, 24 * 1024 * 1024);
+      const dir = portrait.custom ? customPortraitDirectory(this.worldDir, id) : this.portraitsDir;
+      const pt = this.readAssetIfPresent(dir, portable.portrait, 24 * 1024 * 1024);
       if (pt) assets.portrait = { ...pt, mime: imageMime(pt.filename) };
     }
 

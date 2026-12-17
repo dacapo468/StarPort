@@ -58,6 +58,7 @@ async function browser(t,profile){
     return data.result.value;
   };
   await call('Page.enable');await call('Runtime.enable');
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
   return {call,evaluate,errors,contexts};
 }
@@ -1000,7 +1001,7 @@ test('Edge verifies the memory journal, canvas capture, animated stage and bilin
     assert.notEqual(still, first, 'The representative frame differs from the opening pose');
     await delay(160);
     assert.equal(await evaluate(pixels), still);
-    await call('Emulation.setEmulatedMedia', { features: [] });
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await check(stage + '.dataset.stageState === "playing"', 'Motion resumes');
     await evaluate('window.__previousMemoryStage = '+stage);
     await evaluate('StarportI18n.setLanguage("en")');

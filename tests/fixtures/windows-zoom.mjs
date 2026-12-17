@@ -14,7 +14,7 @@ export async function waitFor(check, label) {
     if (result) return result;
     await delay(25);
   } while (Date.now() < deadline);
-  assert.fail('Timed out waiting for ' + label);
+  assert.fail('Timed out waiting for ' + (typeof label === 'function' ? label() : label));
 }
 
 export async function listen(server) {
@@ -36,13 +36,33 @@ function pageMarkup(path, slow = false) {
     'if (typeof data?.zoom === "number") window.zoomMessages.push(data.zoom); });</script>';
 }
 
+// Let this isolated WebView reserve its own port. A port chosen by a temporary
+// Node server may be reallocated before WebView2 finishes starting.
+export async function webViewPort(dir) {
+  return waitFor(async () => {
+    const info = await readFile(join(dir, 'EBWebView', 'DevToolsActivePort'), 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    const port = Number(info?.split('\n')[0]);
+    return Number.isInteger(port) && port > 0 && port <= 65535 && port;
+  }, 'the isolated WebView2 DevTools port after successful navigation');
+}
+
 export async function connect(debugPort, url) {
+  let status = 'no response';
   const target = await waitFor(async () => {
-    let response;
-    try { response = await fetch('http://127.0.0.1:' + debugPort + '/json/list'); }
-    catch { return false; }
-    return (await response.json()).find(page => page.url === url);
-  }, 'DevTools target');
+    try {
+      const response = await fetch('http://127.0.0.1:' + debugPort + '/json/list', { signal: AbortSignal.timeout(1500) });
+      if (!response.ok) { status = 'HTTP ' + response.status; return false; }
+      const pages = await response.json();
+      status = 'available targets: ' + pages.map(page => page.type + ' ' +
+        (page.url.startsWith(new URL(url).origin + '/') ? new URL(page.url).pathname : 'other origin')).join(', ');
+      return pages.find(page => page.url === url && page.webSocketDebuggerUrl);
+    } catch (error) {
+      status = error.cause?.code || error.name;
+      return false;
+    }
+  }, () => 'DevTools target ' + new URL(url).pathname + ' (' + status + ')');
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await once(socket, 'open');
   const pending = new Map();
@@ -98,9 +118,6 @@ export async function verifyWindowsZoom(t, exe) {
   let app, exit, page;
   try {
     const origin = 'http://127.0.0.1:' + await listen(server);
-    const reserve = createServer();
-    const debugPort = await listen(reserve);
-    await new Promise(resolve => reserve.close(resolve));
     const store = join(dir, 'starport-zoom.json');
     const ready = join(dir, 'ready');
     const preset = factor => writeFile(store, JSON.stringify({
@@ -114,7 +131,7 @@ export async function verifyWindowsZoom(t, exe) {
         STARPORT_MUTE_ALERTS: '1',
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
           process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-          '--remote-debugging-port=' + debugPort, '--disable-background-networking', '--mute-audio'
+          '--remote-debugging-port=0', '--disable-background-networking', '--mute-audio'
         ].filter(Boolean).join(' ')
       }
     });
@@ -126,7 +143,7 @@ export async function verifyWindowsZoom(t, exe) {
       if (status?.startsWith('failed:')) throw Error(status);
       return status === 'ready';
     }, 'isolated WebView2 readiness'), exit.then(result => { throw Error('Early StarPort exit: ' + result); })]);
-    page = await connect(debugPort, origin + '/');
+    page = await connect(await webViewPort(dir), origin + '/');
 
     // Reset to calibrate the effective device scale independently of monitor DPI.
     const reset = ['0', 'Digit0', 48];

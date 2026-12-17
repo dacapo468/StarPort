@@ -11,6 +11,19 @@ globalThis.StarportSetup = (() => {
     codebuddy: ['Hunyuan', 'hunyuan'], qoder: ['Qoder'], qodercn: ['Qoder CN'],
     copilot: ['Copilot'], opencode: ['OpenCode'], ollama: ['Ollama']
   };
+  // Other tools that can run each companion's model family. The official tool comes first.
+  // A connected alternative stays listed only if its own model list confirms the family.
+  const channelMap = {
+    codex: ['codex', 'copilot', 'opencode'], claude: ['claude', 'copilot', 'opencode'],
+    antigravity: ['antigravity', 'copilot', 'opencode'], deepseek: ['deepseek', 'qodercn', 'ollama', 'opencode'],
+    kimi: ['kimi', 'opencode'], qwen: ['qwen', 'qodercn', 'ollama', 'opencode'],
+    zcode: ['zcode', 'ollama', 'opencode'], mcode: ['mcode', 'opencode'], grok: ['grok', 'copilot', 'opencode']
+  };
+  const families = {
+    codex: /\bgpt[-\s]?\d|\bo[1-9]\b/i, claude: /\bclaude\b|\b(?:sonnet|opus|haiku|fable)[-\s]?\d/i, antigravity: /\bgemini\b|\bgemini\d/i,
+    deepseek: /^deepseek/i, kimi: /^(?:kimi|moonshot)/i, qwen: /^(?:qwen|qwq)/i,
+    zcode: /^(?:glm|chatglm)/i, mcode: /^minimax/i, grok: /^grok/i
+  };
   const say = (zh, en) => i18n.language === 'en' ? en : zh;
   const remote = () => document.querySelector('meta[name="starport-mobile-channel"]')?.content === '1';
   const button = (text, onclick, cls = 'sp-btn') => el('button', { type:'button', class:cls, text, onclick });
@@ -42,7 +55,7 @@ globalThis.StarportSetup = (() => {
     }).catch(() => { loading = null; });
     return loading;
   }
-  // Readiness selects the welcome layout. Only a verified reply earns the connected badge.
+  // Readiness controls the tool shortcuts. Only a verified reply earns the connected badge.
   function phase(p) {
     if (p.status === 'missing') return 'missing';
     if (p.temporarilyUnavailable || p.status === 'check-failed') return 'error';
@@ -91,42 +104,6 @@ globalThis.StarportSetup = (() => {
     const [, file] = profiles[p.id] || [p.name];
     return file ? avatar({ avatarImage:file+'.png', avatar:p.initials }) : badge(p);
   }
-  function identity(p) {
-    const [name] = profiles[p.id] || [p.name];
-    return [face(p), el('strong', {text:name})];
-  }
-
-  function renderWelcome(root) {
-    const all = state.providers || [];
-    const tools = all.filter(p => !p.retired && !p.custom);
-    const show = tools.length && !all.some(connected) && !all.some(p => !p.retired &&
-      (p.temporarilyUnavailable || p.previouslyVerified && p.installed && p.loggedIn == null && p.status === 'installed'));
-    const heading = root.parentElement.querySelector('h1');
-    const title = show ? t('连接你的第一位伙伴') : t('选一位伙伴，开始新对话');
-    if (heading && heading.textContent !== title) heading.textContent = title;
-    if (!show) return false;
-    const signature = JSON.stringify(['setup', i18n.language, tools.map(p =>
-      [p.id, p.installed, p.loggedIn, p.version, p.status, p.hasModels, phase(p)])]);
-    if (root.dataset.signature === signature) return true;
-    root.dataset.signature = signature;
-    const bar = el('div', {class:'setup-lead'}, [
-      el('span', {text:say('选择本机正在使用的工具。','Choose a tool you use on this computer.')}),
-      button(t('AI接入'), settings, 'room-text-action')
-    ]);
-    const grid = el('div', {class:'setup-grid'});
-    for (const p of tools.sort((a,b) => Number(b.installed) - Number(a.installed))) {
-      const card = el('button', {type:'button', class:'setup-card', 'data-provider':p.id, 'aria-haspopup':'dialog',
-        title:p.name, onclick:() => open(p.id, {origin:'welcome'})}, [
-        ...identity(p), icon('chevron'),
-        el('span', {class:'setup-need',text:phase(p) === 'missing' ? toolName(p) : status(p)})
-      ]);
-      grid.append(card);
-    }
-    root.replaceChildren(bar, grid, el('div', {class:'welcome-connection-links'}, [
-      button(t('创建新伙伴'), () => StarportAgentsRoom.createWelcomeCompanion(), 'room-text-action')
-    ]));
-    return true;
-  }
   function renderWelcomeIfVisible() {
     if (!state.chat) StarportAgentsRoom.renderWelcomeCompanions(document.getElementById('welcome-providers'));
   }
@@ -141,10 +118,45 @@ globalThis.StarportSetup = (() => {
     row.querySelector('header').append(action);
   }
 
-  async function chat(id) {
+  async function chat(id, owner = id, companionId) {
     document.querySelector('#settings-dialog[open]')?.close();
     if (state.chat) newChat();
-    await StarportAgentsRoom.startSetupChat(id, profiles[id]?.[0] || provider(id).name);
+    await StarportAgentsRoom.startSetupChat(id, profiles[owner]?.[0] || provider(id).name, owner, companionId);
+  }
+
+  async function servesFamily(owner, id) {
+    if (id === owner) return true;
+    let deadline;
+    try {
+      const list = await Promise.race([fetchProviderModels(id, false, true),
+        new Promise(resolve => { deadline = setTimeout(resolve, 1500); })]);
+      return ['native','configured','manual'].includes(list?.source) &&
+        list.models?.some(row => matchesFamily(owner, row));
+    } catch { return false; }
+    finally { clearTimeout(deadline); }
+  }
+  function matchesFamily(owner, row) {
+    const family = families[owner];
+    const model = (row.resolvedModel || row.id || '').split('/').at(-1);
+    return !!family && (family.test(model) || !row.resolvedModel && !/distill/i.test(model) && family.test(row.label || ''));
+  }
+  async function channelsFor(owner) {
+    const ids = (channelMap[owner] || [owner]).filter(id => id === owner || (provider(id) && !provider(id).retired));
+    if (ids.length < 2) return { routes: ids, preferred: owner };
+    const tools = ids.map(id => provider(id));
+    const ready = await Promise.all(tools.map((p, index) => connected(p) && servesFamily(owner, ids[index])));
+    const routes = ids.filter((id, index) => id === owner || !connected(tools[index]) || ready[index]);
+    const preferred = ids[ready.indexOf(true)] || routes.find(id => phase(provider(id)) === 'login') || owner;
+    return { routes, preferred };
+  }
+  // Used by the welcome page to show companions reachable through any connected channel.
+  const reachable = owner => (channelMap[owner] || [owner]).some(id => provider(id) && connected(provider(id)));
+  function channelTag(owner, id) {
+    const p = provider(id);
+    const now = connected(p) ? say('已连接','Connected') : phase(p) === 'login' ? say('已安装，未登录','Installed, signed out') :
+      p.installed ? say('已安装','Installed') : id !== owner && id !== 'ollama' && say('未安装','Not installed');
+    return [id === owner && say('官方（推荐）','Official (recommended)'), id === 'ollama' && say('本机运行','Runs locally'), now]
+      .filter(Boolean).join(' · ');
   }
 
   const para = text => el('p', {text});
@@ -197,8 +209,8 @@ globalThis.StarportSetup = (() => {
   const meet = (zh, en) => say([zh, '我就能来星港和你碰头了。'], en);
   const talk = (zh, en) => say([zh, '切回来就能聊。'], en);
 
-  function hint(p, key, service) {
-    const partner = !!profiles[p.id]?.[1];
+  function hint(p, key, service, owner = p.id) {
+    const partner = !!profiles[owner]?.[1];
     const name = toolName(p);
     switch (key) {
       case 'missing':
@@ -212,6 +224,8 @@ globalThis.StarportSetup = (() => {
           'Install the CLI from the official site and sign in so we can meet in Starport.');
         if (p.id === 'opencode') return say('从官网安装 OpenCode 命令行版并连接模型服务，切回星港就会重新检测。',
           'Install the OpenCode CLI and connect a model provider, then return to Starport to check again.');
+        if (owner !== p.id) return meet(`去官网装好并登录 ${name}，`,
+          `Install and sign in to ${name} so we can meet in Starport.`);
         return partner ? meet('去官网装好并登录一下，',
           'Install it from the official site and sign in so we can meet in Starport.')
           : say(`去官网装好并登录 ${name}，切回星港就会重新检测。`,
@@ -237,9 +251,11 @@ globalThis.StarportSetup = (() => {
     }
   }
 
-  function hasSelectedGear(id) {
-    return StarportAgentsRoom.roomInfo()?.members?.some(companion => companion.gears?.some(gear =>
-      (gear.provider || companion.provider) === id && gear.model?.trim() && (id !== 'deepseek' || gear.service?.trim())));
+  function hasSelectedGear(id, owner, companionId) {
+    return StarportAgentsRoom.roomInfo()?.members?.some(companion =>
+      (companionId ? companion.id === companionId : owner === id || companion.provider === owner) &&
+      companion.gears?.some(gear => (gear.provider || companion.provider) === id && gear.model?.trim() &&
+        (id !== 'deepseek' || gear.service?.trim())));
   }
 
   function deepseekHelp(key, service, recipe) {
@@ -267,13 +283,23 @@ globalThis.StarportSetup = (() => {
     ])];
   }
 
-  async function open(id, {origin, onReturn, path = false, switchGear, accepted = false, selection} = {}) {
+  async function open(id, {origin, onReturn, path = false, switchGear, accepted = false, selection, companion} = {}) {
     if (provider(id)?.custom) { settings(); return; }
     if (!catalog) await loadCatalog();
-    const recipe = catalog?.recipes[id];
+    const owner = id;
+    let recipe = catalog?.recipes[id];
     if (!recipe || !provider(id)) { toast(t('未能加载接入指南，请重试。')); return; }
     if (document.querySelector('.setup-dialog[open]')) return;
-    let p = provider(id);
+    // Companion entry points can connect through another tool that runs the same model family.
+    const family = companion?.provider || owner;
+    const companionSetup = !!companion || origin === 'welcome';
+    const {routes, preferred} = companionSetup ? await channelsFor(family) : {routes:[owner], preferred:owner};
+    if (document.querySelector('.setup-dialog[open]')) return;
+    if (catalog.recipes[preferred] && provider(preferred)) {
+      id = preferred;
+      recipe = catalog.recipes[id];
+    }
+    let p = provider(id), route = 0, unavailableModel = false;
     const local = !remote() && catalog.local;
     const canChat = origin !== 'gear' && origin !== 'send';
     const dialog = el('dialog', {class:'sp-dialog sp-dialog-standard setup-dialog', 'aria-labelledby':'setup-title'});
@@ -281,10 +307,17 @@ globalThis.StarportSetup = (() => {
     const dismiss = button('', close, 'sp-btn sp-btn-ghost sp-btn-icon setup-close');
     dismiss.setAttribute('aria-label', t('关闭'));
     dismiss.append(icon('cross'));
-    const [portrait, name] = identity(p);
+    const [portrait, name] = companion ? [avatar(companion), companion.name] :
+      [face(provider(owner)), profiles[owner]?.[0] || provider(owner).name];
     const subtitle = el('small');
+    const switcher = routes.length > 1 ? el('button', {type:'button', class:'setup-channel',
+      'aria-haspopup':'menu', 'aria-expanded':'false', 'aria-label':say('接入渠道','Connect via'),
+      onclick:() => StarportUI.menu(switcher, routes.map(choice => ({
+        label:provider(choice).name, hint:channelTag(family, choice), role:'menuitemradio', checked:choice === id,
+        action:() => choice === id ? null : switchTo(choice)
+      })), 'setup-channel-menu', {heading:say('接入渠道','Connect via'), alignStart:true})}, [subtitle, icon('chevron')]) : subtitle;
     const heading = el('header', {class:'setup-heading'}, [portrait,
-      el('div', {}, [el('h2', {id:'setup-title',text:name.textContent,tabindex:'-1',autofocus:true}), subtitle]), dismiss]);
+      el('div', {}, [el('h2', {id:'setup-title',text:name,tabindex:'-1',autofocus:true}), switcher]), dismiss]);
     const result = el('div', {class:'setup-result', role:'status'});
     const explanation = el('div', {class:'setup-hint'});
     const panel = el('div', {class:'dialog-body'}, [result, explanation]);
@@ -328,6 +361,7 @@ globalThis.StarportSetup = (() => {
       close();
     });
     dialog.onclose = () => {
+      if (switcher !== subtitle && switcher.getAttribute('aria-expanded') === 'true') StarportUI.closeMenu();
       clearTimeout(focusTimer);
       clearTimeout(pollTimer);
       if (!saving) clearTimeout(timeout);
@@ -355,7 +389,7 @@ globalThis.StarportSetup = (() => {
         if (!inView()) return;
         // The setup check has already run. The gear editor loads its model catalog independently.
         close();
-        await chat(id);
+        await chat(id, family, companion?.id);
       } catch (error) {
         toast(error.message);
       } finally {
@@ -397,11 +431,12 @@ globalThis.StarportSetup = (() => {
       if (id === 'deepseek' && key === 'connected' && !service) key = 'pending';
       dialog.dataset.state = key;
       subtitle.textContent = [toolName(p), !checking && !error && p.version].filter(Boolean).join(' · ');
-      result.textContent = status(p, key);
-      const selectModel = canChat && !hasSelectedGear(id);
-      const help = hint(p,key,service);
+      result.textContent = !checking && !error && unavailableModel ? say('未找到适用模型','No matching model found') : status(p, key);
+      const selectModel = canChat && !hasSelectedGear(id, family, companion?.id);
+      const help = unavailableModel ? say(`请在 ${toolName(p)} 中配置该伙伴的模型，再重新检测。`,
+        `Set up a model for this companion in ${toolName(p)}, then check again.`) : hint(p,key,service,family);
       explanation.replaceChildren();
-      if (help && !(selectModel && key === 'pending')) {
+      if (help && (unavailableModel || !(selectModel && key === 'pending'))) {
         const content = Array.isArray(help)
           ? help.map(text => el('span', {class:'setup-guidance-phrase',text}))
           : [help];
@@ -425,10 +460,11 @@ globalThis.StarportSetup = (() => {
       if (external) {
         const setupGuide = id === 'opencode' || id === 'deepseek' && service !== 'deepseek-account';
         const text = key === 'missing' ? say('官网安装', id === 'ollama' ? 'Download' : 'Install guide') :
-          key === 'login' ? setupGuide ? say('接入指南','Setup guide') : say('登录指南','Sign-in guide') :
+          key === 'login' ? setupGuide ? say('接入指南','Setup guide') : companionSetup && id !== family
+            ? say('去登录','Sign in') : say('登录指南','Sign-in guide') :
           say('使用指南','Quickstart');
         footer.append(link(key === 'missing' ? recipe.url : recipe.guide || recipe.url, text, 'sp-btn primary-button'));
-      } else if (key === 'connected' || key === 'pending' || key === 'failed') {
+      } else if (!unavailableModel && (key === 'connected' || key === 'pending' || key === 'failed')) {
         const text = canChat ? selectModel ? say('选择模型','Select a model') : key === 'connected' ? t('开始对话') : say('去试聊','Try in chat') :
           origin === 'send' ? say('返回对话','Back to chat') : say('返回设置','Back to setup');
         footer.append(button(text, canChat ? () => startChat(selectModel) : close, 'sp-btn primary-button'));
@@ -447,12 +483,17 @@ globalThis.StarportSetup = (() => {
       saving = !!config;
       pathNode.querySelector('button').disabled = true;
       if (kind !== 'poll') draw(null,true);
+      const asked = route;
       try {
         const probe = config ? api(endpoint+'/path','POST',{id,...config}) : api(endpoint+'/check','POST',{id});
         const guard = new Promise((_, reject) => {
           timeout = setTimeout(() => reject(Error(say('检测超时，请重试。','Check timed out. Please retry.'))), 90000);
         });
         const next = await Promise.race([probe,guard]);
+        if (asked !== route) {
+          if (next?.id && provider(next.id)) publish(next);
+          return;
+        }
         if (!provider(id) || (!dialog.open && !config)) return;
         if (next?.id !== id) throw Error(say('请重新检测。','Please check again.'));
         if (!dialog.open) {
@@ -477,9 +518,12 @@ globalThis.StarportSetup = (() => {
           if (p.installed && phase(p) !== 'error') pathNode.open = false;
         }
         if (p.missingCommand && (kind === 'initial' || config)) pathNode.open = true;
+        const noModel = companionSetup && connected(p) && !await servesFamily(family, id);
+        if (!dialog.open || asked !== route) return;
+        unavailableModel = noModel;
         draw();
       } catch (error) {
-        if (dialog.open) draw(error.message);
+        if (dialog.open && asked === route) draw(error.message);
       } finally {
         clearTimeout(timeout);
         busy = pathNode.querySelector('button').disabled = false;
@@ -498,6 +542,26 @@ globalThis.StarportSetup = (() => {
           interval = Math.min(interval * 2, 60000);
         }
       }
+    }
+
+    function switchTo(next) {
+      if (!dialog.open || !catalog.recipes[next] || !provider(next)) return;
+      route++;
+      id = next;
+      recipe = catalog.recipes[id];
+      p = provider(id);
+      unavailableModel = false;
+      clearTimeout(pollTimer);
+      interval = 10000;
+      shownPaths = undefined;
+      file.value = p.missingCommand || '';
+      args.value = '[]';
+      initialPath = pathDraft();
+      pathNode.open = false;
+      draw(null,local);
+      if (!local) return;
+      if (busy) queued = true;
+      else inspect('initial');
     }
 
     document.body.append(dialog);
@@ -519,5 +583,5 @@ globalThis.StarportSetup = (() => {
     return true;
   }
   const connectionError = error => /git[ -]?bash|CLAUDE_CODE_GIT_BASH|未找到程序|未找到这个工具的程序|程序不存在|找不到可执行|未找到原工具|未登录|尚未登录|登录已过期|not logged in|authentication required|executable not found|spawn .*ENOENT|(?:invalid|missing|incorrect|未配置|无效的?)[:\s]*api[ _-]?key|api[ _-]?key.{0,30}(?:not (?:found|set|provided)|is (?:invalid|required)|未配置|无效)/i.test(String(error));
-  return { renderWelcome, updateRow, face, connected, needsSetup, status, chat, open, controls, recover, connectionError };
+  return { updateRow, face, connected, needsSetup, status, chat, open, controls, recover, connectionError, reachable };
 })();

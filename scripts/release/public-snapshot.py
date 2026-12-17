@@ -94,14 +94,21 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             'licenses/LGPL-3.0.txt', 'licenses/GPL-3.0.txt', 'licenses/LIBVIPS-SOURCE.md',
             'licenses/sharp-libvips-v1.3.5-NOTICES.md', 'public/world/CHARACTER-ART-LICENSE.md',
             'public/world/SOUND-EFFECTS.md', 'public/vendor/katex-fonts/OFL.txt',
+            'public/world/companion-portraits/gallery.json', 'src/portrait-gallery.mjs',
             'public/vendor/codemirror-LICENSE.txt', 'public/vendor/pdfjs/LICENSE',
         }
         for name in sorted(required - present):
             findings.append(f'{name}: missing')
         portraits = {f'public/world/companion-portraits/{name}.png' for name in
                      'chatgpt claude deepseek gemini glm grok hunyuan kimi minimax qwen'.split()}
+        gallery = 'public/world/companion-portraits/gallery/'
+        portraits.update(gallery + key + '-winter.png' for key in 'chatgpt deepseek gemini glm minimax'.split())
+        portraits.update(gallery + key + '-apprentice-' + variant + '.png'
+                         for key in 'chatgpt claude deepseek gemini glm grok kimi minimax qwen'.split()
+                         for variant in ('girl', 'chibi'))
+        portraits.update(gallery + 'glm-apprentice-fox-' + variant + '.png' for variant in ('girl', 'chibi'))
         if {name for name in present if name.startswith('public/world/companion-portraits/') and
-                name.endswith('.png')} != portraits:
+                name != 'public/world/companion-portraits/gallery.json'} != portraits:
             findings.append('public/world/companion-portraits: wrong portrait inventory')
     if findings:
         raise SystemExit('\n'.join(findings))

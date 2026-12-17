@@ -14,8 +14,9 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const output = join(dir, 'screenshots');
   await mkdir(output, { recursive: true });
   const connected = new Set();
+  const signedOut = new Set();
   const registry = {
-    list: async () => Object.values(PROVIDERS).map(p => ({ ...p, installed: connected.has(p.id),
+    list: async () => Object.values(PROVIDERS).map(p => ({ ...p, installed: connected.has(p.id) || signedOut.has(p.id),
       ...p.id === 'ollama' ? {version:connected.has(p.id) ? '1' : '', hasModels:connected.has(p.id)} : {loggedIn:connected.has(p.id)} })),
     resolve: () => ({ command: process.execPath, prefixArgs: [] }),
     probe: async () => ({ loggedIn: true }),
@@ -99,8 +100,8 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const textOf = selector => 'document.querySelector(' + q(selector) + ')?.textContent.trim()';
   const assertText = (selector, text) => wait(textOf(selector) + ' === ' + q(text));
   const pendingLabel = '.welcome-companion-card.pending .welcome-companion-waiting';
-  const createCompanion = '.welcome-connection-links > .room-text-action';
-  const connectTool = '.setup-lead button';
+  const createCompanion = '.welcome-connection-links button:nth-child(1)';
+  const connectTool = '.welcome-connection-links button:nth-child(2)';
   const defaultOrder = workflows.workbenchOrder();
   assert.equal(defaultOrder.length, 10);
   assert.equal(defaultOrder.at(-1), 'default_codebuddy');
@@ -160,18 +161,28 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   ` });
   await viewport(1440, 950);
   await call('Page.navigate', { url: origin });
-  await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector(".setup-grid")');
+  await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector(".welcome-companion-grid")');
   await wait('!!document.querySelector(".first-theme-dialog[open]")');
   await click('.first-theme-dialog [data-theme-choice="port"]');
   await wait('!document.querySelector(".first-theme-dialog[open]")');
   await evaluate('applyLanguage("zh")');
-  await wait('document.querySelector(".setup-card[data-provider=codex] .setup-need")?.textContent.includes("Codex")');
-  assert.equal(await evaluate('document.querySelector(".setup-card[data-provider=codebuddy] strong").textContent'), 'Hunyuan');
-  assert.equal(await count(connectTool), 1);
-  assert.equal(await count(createCompanion), 1);
-  const setupIds = await evaluate('[...document.querySelectorAll(".setup-card")].map(el => el.dataset.provider)');
-  assert.deepEqual(setupIds.sort(), Object.keys(PROVIDERS).sort());
-  assert.equal(await count('.welcome-companion-grid'), 0);
+  await assertText('#welcome h1', '选一位伙伴，开始新对话');
+  await assertCards(defaultOrder, [], '请选择模型');
+  await assertText(createCompanion, '创建新伙伴');
+  await assertText(connectTool, '使用其他工具');
+  assert.equal(await count('.welcome-connection-links button'), 2);
+  const setupIds = Object.keys(PROVIDERS);
+  const avatarFilter = id => evaluate('getComputedStyle(document.querySelector(' + q(card(id) + ' .room-avatar') + ')).filter');
+  assert.notEqual(await avatarFilter('default_claude'), 'none');
+  signedOut.add('claude');
+  await evaluate('refreshList()');
+  await wait('!!document.querySelector(' + q(card('default_claude') + '.installed.pending') + ')');
+  assert.equal(await avatarFilter('default_claude'), 'none');
+  assert.notEqual(await avatarFilter(first.id), 'none');
+  await assertCards(defaultOrder, [], '请选择模型');
+  signedOut.clear();
+  await evaluate('refreshList()');
+  await wait('!document.querySelector(' + q(card('default_claude') + '.installed') + ')');
   assert.deepEqual(await evaluate(`[
     { installed:true, loggedIn:false, verification:{ok:true} },
     { installed:true, status:'check-failed', loggedIn:true },
@@ -186,7 +197,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   for (const width of [320, 600, 850, 1280, 1281, 1282, 1440, 1920, 390]) {
     await viewport(width, 850);
     await paint();
-    assert.ok(await evaluate(`[...document.querySelectorAll('.setup-card, #welcome')].every(el => el.scrollWidth <= el.clientWidth + 1)`), 'Setup fits at ' + width);
+    assert.ok(await evaluate(`[...document.querySelectorAll('.welcome-companion-card, #welcome')].every(el => el.scrollWidth <= el.clientWidth + 1)`), 'Setup fits at ' + width);
   }
   await settleTheme();
   if (reviewDir) await mkdir(reviewDir, { recursive: true });
@@ -200,7 +211,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   })()`);
   assert.ok(buttonBounds.top >= 0 && buttonBounds.bottom <= buttonBounds.welcomeBottom && buttonBounds.hittable,
     JSON.stringify(buttonBounds));
-  await assertText('.setup-card[data-provider=codex] .setup-need', 'Codex');
+  await assertText(connectTool, 'Use other tools');
   await viewport(1440, 950);
   await evaluate('applyLanguage("zh"); StarportTheme.set("port")');
   await picture('welcome-empty-spaceport.png');
@@ -228,7 +239,14 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const guideState = expected => wait(`document.querySelector('.setup-dialog[open]')?.dataset.state === '${expected}' &&
     !document.querySelector('.setup-dialog .setup-probe:disabled')`);
   const openGuide = async id => {
-    await click('.setup-card[data-provider=' + id + ']');
+    const comp = defaultOrder.find(companionId => workflows.companion(companionId).provider === id);
+    if (comp) {
+      await click(card(comp) + ' .welcome-companion-pick');
+    } else {
+      await click(connectTool);
+      await wait('!!document.querySelector("#settings-dialog[open] #connection-list [data-provider=' + id + '] .setup-actions")');
+      await click('#connection-list [data-provider=' + id + '] .setup-actions');
+    }
     await guideState('missing');
   };
   for (const id of setupIds) {
@@ -264,6 +282,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
       await guideState('missing');
     }
     await escape();
+    await evaluate('document.querySelector("#settings-dialog[open]")?.close()');
   }
   await evaluate('setupState.deepseek = {installed:true,status:"installed",version:"1.0.0",loggedIn:null}');
   for (const [service, keyRequired] of [['deepseek-account',false],['deepseek-official',true]]) {
@@ -309,7 +328,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
       });
     };
   })()`);
-  await click('.setup-card[data-provider=kimi]');
+  await click(card('default_kimi') + ' .welcome-companion-pick');
   await wait('!!window.finishProbe');
   assert.equal(await evaluate('document.querySelector(".setup-dialog").dataset.state'),'checking');
   await evaluate(`(async () => {
@@ -328,6 +347,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   assert.equal(await evaluate('document.querySelector(".setup-path input").value'),'/old/opencode');
   assert.equal(await evaluate('document.querySelector(".setup-path").open'),true);
   await escape();
+  await evaluate('document.querySelector("#settings-dialog[open]")?.close()');
   await openGuide('ollama');
   for (const [key,patch] of [
     ['offline',{installed:true}], ['empty',{version:'1',hasModels:false}],
@@ -340,7 +360,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     await guideState(key);
   }
   await escape();
-  await evaluate('StarportTheme.set("light")');
+  await evaluate('document.querySelector("#settings-dialog[open]")?.close(); StarportTheme.set("light")');
   await click(connectTool);
   await wait('!!document.querySelector("#settings-dialog[open]")');
   await wait('document.querySelectorAll("#connection-list .setup-actions").length === ' + setupIds.length);
@@ -407,8 +427,8 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await saveGear('First', 'gpt-5');
   await evaluate('refreshList()');
   await wait(pill('.composer-provider-name') + '?.textContent === "ChatGPT"');
-  assert.equal(await count('.setup-grid'), 0);
-  assert.equal(await count(createCompanion), 1);
+  await assertText('#welcome h1', '选一位伙伴，开始新对话');
+  await assertText(connectTool, '使用其他工具');
   await assertCards(defaultOrder, [first.id], '请选择模型');
   assert.equal(workflows.companion(first.id).gears.length, 1);
   assert.deepEqual(store.setting('world.activatedCompanions', []), []);
@@ -643,6 +663,9 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
 
   await evaluate('applyLanguage("zh"); newChat()');
   const gemini = 'default_gemini';
+  connected.add('antigravity');
+  await evaluate('refreshList()');
+  await wait('!!provider("antigravity")?.loggedIn');
   await assertCards(expected, [first.id, claude.id], '请选择模型');
   await click(card(gemini) + '.pending .welcome-companion-waiting');
   await saveGear('Gemini via Codex', 'gpt-5');
@@ -693,6 +716,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await viewport(1440, 900);
   await evaluate('refreshList()');
   await wait('[...document.querySelectorAll(".welcome-connection-links button")].some(b=>b.textContent.includes("Ollama"))');
+  assert.equal(await evaluate('[...document.querySelectorAll(".welcome-connection-links button")].some(b => b.textContent === "Use other tools" || b.textContent === "使用其他工具")'), false);
   await evaluate('[...document.querySelectorAll(".welcome-connection-links button")].find(b=>b.textContent.includes("Ollama")).click()');
   await wait('!!document.querySelector("#agent-desk-dialog[open] .primary-button")');
   await click('#agent-desk-dialog[open] button[type=submit]');

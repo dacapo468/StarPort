@@ -70,7 +70,7 @@ globalThis.StarportHistoryMemory = (() => {
 
   function mount({ sources, dialog }) {
     const auto = el('input', { type: 'checkbox', id: 'history-auto-scan' });
-    const open = button('扫描已导入对话');
+    const open = button('扫描已导入对话', 'sp-btn sp-btn-ghost');
     open.id = 'history-scan-open';
     const fields = el('fieldset', { class: 'scan-settings', hidden: true });
     const progress = el('div', { class: 'scan-progress', hidden: true });
@@ -86,11 +86,10 @@ globalThis.StarportHistoryMemory = (() => {
       action.catch(e => toast(notice(e.message)));
     };
     progress.append(report, stop, review);
-    const node = el('section', { class: 'history-memory' }, [
-      el('div', { class: 'scan-actions' }, [
-        el('label', {}, [auto, t('导入时提炼长期记忆')]), open
-      ]), fields, progress
+    const actions = el('div', { class: 'history-memory-actions' }, [
+      el('label', {}, [auto, t('导入时提炼长期记忆')]), open
     ]);
+    const node = el('section', { class: 'history-memory' }, [fields, progress]);
     let job, picker, popup, submit, scanFields, timer, version = 0, busy = false, posting = false, ids = [];
     const controls = () => {
       const locked = busy || posting || active(job);
@@ -220,7 +219,7 @@ globalThis.StarportHistoryMemory = (() => {
     }, { once: true });
     poll();
     return {
-      node, reset,
+      actions, node, reset,
       async start(chatIds, model) {
         reset();
         await start(chatIds, model);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync, utimesSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -78,6 +78,8 @@ test('Windows npm shim resolves the program the wrapper names, including same-ve
   wrap('b.mjs');assert.deepEqual(ids(await registry.models('codex',f.directory)),['second']);
   assert.equal(registry.resolve('codex').prefixArgs[0],b);
   writeFileSync(exe,'test exe A');wrap('fixture.exe');
+  // An installed version predates its replacement even on a VM with coarse file times.
+  utimesSync(exe, 1609459200, 1609459200);
   assert.equal(registry.resolve('codex').command,exe);
   const first=registry.identity('codex');
   writeFileSync(exe,'test exe B');

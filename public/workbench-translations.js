@@ -51,6 +51,7 @@ Object.assign(StarportI18n.english, {
   "待配档位": "Needs a preset",
   "连接更多厂商": "Connect more tools",
   "创建新伙伴": "Create new companion",
+  "使用其他工具": "Use other tools",
   "＋ 添加其他 CLI…": "+ Add another CLI…",
   "从 ACP 注册表一键添加其他编程 Agent，也可以手动填写命令。可同时配置多个。": "Add coding agents from the ACP Registry in one click or enter their commands manually. You can set up more than one.",
   "从 ACP 注册表添加": "Add from ACP Registry",

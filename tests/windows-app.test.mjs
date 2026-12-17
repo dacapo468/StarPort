@@ -234,7 +234,15 @@ foreach ($url in @('http://localhost:40123/', 'http://127.0.0.1:40124/', 'http:/
 }
 if ($taskbar.GetMethod('DesktopSupported', $static).Invoke($null, @())) {
   $api = [Type]::GetType('Windows.UI.Shell.TaskbarManager, Windows.UI.Shell, ContentType=WindowsRuntime', $true)
-  $manager = $api.GetMethod('GetDefault').Invoke($null, @())
+  try { $manager = $api.GetMethod('GetDefault').Invoke($null, @()) }
+  catch {
+    # Windows Server may advertise the desktop API while denying the pin feature.
+    # In that case the real, non-requesting status path must offer the manual fallback.
+    if ($_.Exception.GetBaseException() -isnot [UnauthorizedAccessException]) { throw }
+    $probe = $taskbar.GetMethod('Run', $static).Invoke($null, @($false, $null))
+    if (-not $probe.Wait(5000) -or $probe.Result -cne 'manual') { throw 'Expected manual taskbar fallback' }
+    return
+  }
   $pinned = $taskbar.GetMethod('InvokeAsync', $static).Invoke($null, @($api, $manager, 'IsCurrentAppPinnedAsync'))
   if (-not $pinned.Wait(5000) -or ($pinned.Result -isnot [bool])) { throw 'WinRT status query failed' }
 }

@@ -327,6 +327,8 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .chat-actions-menu button:hover:not(:disabled), .chat-actions-menu button:focus-visible { background: var(--surface-control-hover); }
 .chat-actions-menu .delete-action { color: var(--message-error); }
 .chat-actions-menu button:disabled { opacity: var(--disabled-opacity, .4); cursor: not-allowed; }
+.chat-actions-menu button.menu-item-hinted { display: flex; align-items: baseline; gap: 12px; }
+.chat-actions-menu .menu-hint { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .chat-menu-hint { margin: 3px 12px 8px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .chat-action-dialog { width: 440px; max-width: calc(100vw - 24px); padding: 0; max-height: calc(100dvh - 24px); }
 .chat-action-dialog .dialog-body { max-height: calc(100dvh - 190px); overflow: auto; }
@@ -342,13 +344,32 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .history-dialog>.dialog-heading, .history-dialog>.dialog-footer { flex-shrink: 0; }
 .history-body { overflow: auto; min-height: 0; }
 .history-dialog .dialog-heading { padding-bottom: 12px; }
-.history-intro { padding: 12px 28px; }
-.history-intro p { margin: 0 0 7px; }
+.history-intro { display: grid; gap: 5px; padding: 12px 28px 16px; }
+.history-intro p { margin: 0; }
 .history-intro .muted { font-size: 12px; line-height: 1.65; }
-.history-source { display: flex; align-items: center; gap: 12px; padding: 0 28px 14px; flex-wrap: wrap; }
-.history-source label { font-size: 12px; color: var(--muted); }
-:root dialog.sp-dialog .history-source select { inline-size: 160px; }
-.history-source-note { font-size: 11px; line-height: 1.6; flex: 1; min-width: 180px; }
+.history-options { padding: 0 28px 14px; }
+.history-options-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 20px; }
+.history-options-row label { margin: 0; color: var(--muted); font-size: 12px; }
+.history-source, .history-destination {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 10px;
+  flex: 1 1 220px;
+  min-inline-size: 0;
+}
+.history-destination input { grid-column: 2; }
+.history-memory-actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-inline-size: 0;
+}
+.history-memory-actions label { display: flex; align-items: center; gap: 8px; min-block-size: 36px; cursor: pointer; }
+.history-memory-actions button { margin-inline-start: auto; }
+:root dialog.sp-dialog .history-options-row :is(select, #history-group-name, #history-scan-open) { min-block-size: 36px; }
 .history-search { display: flex; gap: 8px; padding: 0 28px 16px; }
 .history-search input { min-width: 0; flex: 1; }
 :root dialog.sp-dialog .history-search select { inline-size: 112px; }
@@ -376,14 +397,10 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .history-preview-message { margin-top: 18px; font-size: 12px; line-height: 1.7; }
 .history-preview-message b { font-size: 10px; color: color-mix(in srgb, var(--ink-accent-soft), var(--ink-interactive) 45%); }
 .history-preview-message div { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.history-destination { display: flex; gap: 12px; align-items: center; padding: 16px 28px; }
-.history-destination label { font-size: 12px; margin: 0; white-space: nowrap; }
-.history-destination select, .history-destination input { flex: 1; min-width: 0; }
 .history-feedback { padding: 0 28px; font-size: 12px; }
-.history-memory { margin: 0 28px 8px; }
 .scan-actions, .scan-progress, .scan-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .scan-actions, .scan-progress { justify-content: space-between; }
-.history-dialog .scan-actions label, .history-dialog .scan-scope label {
+.history-dialog .scan-scope label {
   display: flex; align-items: center; gap: 9px; margin: 0; font-size: 13px; cursor: pointer;
 }
 .history-dialog fieldset { border: 0; min-inline-size: 0; padding: 0; margin: 0; }
@@ -405,12 +422,10 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .scan-choice small { display: block; margin-top: 3px; font-size: 11px; }
 .scan-choice:hover { background: color-mix(in srgb,var(--ink-link) 7%,transparent); }
 @media (max-width: 650px) {
-  .history-memory { margin: 14px 16px 8px; }
   #history-scan-dialog .history-body, #history-scan-dialog .scan-progress { padding-inline: 16px; }
   .scan-model { grid-template-columns: 1fr; gap: 6px; }
   .scan-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scan-filters label { grid-column: 1 / -1; }
-  .history-memory > .scan-actions { align-items: flex-start; flex-direction: column; }
   .scan-progress > span { flex-basis: 100%; }
 }
 .history-result:empty, .history-errors:empty { display: none; }
@@ -418,14 +433,17 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .history-dialog .dialog-footer { padding-top: 16px; }
 @media (max-width: 650px) {
   .history-dialog { width: calc(100vw - 16px); --sp-dialog-max-height: calc(100dvh - 16px); }
-  .history-intro, .history-search, .history-source, .history-feedback { padding-inline: 16px; }
+  .history-intro, .history-options, .history-search, .history-feedback { padding-inline: 16px; }
   .history-search { flex-wrap: wrap; }
   .history-search input { flex-basis: 100%; }
   .history-columns { grid-template-columns: 1fr; }
   .history-catalog { max-height: 32vh; }
   .history-preview { border-left: 0; border-top: 1px solid var(--line); max-height: 26vh; padding: 14px 16px; }
-  .history-destination { padding: 14px 16px 0; flex-wrap: wrap; }
-  .history-destination input { flex-basis: 100%; }
+}
+@media (max-width: 520px) {
+  .history-options-row { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; }
+  .history-options-row > * { grid-column: 1 / -1; }
+  .history-source, .history-destination { grid-template-columns: subgrid; }
 }
 /* Native effort options share the model field's compact layout. */
 .effort-field{display:flex;flex-direction:column;gap:7px;min-width:0}

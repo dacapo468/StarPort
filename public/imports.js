@@ -87,13 +87,8 @@ globalThis.StarportImports = (() => {
     ]);
     source.value = sourceId;
 
-    const sourceNote = el('span', { class: 'muted history-source-note' });
+    const sourceNote = el('p', { class: 'muted history-source-note', hidden: true });
     const heading = el('h2', { id: 'history-title' });
-    const sourceRow = el('div', { class: 'history-source' }, [
-      el('label', { for: 'history-source', text: t('导入来源') }),
-      source,
-      sourceNote
-    ]);
 
     const search = el('input', { type: 'search', maxlength: '300' });
     const unarchived = el('option', { value: 'false', text: t('未归档') });
@@ -152,9 +147,24 @@ globalThis.StarportImports = (() => {
       el('div', { class: 'history-body' }, [
         el('div', { class: 'history-intro' }, [
           el('p', { text: t('把已有的对话带到星港。') }),
-          el('p', { class: 'muted', text: t('复制本机对话的文字到星港，可独立继续。各工具可提供的记录不同，超大或不兼容的记录可能无法导入。工具调用不会重新执行，隐藏思考不复制。') })
+          el('p', { class: 'muted', text: t('复制本机对话的文字到星港，可独立继续。各工具可提供的记录不同，超大或不兼容的记录可能无法导入。工具调用不会重新执行，隐藏思考不复制。') }),
+          sourceNote
         ]),
-        sourceRow,
+        el('div', { class: 'history-options' }, [
+          el('div', { class: 'history-options-row' }, [
+            el('div', { class: 'history-source' }, [
+              el('label', { for: 'history-source', text: t('导入来源') }),
+              source
+            ]),
+            el('div', { class: 'history-destination' }, [
+              el('label', { for: 'history-group', text: t('导入到项目') }),
+              group,
+              groupName
+            ]),
+            memoryScan?.actions
+          ]),
+          memoryScan?.node
+        ]),
         searchForm,
         el('div', { class: 'history-columns' }, [
           el('section', { class: 'history-catalog' }, [
@@ -165,12 +175,6 @@ globalThis.StarportImports = (() => {
           ]),
           preview
         ]),
-        el('div', { class: 'history-destination' }, [
-          el('label', { for: 'history-group', text: t('导入到项目') }),
-          group,
-          groupName
-        ]),
-        memoryScan?.node,
         el('div', { class: 'history-feedback' }, [status, errors])
       ]),
       el('div', { class: 'dialog-footer' }, [cancel, submit])

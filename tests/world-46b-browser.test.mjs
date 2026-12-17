@@ -274,6 +274,7 @@ test('Edge sends light chat through the subtitle bar and resumes the scene after
     console.log('isolated hub port', port);
     await call('Network.enable');
     await call('Network.setBlockedURLs', { urls: ['*/api/desktop/fullscreen'] });
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await call('Page.addScriptToEvaluateOnNewDocument', { source: 'localStorage.setItem("starport-language", "zh")' });
     await call('Page.navigate', { url: origin });
     await check('typeof openChat==="function" && state.chats.length', 'Desktop ready');

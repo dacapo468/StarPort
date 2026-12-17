@@ -3,6 +3,7 @@
 // .data/world/avatars/ on the user's machine so the repository remains 100% MIT-clean.
 import { DEFAULT_COMPANION_SPECS, BUILTIN_COMPANION_SPECS, reconcileBuiltinGears } from '../workflows/builtin-gears.mjs';
 import { ollamaAvatarKind } from '../workflows/retire-ollama.mjs';
+import { PortraitGallery } from '../portrait-gallery.mjs';
 import { seedBuiltinCompanionAvatars } from '../world-companion-avatars.mjs';
 import { createWorldWeather } from '../world-weather.mjs';
 import { open } from 'node:fs/promises';
@@ -742,7 +743,7 @@ export function sanitizeLayout(raw, avatars = []) {
 }
 
 export class WorldRealm {
-  constructor(store, { rootDir = null, weatherOptions, seedBuiltinWorkbenchCompanions = false } = {}) {
+  constructor(store, { rootDir = null, builtinPortraitsDir, weatherOptions, seedBuiltinWorkbenchCompanions = false } = {}) {
     this.seedBuiltinWorkbenchCompanions = seedBuiltinWorkbenchCompanions;
     this.weather = createWorldWeather(weatherOptions);
     this.store = store;
@@ -757,6 +758,7 @@ export class WorldRealm {
     }
     this.avatarsDir = join(this.worldDir, 'avatars');
     this.portraitsDir = join(this.worldDir, 'portraits');
+    this.portraitGallery = new PortraitGallery(store, this.worldDir, builtinPortraitsDir);
     this.companionAvatarsDir = join(this.worldDir, 'companion-avatars');
     this.propsDir = join(this.worldDir, 'props');
     mkdirSync(this.avatarsDir, { recursive: true });
@@ -901,8 +903,7 @@ export class WorldRealm {
     return { safe, bytes, mime: portraitMimeType(safe) };
   }
 
-  savePortrait(name, dataBase64) {
-    const safe = validPortraitFilename(name);
+  portraitBytes(dataBase64, filename) {
     if (typeof dataBase64 !== 'string' || !dataBase64.length) throw fail('立绘图片内容为空');
     const cleanB64 = dataBase64.replace(/^data:[^;]+;base64,/, '');
     const buf = Buffer.from(cleanB64, 'base64');
@@ -913,10 +914,26 @@ export class WorldRealm {
     if (!isPng && !isJpg && !isWebp && !isGif) {
       throw fail('不是有效的 PNG / JPG / WEBP / GIF 图片文件');
     }
+    const mime = isPng ? 'image/png' : isJpg ? 'image/jpeg' : isWebp ? 'image/webp' : 'image/gif';
+    if (filename && portraitMimeType(filename) !== mime) throw fail('立绘图片格式与文件扩展名不符');
     if (buf.length > 24 * 1024 * 1024) throw fail('立绘图片超过 24 MB 上限', 413);
+    return buf;
+  }
+
+  savePortrait(name, dataBase64) {
+    const safe = validPortraitFilename(name);
+    const buf = this.portraitBytes(dataBase64);
     mkdirSync(this.portraitsDir, { recursive: true });
     writeFileSync(join(this.portraitsDir, safe), buf);
     return this.listPortraits().find(p => p.filename === safe);
+  }
+
+  savePortraitGallerySelection({ companionId, selection, upload }) {
+    const comp = this.readCompanionsFromDb().find(comp => comp.id === companionId);
+    if (!comp) throw fail('伙伴不存在', 404);
+    const name = upload && validPortraitFilename(upload.name);
+    const image = upload ? { name, bytes: this.portraitBytes(upload.data, name) } : null;
+    return this.portraitGallery.save(comp, this.listPortraits(), this.portraitBindings(), selection, image);
   }
 
   deletePortrait(name) {
@@ -1337,6 +1354,7 @@ export class WorldRealm {
         delete bindings[companionId];
         this.store.setSetting(AVATAR_BINDINGS_KEY, bindings);
       }
+      this.portraitGallery.forget(companionId);
       const pBindings = { ...this.portraitBindings() };
       if (pBindings[companionId]) {
         delete pBindings[companionId];
@@ -2123,14 +2141,17 @@ export class WorldRealm {
         const roomId = sceneId;
         const companions = this.ensureDefaultCompanions();
         const currentLayout = this.getLayout(roomId);
+        const portraits = this.listPortraits();
+        const portraitBindings = this.portraitBindings();
         return {
           status: 200,
           data: {
             companions,
             avatars: this.listAvatars(),
             avatarBindings: this.avatarBindings(),
-            portraits: this.listPortraits(),
-            portraitBindings: this.portraitBindings(),
+            portraits,
+            portraitBindings,
+            portraitGalleries: this.portraitGallery.all(companions, portraits, portraitBindings),
             companionAvatars: this.listCompanionAvatars(),
             companionBehaviors: this.companionBehaviors(),
             chatCompanions: this.chatCompanions(),
@@ -2243,7 +2264,10 @@ export class WorldRealm {
         return { status: 200, data: { ok: true, chatCompanions } };
       }
       if (path === '/api/world/portrait' && method === 'GET') {
-        const { safe, bytes, mime } = this.readPortrait(query.get('name'));
+        const file = query.get('name');
+        const { safe, bytes, mime } = query.has('companion')
+          ? { safe: file, bytes: this.portraitGallery.read(query.get('companion'), file), mime: portraitMimeType(file) }
+          : this.readPortrait(file);
         return {
           status: 200,
           body: bytes,
@@ -2256,6 +2280,9 @@ export class WorldRealm {
       }
       if (path === '/api/world/portrait' && method === 'POST') {
         const input = await read();
+        if (Object.hasOwn(input, 'selection')) {
+          return { status: 200, data: { gallery: this.savePortraitGallerySelection(input) } };
+        }
         const saved = this.savePortrait(input.name, input.data);
         if (input.companionId) this.setPortraitBinding(input.companionId, saved.filename);
         return {
@@ -2534,9 +2561,12 @@ export const ROUTES = [
 ];
 
 export const name = 'world';
-export const inject = { store: true, routes: true, prompts: true, worldWeatherOptions: false, seedBuiltinWorkbenchCompanions: false };
+export const inject = { store: true, routes: true, prompts: true, root: false, worldWeatherOptions: false, seedBuiltinWorkbenchCompanions: false };
 export function apply(ctx) {
-  const world = new WorldRealm(ctx.store, { weatherOptions: ctx.worldWeatherOptions, seedBuiltinWorkbenchCompanions: ctx.seedBuiltinWorkbenchCompanions });
+  const world = new WorldRealm(ctx.store, {
+    builtinPortraitsDir: ctx.root ? join(ctx.root, 'public', 'world', 'companion-portraits') : undefined,
+    weatherOptions: ctx.worldWeatherOptions, seedBuiltinWorkbenchCompanions: ctx.seedBuiltinWorkbenchCompanions
+  });
   ctx.effect(() => {
     const move = (id, before) => world.moveDefaultWorkbenchMember(id, before);
     const activate = turn => world.activateCompanion(turn);

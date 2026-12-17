@@ -45,6 +45,7 @@ globalThis.StarportAgentsRoom = (() => {
     avatarBindings: {},
     portraits: [],
     portraitBindings: {},
+    portraitGalleries: {},
     companionAvatars: [],
     companionBehaviors: {},
     templateAvatarBindings: {},
@@ -79,6 +80,7 @@ globalThis.StarportAgentsRoom = (() => {
       worldMeta.avatarBindings = { ...(meta.roomAvatarBindings || meta.avatarBindings) };
     }
     if (Array.isArray(meta.portraits)) worldMeta.portraits = meta.portraits;
+    if (meta.portraitGalleries) worldMeta.portraitGalleries = meta.portraitGalleries;
     if (meta.portraitBindings && typeof meta.portraitBindings === 'object') {
       worldMeta.templatePortraitBindings = { ...meta.portraitBindings };
       worldMeta.portraitBindings = { ...(meta.roomPortraitBindings || meta.portraitBindings) };
@@ -121,22 +123,6 @@ globalThis.StarportAgentsRoom = (() => {
     return worldMetaRefresh;
   }
 
-  function inferMatchingPortrait(portraits, nameHint = '', providerHint = '') {
-    const hay = `${nameHint} ${providerHint}`.toLowerCase();
-    const pick = re => (portraits || []).find(pt => re.test(pt.filename))?.filename || '';
-    if (hay.includes('claude')) return pick(/^claude\./i);
-    if (hay.includes('gemini') || hay.includes('antigravity')) return pick(/^gemini\./i);
-    if (hay.includes('chatgpt') || hay.includes('gpt') || hay.includes('codex')) return pick(/^chatgpt\./i);
-    if (hay.includes('glm') || hay.includes('zcode')) return pick(/^glm\./i);
-    if (hay.includes('grok')) return pick(/^grok\./i);
-    if (hay.includes('qwen')) return pick(/^qwen\./i);
-    if (hay.includes('kimi')) return pick(/^kimi\./i);
-    if (hay.includes('minimax') || hay.includes('mcode')) return pick(/^minimax\./i);
-    if (hay.includes('混元') || hay.includes('hunyuan') || hay.includes('codebuddy')) return pick(/^hunyuan\./i);
-    if (hay.includes('deepseek')) return pick(/^deepseek\./i);
-    return '';
-  }
-
   function builtinPortraitUrl(comp) {
     const key = comp?.builtinKey;
     if (!key?.startsWith('default_')) return '';
@@ -147,14 +133,59 @@ globalThis.StarportAgentsRoom = (() => {
 
   function portraitUrlForCompanion(comp) {
     if (!comp) return '';
-    const filename =
-      comp.portrait !== undefined
-        ? comp.portrait
-        : (worldMeta.portraitBindings?.[comp.id] || inferMatchingPortrait(worldMeta.portraits, comp.name, W.companion(comp.id)?.provider || comp.provider));
+    const gallery = worldMeta.portraitGalleries[comp.id];
+    if (gallery) return gallery.items.find(item => item.id === gallery.current)?.src || '';
+    const filename = comp.portrait ?? worldMeta.portraitBindings?.[comp.id];
     if (!filename && comp.portrait === undefined) return builtinPortraitUrl(comp);
     if (!filename) return '';
     const meta = (worldMeta.portraits || []).find(pt => pt.filename === filename);
     return meta?.url || `/api/world/portrait?name=${encodeURIComponent(filename)}`;
+  }
+
+  function portraitName(item) {
+    if (item.id.startsWith('custom:')) return item.name;
+    return globalThis.StarportI18n?.language === 'en' && item.nameEn ? item.nameEn : tr(item.name);
+  }
+
+  function portraitCredit(item) {
+    if (!item?.credit) return null;
+    return item.source
+      ? el('a', { class: 'companion-portrait-credit', href: item.source, target: '_blank', rel: 'noopener noreferrer',
+        onclick: event => event.stopPropagation() }, [tr(item.credit), icon('external')])
+      : el('span', { class: 'companion-portrait-credit', text: tr(item.credit) });
+  }
+
+  function portraitThumbnails(items, onSelect) {
+    const buttons = items.map(item => el('button', {
+      class: 'companion-portrait-thumbnail', type: 'button', title: portraitName(item),
+      onclick: () => onSelect(item.id)
+    }, [
+      el('img', { src: item.src, alt: '', loading: 'lazy', draggable: 'false' }),
+      el('span', { text: portraitName(item) })
+    ]));
+    const node = el('div', { class: 'companion-portrait-thumbnails', role: 'group', 'aria-label': tr('立绘库') }, buttons);
+    return { node, select(id, reveal = false) {
+      buttons.forEach((button, index) => {
+        const selected = items[index].id === id;
+        button.setAttribute('aria-pressed', String(selected));
+        if (selected && reveal) {
+          const cell = button.getBoundingClientRect();
+          const strip = node.getBoundingClientRect();
+          if (cell.left < strip.left) node.scrollLeft += cell.left - strip.left;
+          else if (cell.right > strip.right) node.scrollLeft += cell.right - strip.right;
+        }
+      });
+    } };
+  }
+
+  async function savePortraitSelection(companionId, selection, upload) {
+    const { gallery } = await api('/world/portrait', 'POST', { companionId, selection, upload });
+    if (!gallery) throw new Error(tr('未能保存立绘'));
+    if (worldMetaRefresh) worldMetaRefreshAgain = true;
+    worldMeta.portraitGalleries[companionId] = gallery;
+    broadcastWorldSync({ type: 'portrait-changed' });
+    scheduleRender();
+    return gallery;
   }
 
   // --- Current room & effective companion roster (100% locked with Little Planet) ------------
@@ -816,7 +847,8 @@ globalThis.StarportAgentsRoom = (() => {
           ]
         ),
         setup ? el('button', { type: 'button', class: 'room-text-action companion-setup-link',
-          text: tr('接入'), title: tr('接入') + ' · ' + setup.name, onclick: () => StarportSetup.open(setup.id) }) : null,
+          text: tr('接入'), title: tr('接入') + ' · ' + setup.name,
+          onclick: () => StarportSetup.open(setup.id, { companion: W.companion(c.id) || c }) }) : null,
         side
       ]
     );
@@ -1544,7 +1576,7 @@ globalThis.StarportAgentsRoom = (() => {
         const stage = document.getElementById('companion-portrait-stage');
         const padBottom = parseFloat(getComputedStyle(panel).paddingBottom) || 0;
         const footerBottom = bottom.getBoundingClientRect().bottom - panel.getBoundingClientRect().top + panel.scrollTop;
-        const stageH = stage ? stage.getBoundingClientRect().height : 0;
+        const stageH = (stage?.querySelector('.companion-portrait-open') || stage)?.getBoundingClientRect().height || 0;
         // Budget for the automatic list height so manually expanding the list can scroll the panel.
         const fixedHeight = footerBottom + padBottom - stageH - listRect.height;
         const portraitCap = Math.max(180, Math.min(316, Math.floor(panel.clientHeight - fixedHeight - autoListMax))) + 'px';
@@ -1637,8 +1669,17 @@ globalThis.StarportAgentsRoom = (() => {
     return false;
   }
 
-  function startSetupChat(id, name) {
+  function startSetupChat(id, name, owner = id, companionId) {
     const members = workbenchMembers();
+    const companion = companionId ? members.find(c => c.id === companionId) :
+      owner !== id && members.find(c => c.provider === owner);
+    if (companion) {
+      const base = W.companion(companion.id) || companion;
+      const ready = [rememberedGear(base), ...(base.gears || [])].find(g => g && (g.provider || base.provider) === id && hasModel(g, base.provider));
+      if (ready) return chooseRoomGear(base, ready.id);
+      const placeholder = base.gears?.find(g => (g.provider || base.provider) === id && !hasModel(g, base.provider));
+      return Room.openGearDialog(base, placeholder?.id || null, chooseRoomGear, { provider: id });
+    }
     const matching = members.find(c => c.provider === id && c.gears?.length) ||
       members.find(c => c.gears?.some(g => g.provider === id));
     if (matching) {
@@ -1663,23 +1704,33 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function renderWelcomeCompanions(root) {
-    if (!root || state.chat || W.status !== 'ready') return;
+    if (!root || state.chat || !state.loaded || W.status !== 'ready') return;
     const setup = globalThis.StarportSetup;
-    if (setup?.renderWelcome(root)) return;
     const groupId = currentGroupId(), active = activeCompanion();
-    const people = workbenchMembers(groupId).map(comp => [comp, readyGear(comp, groupId), setupTarget(comp.provider)?.id]);
+    const providers = state.providers || [];
+    const people = workbenchMembers(groupId).map(comp => {
+      const gear = readyGear(comp, groupId);
+      const providerId = rememberedGear(comp, groupId, null)?.provider || comp.provider;
+      const target = gear ? null : setupTarget(providerId);
+      const installed = providers.some(p => p.id === providerId && p.installed && p.status !== 'missing' && !p.retired) ||
+        !!setup?.reachable?.(comp.provider);
+      return [comp, gear, target?.id, installed];
+    });
     const hasReady = people.some(([, gear]) => gear);
-    const extra = (state.providers || []).filter(p => setup?.connected(p) &&
+    const extra = providers.filter(p => setup?.connected(p) &&
       !people.some(([comp]) => companionUsesProvider(comp, p.id)));
-    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, extra.map(p => [p.id,p.name]), tr('请选择模型'), tr('创建新伙伴')]);
+    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, extra.map(p => [p.id,p.name]),
+      tr('请选择模型'), tr('创建新伙伴'), tr('使用其他工具')]);
     if (root.dataset.signature === signature) return;
     root.dataset.signature = signature;
-    const card = ([comp, readyPreset, unavailable]) => {
+    const card = ([comp, readyPreset, unavailable, installed]) => {
       const selected = active?.id === comp.id;
       const gear = selected && readyPreset ? composerGear(active, null) || readyPreset : readyPreset;
+      const pick = () => unavailable ? setup.open(unavailable, { origin: 'welcome', companion: comp }) :
+        gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp);
       const select = el('button', { type: 'button', class: 'welcome-companion-pick',
         'aria-pressed': gear ? String(selected) : null,
-        onclick: () => unavailable ? setup.open(unavailable) : gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp)
+        'aria-haspopup': unavailable ? 'dialog' : null, onclick: pick
       }, [avatar(comp), el('strong', { text: comp.name }), selected && gear ? el('span', { class: 'welcome-companion-check', text: '✓', 'aria-hidden': 'true' }) : null]);
       const name = gearDisplayName(gear);
       const editDirectly = comp.gears?.length === 1 && isImplicitDefaultGear(gear);
@@ -1688,17 +1739,18 @@ globalThis.StarportAgentsRoom = (() => {
         'aria-haspopup': 'dialog', 'aria-expanded': 'false',
         onclick: () => editDirectly ? Room.openGearDialog(comp, gear.id, chooseRoomGear) : openGearPopup(trigger, comp)
       }, [el('span', { text: [name, gear.effort && effortName(gear.effort)].filter(Boolean).join(' · ') }), icon('chevron')]) :
-        el('button', { type: 'button', class: 'welcome-companion-waiting', text: name, onclick: () => gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp) });
+        el('button', { type: 'button', class: 'welcome-companion-waiting', text: name, 'aria-haspopup': 'dialog', onclick: pick });
       return el('div', { class: 'welcome-companion-card' + (selected && gear ? ' selected' : '') +
-        (gear ? '' : ' pending'), 'data-companion-id': comp.id }, [select, trigger]);
+        (gear ? '' : ' pending') + (installed ? ' installed' : ''), 'data-companion-id': comp.id }, [select, trigger]);
     };
     const grid = el('div', { class: 'welcome-companion-grid' + (hasReady ? ' ready' : '') }, people.map(card));
     root.replaceChildren(grid,
       el('div', { class: 'welcome-connection-links' }, [
         ...extra.map(p => el('button', { type: 'button', class: 'room-text-action', text: tr('使用 {name}', {name:p.name}),
           onclick: () => setup.chat(p.id) })),
-        el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'),
-          onclick: createWelcomeCompanion })
+        el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'), onclick: createWelcomeCompanion }),
+        extra.length ? null : el('button', { type: 'button', class: 'room-text-action', text: tr('使用其他工具'),
+          onclick: () => StarportSettings.open('connections') })
       ]));
   }
 
@@ -1989,8 +2041,11 @@ globalThis.StarportAgentsRoom = (() => {
     renderComposerProvider(curProv);
 
     // Render Lower Half: 2D Portrait Stage
+    const gallery = worldMeta.portraitGalleries[activeId];
+    const portrait = gallery?.items.find(item => item.id === gallery.current);
     const pUrl = portraitUrlForCompanion(active);
-    const sig = `${active?.id || 'none'}|${active?.name || ''}|${active?.provider || curProv?.id || ''}|${pUrl}`;
+    const sig = JSON.stringify([activeId, active?.name, active?.provider || curProv?.id, pUrl, portrait?.credit,
+      portrait?.source, globalThis.StarportI18n?.language]);
     if (stageEl.dataset.portraitSig === sig) return;
     stageEl.dataset.portraitSig = sig;
 
@@ -2000,20 +2055,17 @@ globalThis.StarportAgentsRoom = (() => {
       : curProv?.name || '';
 
     if (pUrl) {
-      const versionedUrl = pUrl.includes('?') ? `${pUrl}&v=2` : `${pUrl}?v=2`;
-      stageEl.classList?.add('clickable-preview');
-      stageEl.title = tr('点击查看「{name}」大图立绘预览', { name: displayName });
-      stageEl.onclick = () => {
-        const visit = { companionId: active?.id };
-        import('/portrait-preview.js').then(mod => mod.openLargePortraitPreviewModal({
-          src: versionedUrl, title: displayName + ' · ' + tr('立绘预览'), subtitle: providerLabel,
-          visitWorld: () => globalThis.StarportWorldDock.openForCompanion(visit).catch(error => toast(error.message))
-        })).catch(error => toast(error.message));
-      };
+      const label = tr('点击查看「{name}」大图立绘预览', { name: displayName });
+      const openPreview = () => import('/portrait-preview.js').then(mod => mod.openLargePortraitPreviewModal({
+        src: pUrl, companionName: displayName, subtitle: providerLabel,
+        gallery: worldMeta.portraitGalleries[activeId],
+        saveSelection: selection => savePortraitSelection(activeId, selection),
+        visitWorld: () => globalThis.StarportWorldDock.openForCompanion({ companionId: activeId }).catch(error => toast(error.message))
+      })).catch(error => toast(error.message));
       const img = el('img', {
         id: 'companion-portrait-img',
         class: 'companion-portrait-img',
-        src: versionedUrl,
+        src: pUrl,
         alt: displayName,
         width: 960,
         height: 1360,
@@ -2027,21 +2079,16 @@ globalThis.StarportAgentsRoom = (() => {
         updateSidebarLayout();
       };
       img.onerror = () => {
-        stageEl.dataset.portraitSig = '';
-        stageEl.classList?.remove('clickable-preview');
-        stageEl.onclick = null;
-        stageEl.title = '';
+        if (!img.isConnected) return;
         renderPortraitFallback(stageEl, active);
         updateSidebarLayout();
       };
       stageEl.replaceChildren(
         el('div', { class: 'companion-portrait-glow', 'aria-hidden': 'true' }),
-        img
+        el('button', { type: 'button', class: 'companion-portrait-open', 'aria-label': label, title: label, onclick: openPreview }, [img]),
+        ...[portraitCredit(portrait)].filter(Boolean)
       );
     } else {
-      stageEl.classList?.remove('clickable-preview');
-      stageEl.onclick = null;
-      stageEl.title = '';
       renderPortraitFallback(stageEl, active);
     }
   }
@@ -3006,6 +3053,7 @@ globalThis.StarportAgentsRoom = (() => {
         if (type === 'roster-changed' || type === 'sync-workflows') {
           Promise.all([W.load(), refreshWorldMeta()]).finally(() => scheduleRender());
         }
+        if (type === 'portrait-changed') refreshWorldMeta().finally(() => scheduleRender());
       };
     }
 
@@ -3097,8 +3145,11 @@ globalThis.StarportAgentsRoom = (() => {
     refreshWorldMeta,
     applyWorldMetaPayload,
     broadcastWorldSync,
-    inferMatchingPortrait,
     builtinPortraitUrl,
+    portraitName,
+    portraitCredit,
+    portraitThumbnails,
+    savePortraitSelection,
     activeCompanion,
     runningChatCompanionId,
     captureDraftCompanion,
@@ -3108,7 +3159,7 @@ globalThis.StarportAgentsRoom = (() => {
       if (draftCompanionIsCurrent(draft)) setDraftCompanion(null);
     },
     clearDraftCompanion: () => setDraftCompanion(null),
-    renderWelcomeCompanions, createWelcomeCompanion, startSetupChat, requestModel, renderComposerProvider, rememberedGear, withGear,
+    renderWelcomeCompanions, startSetupChat, requestModel, renderComposerProvider, rememberedGear, withGear,
     activeCompanionPillText, activeCompanionPillTitle, resolveComposerGear, reconcileActiveCompanionOptions, pendingGearChoice: () => pendingChoice,
     replyCompanion,
     selectCompanion,

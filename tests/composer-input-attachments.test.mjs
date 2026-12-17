@@ -189,6 +189,11 @@ test('composer grows with text and keeps a single compact attachment strip', {
   });
 
   await t.test('text grows to the viewport limit and sending restores the minimum height', async () => {
+    // Exercise both the animated and instant reset, independent of the Windows session.
+    const motion = value => call('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }]
+    });
+    await motion('no-preference');
     await waitForHeight(evaluate, 30);
     await evaluate(`$('#prompt').value = 'One line'; $('#prompt').dispatchEvent(new Event('input', { bubbles: true }));`);
     assert.equal(await evaluate("$('#prompt').style.height"), '30px');
@@ -203,6 +208,11 @@ test('composer grows with text and keeps a single compact attachment strip', {
     assert.equal(await evaluate('getComputedStyle($("#prompt")).overflowY'), 'auto');
     assert.deepEqual(await sendDraft(), ['', 200, 200, '0.2s']);
     await waitForHeight(evaluate, 30);
+    await motion('reduce');
+    await grow(evaluate);
+    await waitForHeight(evaluate, 200);
+    assert.deepEqual(await sendDraft(), ['', 30, 200, '0s']);
+    await motion('no-preference');
     await viewport(768, 560);
     await grow(evaluate);
     await waitForHeight(evaluate, Math.round(560 * 0.28));

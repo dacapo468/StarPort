@@ -295,7 +295,28 @@ globalThis.StarportUI = (() => {
     menuNode = menuAnchor = menuAnchorRect = null;
   }
 
-  function menu(anchor, items, className = '', { heading, above = false } = {}) {
+  function menuItem(item) {
+    const label = String(item.label).replace(/(?:…|\.\.\.)+$/, '');
+    const node = el('button', {
+      type: 'button',
+      role: item.role || 'menuitem',
+      'aria-checked': item.checked == null ? null : String(item.checked),
+      'data-value': item.value ?? null,
+      class: [item.className || (item.danger ? 'delete-action' : ''), item.hint ? 'menu-item-hinted' : ''].filter(Boolean).join(' '),
+      text: item.hint ? null : label,
+      title: item.title || null,
+      disabled: !!item.disabled,
+      onclick: () => {
+        closeMenu(true);
+        return item.action();
+      }
+    });
+    // A short muted note on the right, such as a connection state.
+    if (item.hint) node.append(el('span', { text: label }), el('span', { class: 'menu-hint', text: item.hint }));
+    return node;
+  }
+
+  function menu(anchor, items, className = '', { heading, above = false, alignStart = false } = {}) {
     const reopen = menuAnchor === anchor;
     closeMenu();
     if (reopen) return;
@@ -307,20 +328,7 @@ globalThis.StarportUI = (() => {
       [heading ? el('div', { class: 'wf-menu-heading', text: heading, 'aria-hidden': 'true' }) : null, ...items.filter(Boolean).map(item =>
         item === '-'
           ? el('div', { class: 'chat-menu-separator', role: 'separator' })
-          : item.heading ? el('div', { class: 'wf-menu-heading', text: item.heading, role: 'presentation' }) : el('button', {
-              type: 'button',
-              role: item.role || 'menuitem',
-              'aria-checked': item.checked == null ? null : String(item.checked),
-              'data-value': item.value ?? null,
-              class: item.className || (item.danger ? 'delete-action' : ''),
-              text: String(item.label).replace(/(?:…|\.\.\.)+$/, ''),
-              title: item.title || null,
-              disabled: !!item.disabled,
-              onclick: () => {
-                closeMenu(true);
-                return item.action();
-              }
-            })
+          : item.heading ? el('div', { class: 'wf-menu-heading', text: item.heading, role: 'presentation' }) : menuItem(item)
       )]
     );
     menuNode.onkeydown = e => {
@@ -344,7 +352,8 @@ globalThis.StarportUI = (() => {
     (anchor.closest('dialog[open]') || document.body).append(menuNode);
     const rect = anchor.getBoundingClientRect();
     menuAnchorRect = rect;
-    menuNode.style.left = Math.max(8, Math.min(rect.right - menuNode.offsetWidth, innerWidth - menuNode.offsetWidth - 8)) + 'px';
+    const left = alignStart ? rect.left : rect.right - menuNode.offsetWidth;
+    menuNode.style.left = Math.max(8, Math.min(left, innerWidth - menuNode.offsetWidth - 8)) + 'px';
     // Anchors near the bottom, like the composer's, open the menu upwards instead of covering themselves.
     const below = !above && rect.bottom + 5 + menuNode.offsetHeight <= innerHeight - 8;
     menuNode.style.top = (below ? rect.bottom + 5 : Math.max(8, rect.top - 5 - menuNode.offsetHeight)) + 'px';

@@ -1,0 +1,218 @@
+{
+  "chatgpt": {
+    "featured": "chatgpt-winter.png",
+    "items": [
+      {
+        "file": "chatgpt-winter.png",
+        "name": "白龙托云",
+        "nameEn": "White Dragon",
+        "artist": "ZipZipPipe",
+        "source": "https://www.bilibili.com/opus/1277922799777742855"
+      },
+      {
+        "file": "chatgpt-apprentice-girl.png",
+        "name": "星轨",
+        "nameEn": "Star Trails",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/ChatGPT-Girl.png"
+      },
+      {
+        "file": "chatgpt-apprentice-chibi.png",
+        "name": "星轨 Q版",
+        "nameEn": "Star Trails Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/ChatGPT-Chibi.png"
+      }
+    ]
+  },
+  "gemini": {
+    "featured": "gemini-winter.png",
+    "items": [
+      {
+        "file": "gemini-winter.png",
+        "name": "紫发工程师",
+        "nameEn": "Violet Engineer",
+        "artist": "ZipZipPipe",
+        "source": "https://www.bilibili.com/opus/1259436942689304579"
+      },
+      {
+        "file": "gemini-apprentice-girl.png",
+        "name": "星光",
+        "nameEn": "Starlight",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Gemini-Girl.png"
+      },
+      {
+        "file": "gemini-apprentice-chibi.png",
+        "name": "星光 Q版",
+        "nameEn": "Starlight Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Gemini-Chibi.png"
+      }
+    ]
+  },
+  "claude": {
+    "items": [
+      {
+        "file": "claude-apprentice-girl.png",
+        "name": "书香",
+        "nameEn": "Bookworm",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Claude-Girl.png"
+      },
+      {
+        "file": "claude-apprentice-chibi.png",
+        "name": "书香 Q版",
+        "nameEn": "Bookworm Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Claude-Chibi.png"
+      }
+    ]
+  },
+  "deepseek": {
+    "featured": "deepseek-winter.png",
+    "items": [
+      {
+        "file": "deepseek-winter.png",
+        "name": "冬装小肥鱼",
+        "nameEn": "Winter Whale",
+        "artist": "ZipZipPipe",
+        "source": "https://www.bilibili.com/opus/1277461550336049155"
+      },
+      {
+        "file": "deepseek-apprentice-girl.png",
+        "name": "蓝鲸女仆",
+        "nameEn": "Whale Maid",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/DeepSeek-Girl.png"
+      },
+      {
+        "file": "deepseek-apprentice-chibi.png",
+        "name": "蓝鲸女仆 Q版",
+        "nameEn": "Whale Maid Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/DeepSeek-Chibi.png"
+      }
+    ]
+  },
+  "kimi": {
+    "items": [
+      {
+        "file": "kimi-apprentice-girl.png",
+        "name": "月光曲",
+        "nameEn": "Moonlight",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Kimi-Girl.png"
+      },
+      {
+        "file": "kimi-apprentice-chibi.png",
+        "name": "月光曲 Q版",
+        "nameEn": "Moonlight Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Kimi-Chibi.png"
+      }
+    ]
+  },
+  "glm": {
+    "featured": "glm-winter.png",
+    "items": [
+      {
+        "file": "glm-winter.png",
+        "name": "黑白扶帽装",
+        "nameEn": "Monochrome Beret",
+        "artist": "ZipZipPipe",
+        "source": "https://www.bilibili.com/opus/1273891088199843843"
+      },
+      {
+        "file": "glm-apprentice-girl.png",
+        "name": "对弈",
+        "nameEn": "Go Player",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/GLM-Girl.png"
+      },
+      {
+        "file": "glm-apprentice-chibi.png",
+        "name": "对弈 Q版",
+        "nameEn": "Go Player Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/GLM-Chibi.png"
+      },
+      {
+        "file": "glm-apprentice-fox-girl.png",
+        "name": "狐耳折扇",
+        "nameEn": "Fox & Fan",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/GLM-Fox-Girl.png"
+      },
+      {
+        "file": "glm-apprentice-fox-chibi.png",
+        "name": "狐耳折扇 Q版",
+        "nameEn": "Fox & Fan Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/GLM-Fox-Chibi.png"
+      }
+    ]
+  },
+  "qwen": {
+    "items": [
+      {
+        "file": "qwen-apprentice-girl.png",
+        "name": "折扇",
+        "nameEn": "Folding Fan",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Qwen-Girl.png"
+      },
+      {
+        "file": "qwen-apprentice-chibi.png",
+        "name": "折扇 Q版",
+        "nameEn": "Folding Fan Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Qwen-Chibi.png"
+      }
+    ]
+  },
+  "grok": {
+    "items": [
+      {
+        "file": "grok-apprentice-girl.png",
+        "name": "战斧",
+        "nameEn": "Battle Axe",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Grok-Girl.png"
+      },
+      {
+        "file": "grok-apprentice-chibi.png",
+        "name": "战斧 Q版",
+        "nameEn": "Battle Axe Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/Grok-Chibi.png"
+      }
+    ]
+  },
+  "minimax": {
+    "featured": "minimax-winter.png",
+    "items": [
+      {
+        "file": "minimax-winter.png",
+        "name": "红章鱼装",
+        "nameEn": "Red Octopus",
+        "artist": "ZipZipPipe",
+        "source": "https://www.bilibili.com/opus/1278659021549600771"
+      },
+      {
+        "file": "minimax-apprentice-girl.png",
+        "name": "海螺映像",
+        "nameEn": "Seashell",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/MiniMax-Girl.png"
+      },
+      {
+        "file": "minimax-apprentice-chibi.png",
+        "name": "海螺映像 Q版",
+        "nameEn": "Seashell Chibi",
+        "artist": "ApprenTice",
+        "source": "https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/MiniMax-Chibi.png"
+      }
+    ]
+  }
+}

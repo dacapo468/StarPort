@@ -14,6 +14,7 @@ test('Edge renders bilingual provider setup guidance and keeps diagnostics avail
   const dir = await mkdtemp(join(tmpdir(), 'starport-setup-edge-'));
   const hub = createHub({
     port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true,
+    seedBuiltinWorkbenchCompanions: true,
     registry: { list: async () => Object.values(PROVIDERS).map(p => ({ ...p, installed: false, status: 'missing' })) }
   });
   let browser;
@@ -32,7 +33,7 @@ test('Edge renders bilingual provider setup guidance and keeps diagnostics avail
   await call('Page.navigate', { url: 'http://127.0.0.1:' + port });
   await wait('!!document.querySelector(".first-theme-dialog[open]")');
   await click('.first-theme-dialog [data-theme-choice="sea"]');
-  await wait('!!document.querySelector(".setup-card[data-provider=claude]")');
+  await wait('!!document.querySelector("[data-companion-id=default_claude] .welcome-companion-pick")');
   await evaluate(`(() => {
     const realFetch = window.fetch;
     window.fetch = (url, options) => {
@@ -64,12 +65,20 @@ test('Edge renders bilingual provider setup guidance and keeps diagnostics avail
   async function open(id, result = {}, phase = 'missing', selection) {
     await evaluate('window.probeResult = ' + JSON.stringify(result));
     if (selection) await evaluate(`StarportSetup.open(${JSON.stringify(id)}, { origin: 'gear', selection: ${JSON.stringify(selection)} })`);
-    else await click('.setup-card[data-provider=' + id + ']');
+    else if (['ollama', 'opencode', 'copilot'].includes(id)) {
+      await click('.welcome-connection-links button:nth-child(2)');
+      const action = '#connection-list [data-provider=' + id + '] .setup-actions';
+      await wait('!!document.querySelector(' + JSON.stringify(action) + ')');
+      await click(action);
+    } else {
+      await click('[data-companion-id=default_' + id + '] .welcome-companion-pick');
+    }
     await wait(`${dialog}?.dataset.state === ${JSON.stringify(phase)} && !${dialog}.querySelector(".setup-probe").disabled`);
   }
   async function close() {
     await escape();
     await wait('!' + dialog);
+    await evaluate('document.querySelector("#settings-dialog[open]")?.close()');
   }
   async function singleHint(expected) {
     assert.deepEqual(await evaluate(`[...${dialog}.querySelectorAll(".setup-hint p")].map(p => p.textContent)`), [expected]);
@@ -178,7 +187,7 @@ test('Edge opens the first DeepSeek gear while provider refresh and model reads 
   await call('Page.navigate', { url: 'http://127.0.0.1:' + port });
   await wait('!!document.querySelector(".first-theme-dialog[open]")');
   await click('.first-theme-dialog [data-theme-choice="sea"]');
-  await wait('StarportWorkflows.status === "ready" && !!document.querySelector(".setup-card[data-provider=deepseek]")');
+  await wait('globalThis.StarportWorkflows?.status === "ready" && !!document.querySelector("[data-companion-id=default_deepseek] .welcome-companion-pick")');
   await evaluate(`(() => {
     applyLanguage('en');
     const realFetch = window.fetch;
@@ -204,15 +213,17 @@ test('Edge opens the first DeepSeek gear while provider refresh and model reads 
   const gear = 'document.querySelector("#agent-desk-dialog.gear-settings-dialog[open]")';
   const model = gear + '?.querySelector("select[aria-label=Model]")';
   const paint = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-  const openGear = async () => {
-    await click('.setup-card[data-provider=deepseek]');
-    await wait('document.querySelector(".setup-dialog[open] .primary-button")?.textContent === "Select a model"');
-    await click('.setup-dialog[open] .primary-button');
+  const openGear = async ({ fromSetup = false } = {}) => {
+    await click('[data-companion-id=default_deepseek] .welcome-companion-pick');
+    if (fromSetup) {
+      await wait('document.querySelector(".setup-dialog[open] .primary-button")?.textContent === "Select a model"');
+      await click('.setup-dialog[open] .primary-button');
+    }
     await paint();
     assert.equal(await evaluate(gear + '?.querySelector("h2").textContent'), 'Preset settings');
     assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
   };
-  await openGear();
+  await openGear({ fromSetup: true });
   await wait('modelReads.length === 1');
   assert.equal(await evaluate(model + '?.selectedOptions[0].textContent'), 'Loading models…');
   assert.equal(await evaluate(model + '?.value'), '');
@@ -238,6 +249,7 @@ test('Edge opens the first DeepSeek gear while provider refresh and model reads 
     .map(input => input.value)`), ['custom-id', 'deepseek-official', 'My gear']);
   await click('#agent-desk-dialog .secondary-button');
 
+  // The first probe found the CLI, so the card now opens its empty preset directly.
   await openGear();
   assert.equal(await evaluate(model + '?.value'), '');
   assert.equal(await evaluate(gear + '?.querySelector("input[name=gearName]").value'), '');

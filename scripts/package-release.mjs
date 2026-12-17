@@ -84,6 +84,15 @@ function runtimeFiles(app) {
     .split('\0').filter(Boolean);
   const portraits = files.filter(file => /^public\/world\/companion-portraits\/[\w-]+\.png$/.test(file));
   if (portraits.length !== 10) throw Error('The ten built-in portraits must be tracked in the release.');
+  const catalogPath = 'public/world/companion-portraits/gallery.json';
+  const gallery = 'public/world/companion-portraits/gallery/';
+  const catalog = JSON.parse(readFileSync(join(root, catalogPath), 'utf8'));
+  const expected = new Set(Object.values(catalog).flatMap(group => group.items.map(item => gallery + item.file)));
+  const actual = files.filter(file => file.startsWith(gallery));
+  if (!files.includes(catalogPath) || !files.includes('public/world/CHARACTER-ART-LICENSE.md') ||
+      expected.size !== 25 || actual.length !== expected.size || actual.some(file => !expected.has(file))) {
+    throw Error('The release must contain the complete portrait gallery and credits.');
+  }
   const includes = new Set([...files, 'src/install-layout.mjs', 'src/claude-sdk.mjs',
     ...scripts.map(file => 'scripts/' + file), 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/install.md', 'docs/zh-CN/install.md']);
   for (const file of includes) {

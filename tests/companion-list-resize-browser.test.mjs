@@ -378,7 +378,7 @@ test('gear menus share actions, preserve project history and allow first and las
   await viewport(1440,850);
   await evaluate('StarportAgentsRoom.selectCompanion(StarportWorkflows.companion('+JSON.stringify(owner)+'))');
   await wait(exists('#companion-portrait-img'));
-  await click('#companion-portrait-stage');
+  await click('#companion-portrait-stage button.companion-portrait-open');
   await wait(exists('.companion-media-lightbox[open]'));
   await shot('gear-portrait');
   assert.equal(await evaluate('$("#companion-portrait-stage").textContent.includes("去小星球见她")'), false);
@@ -1285,7 +1285,25 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     const conversation = await point('#conversation');
     await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...conversation, deltaX: 0, deltaY: -700 });
     await until(() => visible('#scroll-to-bottom'), 'scrolling up must release follow mode');
-    await evaluate(`$('#scroll-to-bottom').click(); cancelStickToBottom();`);
+    // Some Windows hosts turn even explicit smooth scrolls into instant ones.
+    // Hold the smooth request so cancellation always happens while it is pending.
+    const cancelled = await evaluate(`(() => {
+      const box = $('#conversation'), button = $('#scroll-to-bottom');
+      let target, stopped = false;
+      const scrollTo = box.scrollTo.bind(box);
+      box.scrollTo = options => {
+        if (options.behavior === 'smooth') { target = options.top; return; }
+        stopped = options.behavior === 'instant' && options.top === box.scrollTop;
+        scrollTo(options);
+      };
+      try {
+        button.click();
+        const pending = target === box.scrollHeight && button.hidden;
+        cancelStickToBottom();
+        return pending && stopped;
+      } finally { delete box.scrollTo; }
+    })()`);
+    assert.equal(cancelled, true, 'the smooth return must stop at the current position');
     await until(() => visible('#scroll-to-bottom'), 'cancelling an in-flight return must restore the button');
     await evaluate("$('#conversation').removeEventListener('scrollend', suppressScrollEnd, true)");
 

@@ -981,7 +981,7 @@ button.usage-loading:disabled { opacity: 1; }
 .welcome-companion-card:is(:hover, :focus-within, .selected) {
   background: color-mix(in srgb, var(--accent) 9%, var(--welcome-card-surface));
 }
-.welcome-companion-card.pending .room-avatar { filter: saturate(.4); opacity: .78; }
+.welcome-companion-card.pending:not(.installed) .room-avatar { filter: saturate(.4); opacity: .78; }
 .welcome-companion-pick, .welcome-companion-gear {
   display: flex;
   align-items: center;
@@ -1012,7 +1012,18 @@ button.usage-loading:disabled { opacity: 1; }
 .welcome-companion-gear { position: relative; width: fit-content; max-width: calc(100% - 36px); gap: 3px; }
 .welcome-companion-waiting { color: var(--muted); }
 .welcome-companion-gear svg { flex: none; width: 12px; height: 12px; transform: rotate(90deg); }
-.welcome-connection-links { margin-top: 12px; font-size: 13px; text-align: left; }
+.welcome-connection-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 12px;
+  font-size: 13px;
+  text-align: left;
+}
+@media (pointer: coarse) {
+  .welcome-connection-links .room-text-action { min-block-size: 36px; }
+}
 #welcome-profile-hint { margin-top: 14px; }
 #welcome-profile-hint-btn {
   padding: 5px 2px;

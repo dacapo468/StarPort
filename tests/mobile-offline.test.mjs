@@ -249,6 +249,7 @@ test('phone history prepends keep their anchor and refresh preserves the paged o
     await evaluate('openChat(' + id + ')');
     const tail = await evaluate('state.messages.length');
     assert.ok(tail > 0 && tail < 36);
+    await until(() => evaluate('!!document.querySelector("#messages > .message")'), 'Initial history did not render');
 
     const prepend = await evaluate(`(async () => {
       const box = document.querySelector('#conversation');
@@ -484,6 +485,9 @@ test('mobile workbench freezes cross-provider gears for both immediate queueing 
     await until(()=>evaluate('document.querySelector("#mobile-outbox").innerText.includes("offline C")'),'Offline queue did not retain C');
     await network(false);
     await until(()=>store.queue.list(chat.id).length===3,'Reconnect did not deliver both targets');
+    // Network events can reach DevTools after the server has committed the queue.
+    await until(()=>['online B','offline B','offline C'].every(text=>queueRequests.some(row=>row.text===text)),
+      'Expected the original request and both offline replays');
     for (const [index,id] of ['b1','b2'].entries()){
       const row=store.queue.list(chat.id)[index];
       assert.equal(row.provider,'deepseek');assert.equal(row.details.companion.id,b.id);
@@ -491,7 +495,6 @@ test('mobile workbench freezes cross-provider gears for both immediate queueing 
       const posted=queueRequests.find(item=>item.text===row.content);
       assert.equal(posted.companion.gearId,id);assert.equal(posted.options.model,'model-B');assert.equal(posted.options.effort,'high');
     }
-    await until(()=>queueRequests.some(row=>row.text==='offline C'), 'Claude gear queue request missing');
     const queuedC=queueRequests.find(row=>row.text==='offline C');
     assert.equal(queuedC.provider,'claude');assert.deepEqual(queuedC.companion,{id:c.id,gearId:'c'});
     assert.equal(workflows.lastDirectGearIds(true)[project.id]?.[b.id],undefined);

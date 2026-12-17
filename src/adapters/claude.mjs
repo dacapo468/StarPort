@@ -14,61 +14,60 @@ import {requireClaudeNetworkProtection} from '../claude-network.mjs';
 // Claude Code can report background task results in a later native turn.
 const HOLDING_TASKS=new Set(['local_agent','local_workflow']);
 const ENDED_TASKS=new Set(['completed','failed','killed','stopped']);
-const FINITE_BASH_COMMANDS={
-  node:/^(?:--test(?:\s|$)|(?:\.\/)?scripts\/(?:run-tests|build-[\w-]+|package-release)\.mjs(?:\s|$))/,
-  npm:/^(?:run(?:-script)?\s+)?(?:test|build|package|pack)(?:[:_-](?!watch|dev|serve)[\w-]+)?(?:\s|$)/,
-  python:/^-m\s+(?:pytest|unittest|build)(?:\s|$)/,
-  cargo:/^(?:test|build|package)(?:\s|$)/,
-  go:/^(?:test|build)(?:\s|$)/,
-  make:/^(?:test|build|package)(?:\s|$)/,
-  cmake:/^--build(?:\s|$)/,
-  dotnet:/^(?:test|build|pack)(?:\s|$)/,
-  playwright:/^test(?:\s|$)/,
-  vite:/^build(?:\s|$)/,
-  vitest:/^(?:run|--run)(?:\s|$)/,
-  pytest:/^/,
-  jest:/^/,
-  tsc:/^/,
+const SHELL_TASKS=new Set(['local_bash','local_monitor']);
+const SERVER_ARGS={
+  npm:/^(?:run(?:-script)?\s+)?(?:dev|serve|start|watch)(?:[:_-][\w-]+)?(?:\s|$)/,
+  node:/^(?:--watch(?:-path)?(?:[=\s]|$)|(?:\S*\/)?(?:server|dev-server|daemon)\.[cm]?js(?:\s|$))/,
+  python:/^(?:-m\s+(?:http\.server|uvicorn|gunicorn)(?:\s|$)|(?:\S*\/)?manage\.py\s+runserver(?:\s|$))/,
+  vite:/^(?:$|-|(?:dev|serve|preview)(?:\s|$))/,
+  next:/^(?:dev|start)(?:\s|$)/,
+  flask:/^run(?:\s|$)/,
+  php:/^-S(?:\s|$)/,
+  dotnet:/^watch(?:\s|$)/,
+  rails:/^(?:s|server)(?:\s|$)/,
+  kubectl:/^port-forward(?:\s|$)/,
+  ollama:/^serve(?:\s|$)/,
+  tail:/(?:^|\s)(?:--follow(?:[=\s]|$)|--retry(?:\s|$)|-[a-z]*[fF][a-z]*(?:\s|$))/,
+  journalctl:/(?:^|\s)(?:--follow(?:\s|$)|-[a-z]*f[a-z]*(?:\s|$))/,
 };
-const BASH_HELPERS=new Set(['cd','echo','printf','grep','head','tee','wc']);
+const SERVER_PROGRAM=/^(?:watch|nodemon|uvicorn|gunicorn|hypercorn|serve|http-server|live-server|webpack-dev-server|nginx|httpd|redis-server|mysqld|mongod|sshd)$/;
 
-function finiteBackgroundBash(input){
-  const {command,run_in_background}=input||{};
-  if(run_in_background!==true||typeof command!=='string'||/`|\$\(/.test(command))return false;
-  // Recognize simple command chains and log redirections. Unknown syntax or
-  // a command outside this allowlist keeps the regular end-of-turn behavior.
-  const tokens=/\r?\n|[^\S\r\n]+|&&|\|\||[;|]|\d*>&\d+|\d*(?:>>|>|<)|(?:'[^'\r\n]*'|"[^"\r\n]*"|\\[^\r\n]|[^\s"'\\;&|<>()])+/gy;
-  let offset=0,redirect=false,finite=false;
-  let words=[];
+function persistentBash(command){
+  // Inspect simple commands in a chain while preserving quoted arguments.
+  // Unrecognized shell syntax still gets the bounded background wait.
+  const tokens=/#[^\r\n]*|(?:\r?\n|[;&|])|\d*(?:[<>]&\d+|>>|>|<)|(?:'[^'\r\n]*'|"(?:\\.|[^"\\])*"|\\[^\r\n]|[^\s"'\\;&|<>()])+/g;
+  let words=[],redirect=false;
   for(const [token] of (command+'\n').matchAll(tokens)){
-    offset+=token.length;
-    if(/^(?:\r?\n|&&|\|\||[;|])$/.test(token)){
-      if(redirect)return false;
-      if(!words.length)continue;
-      const [commandName,...args]=words;
+    if(token.startsWith('#'))continue;
+    if(/^(?:\r?\n|[;&|])$/.test(token)){
+      if(words.length&&persistentCommand(words))return true;
       words=[];
-      let name=commandName.replace(/^\.\//,'').replace(/\.(?:cmd|exe)$/i,'');
-      if(['pnpm','yarn','bun'].includes(name))name='npm';
-      if(name==='python3')name='python';
-      if(name==='npx'||name==='npm'&&args[0]==='exec'){
-        if(name==='npm')args.shift();
-        while(['--','--yes','-y'].includes(args[0]))args.shift();
-        name=args.shift();
-      }
-      if(BASH_HELPERS.has(name))continue;
-      if(args.some(arg=>/^--(?:watch|continuous)|^-[a-z]*w[a-z]*$|(?:^|[:_-])watch(?:$|[:_-])/i.test(arg)))return false;
-      if(!Object.hasOwn(FINITE_BASH_COMMANDS,name)||!FINITE_BASH_COMMANDS[name].test(args.join(' ')))return false;
-      finite=true;
-    }else if(/^\d*(?:>|<)/.test(token)){
-      if(redirect)return false;
-      redirect=!token.includes('>&');
-    }else if(token.trim()){
+      redirect=false;
+    }else if(/^\d*[<>]/.test(token)){
+      redirect=!/[<>]&\d+$/.test(token);
+    }else{
       const word=token.replace(/^(['"])(.*)\1$/,'$2');
-      if(!redirect&&(words.length||!/^[A-Za-z_][\w]*=/.test(word)))words.push(word);
+      if(!redirect&&(words.length||!/^[A-Za-z_]\w*=/.test(word)))words.push(word);
       redirect=false;
     }
   }
-  return offset===command.length+1&&finite;
+  return false;
+}
+
+function persistentCommand(words){
+  const [program='',...args]=words;
+  let name=program.split('/').at(-1).replace(/\.(?:cmd|exe)$/i,'');
+  if(['pnpm','yarn','bun'].includes(name))name='npm';
+  if(/^python(?:3(?:\.\d+)?)?$/.test(name))name='python';
+  if(name==='npx'||name==='npm'&&args[0]==='exec')
+    return persistentCommand(args.filter(arg=>!['exec','--','--yes','-y'].includes(arg)));
+  if(!name||args.some(arg=>/^--(?:help|version)$/.test(arg)))return false;
+  const options=args.join(' ');
+  return SERVER_PROGRAM.test(name)||(Object.hasOwn(SERVER_ARGS,name)&&SERVER_ARGS[name].test(options))||
+    name==='docker'&&/^compose\s+up(?:\s|$)/.test(options)&&!args.some(arg=>arg==='-d'||arg==='--detach')||
+    ['npm','node','tsc','jest','vitest','vite','webpack','playwright'].includes(name)&&args.some(arg=>
+      /^--watch(?:All|Mode|Files)?(?:$|=(?!(?:false|0)$))|(?:^|[:_-])watch(?:$|[:_-])/.test(arg)||
+      ['tsc','vitest','webpack'].includes(name)&&arg==='-w');
 }
 
 // Every current Claude model stops one response, thinking included, at 128k
@@ -102,9 +101,9 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   const state={model:initialContext?.model,windowTokens:initialContext&&Object.hasOwn(initialContext,'modelWindowTokens')?initialContext.modelWindowTokens:initialContext?.windowTokens};
   const initialId=randomUUID();
   let initialPending=true,modelActivity=false,previousTaskNotice=false,unrelatedResults=0;
-  // Keep task membership separate from the Bash call metadata. The snapshot
+  // Keep task membership separate from the tool call metadata. The snapshot
   // may arrive on either side of the edge and has no tool_use_id.
-  const background=new Map(),bashCalls=new Map(),bashTaskCalls=new Map();
+  const background=new Map(),shellCalls=new Map(),shellTaskCalls=new Map();
   let bashWaitTimer=null,bashWaitExpired=false,waitedForBash=false;
   let backgroundLevel=false,waiting=false,turnActive=true,settled=false,settleTimer=null,phase='answering',separate=false,lost='';
   const userContent=(text,images)=>{
@@ -130,25 +129,30 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   }
   function trackBackground(message){
     if(message.parent_tool_use_id)return;
-    if(message.type==='user'&&!message.isReplay&&message.tool_use_result?.backgroundTaskId&&!message.tool_use_result.backgroundEndsWithFinalResponse){
+    if(message.type==='user'&&!message.isReplay&&message.tool_use_result){
+      const output=message.tool_use_result;
       const results=Array.isArray(message.message?.content)?message.message.content.filter(block=>block.type==='tool_result'):[];
       if(results.length!==1||results[0].is_error)return;
-      const {backgroundTaskId}=message.tool_use_result,{tool_use_id}=results[0];
-      if(!bashCalls.has(tool_use_id))return;
-      bashTaskCalls.set(backgroundTaskId,tool_use_id);
-      if(!backgroundLevel&&!ENDED_TASKS.has(state.tasks?.[backgroundTaskId]?.status)&&!state.tasks?.[backgroundTaskId]?.hidden)
-        background.set(backgroundTaskId,{type:'local_bash',description:background.get(backgroundTaskId)?.description||bashCalls.get(tool_use_id).description});
+      const toolUseId=results[0].tool_use_id,call=shellCalls.get(toolUseId);
+      if(!call)return;
+      const taskId=call.monitor?output.taskId:output.backgroundTaskId;
+      if(!taskId)return;
+      if(output.persistent||output.backgroundEndsWithFinalResponse)call.persistent=true;
+      shellTaskCalls.set(taskId,toolUseId);
+      if(!backgroundLevel&&!ENDED_TASKS.has(state.tasks?.[taskId]?.status)&&!state.tasks?.[taskId]?.hidden)
+        background.set(taskId,{type:call.monitor?'local_monitor':'local_bash',
+          description:background.get(taskId)?.description||call.description});
       return;
     }
     if(message.type!=='system')return;
     if(message.subtype==='background_tasks_changed'&&Array.isArray(message.tasks)){
       // Level signal with replace semantics; a missed edge cannot wedge it.
       backgroundLevel=true;background.clear();
-      for(const task of message.tasks)if(!task.ambient)background.set(task.task_id,{type:task.task_type,description:task.description});
+      for(const task of message.tasks)if(!task.ambient&&!task.skip_transcript&&!task.awaited)background.set(task.task_id,{type:task.task_type,description:task.description});
       return;
     }
-    if(message.subtype==='task_started'&&message.task_type==='local_bash'&&message.tool_use_id&&!message.owned_by_subagent)
-      bashTaskCalls.set(message.task_id,message.tool_use_id);
+    if(message.subtype==='task_started'&&SHELL_TASKS.has(message.task_type)&&message.tool_use_id&&!message.owned_by_subagent)
+      shellTaskCalls.set(message.task_id,message.tool_use_id);
     if(backgroundLevel)return;
     // Older CLIs only send the task edges.
     const task=state.tasks?.[message.task_id];
@@ -158,7 +162,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     if(message.subtype==='task_notification'||message.subtype==='task_updated'&&ENDED_TASKS.has(message.patch?.status))background.delete(message.task_id);
   }
   const holdingBash=()=>!bashWaitExpired&&[...background].some(([id,task])=>
-    task.type==='local_bash'&&bashCalls.get(bashTaskCalls.get(id))?.finite);
+    SHELL_TASKS.has(task.type)&&!shellCalls.get(shellTaskCalls.get(id))?.persistent);
   const holding=()=>holdingBash()||[...background.values()].some(task=>HOLDING_TASKS.has(task.type));
   function watch(){
     const waitingForBash=waiting&&holdingBash();
@@ -319,9 +323,10 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       }
       for(const event of parseEvent('claude',message,state)){
         if(event.type==='session')state.sessionId=event.id;
-        if(event.type==='tool'&&!event.scope&&typeof event.input?.command==='string'&&['assistant','stream_event'].includes(message.type)){
+        if(event.type==='tool'&&!event.scope&&event.input&&['assistant','stream_event'].includes(message.type)){
           const name=event.name||(message.type==='stream_event'?state.streams.root?.blocks?.[message.event.index]?.name:null);
-          if(name==='Bash')bashCalls.set(event.id,{finite:finiteBackgroundBash(event.input),description:event.input.description});
+          if(name==='Bash'&&typeof event.input.command==='string'||name==='Monitor')
+            shellCalls.set(event.id,{monitor:name==='Monitor',persistent:name==='Bash'&&persistentBash(event.input.command),description:event.input.description});
         }
         // A continuation turn streams after the previous result's text.
         if(event.type==='delta'&&separate){separate=false;emit({type:'delta',text:'\n\n'});}

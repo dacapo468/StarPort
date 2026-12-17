@@ -1,22 +1,47 @@
 # Companion artwork attribution / 伙伴美术署名
 
-This notice covers the ten companion portraits, companion avatars, Little Planet chibi sprites and rig parts, and paired hugging illustrations. StarPort-created adaptations identified below are offered under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) to the extent StarPort can license its contributions. Each upstream design retains its own terms. A pending source entry records the limits of the available evidence.
+This notice covers 35 gallery portraits for ten companions, companion avatars, Little Planet chibi sprites and rig parts, and paired hugging illustrations. StarPort-created adaptations identified below are offered under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) to the extent StarPort can license its contributions. Each upstream design retains its own terms. A pending source entry records the limits of the available evidence.
 
-以下十位伙伴的正比立绘、Q 版、头像和贴贴合绘均在本声明范围内。星港有权授权的改编部分采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)。上游作品按各自原始条件使用，「待补」表示出处或授权仍需核实。
+本声明涵盖十位伙伴的 35 张图库立绘、头像、小星球 Q 版和贴贴合绘。星港有权授权的改编部分采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)。上游作品按各自原始条件使用，「待补」表示出处或授权仍需核实。
 
-## Sources and changes / 来源与修改
+## Portrait gallery / 立绘库
 
-- **Original series / 原角色系列**: [ZipZipPipe](https://space.bilibili.com/4168597), [《大 AI 与小 AI 们》](https://www.bilibili.com/video/BV1tE9XBbErS/). The source records for the series reproduce its CC BY-NC-SA 4.0 noncommercial and share-alike notice.
-- **Reference adaptations / 参考改编**: [ApprenTice (sdn1111)](https://space.bilibili.com/634972797). The credited character reference sheets retain the original series attribution and declare CC BY-NC-SA 4.0 where stated in the corresponding source record.
-- **StarPort adaptations / 星港改编**: generated or redrew full-proportion portraits with AI assistance; redrew character designs as chibi idle, happy and seated poses; removed backgrounds; cut transparent rig layers; encoded PNG/WebP; cropped and resized companion avatars with selective mirroring and emblem corrections; and composed new illustrations with the female navigator for the hugging interactions.
+The [gallery index](companion-portraits/gallery.json) lists each additional PNG in `companion-portraits/gallery/`, its artist and a link to the source. Display names are StarPort labels. AI-assisted cutouts may differ from their sources in details such as fine hair and transparent effects.
+
+[立绘清单](companion-portraits/gallery.json)逐张记录了新增文件、原作者和原作链接。作品显示名由星港拟定。经 AI 辅助去背的立绘，其发丝、半透明特效等细节可能与原图略有不同。
+
+### ZipZipPipe
+
+| 伙伴 Companion | 原作 Original post | 处理 Changes |
+| --- | --- | --- |
+| ChatGPT | [白龙托云](https://www.bilibili.com/opus/1277922799777742855) | 原始透明 PNG / Original transparent PNG |
+| Gemini | [紫发工程师](https://www.bilibili.com/opus/1259436942689304579) | 原始透明 PNG / Original transparent PNG |
+| DeepSeek | [冬装小肥鱼](https://www.bilibili.com/opus/1277461550336049155) | AI 辅助去背 / AI-assisted cutout |
+| GLM | [黑白扶帽装](https://www.bilibili.com/opus/1273891088199843843) | 原始透明 PNG / Original transparent PNG |
+| MiniMax | [红章鱼装](https://www.bilibili.com/opus/1278659021549600771) | 原始透明 PNG / Original transparent PNG |
+
+[ZipZipPipe](https://space.bilibili.com/4168597) welcomes reuse and adaptation in the [video description](https://www.bilibili.com/video/BV1bARXBYEZz/). The [Pixiv collection](https://www.pixiv.net/artworks/148186519) requests attribution and noncommercial use. StarPort applies both conditions to these five images. The [series credits](https://www.bilibili.com/video/BV1tE9XBbErS/) identify [上善无形](https://www.pixiv.net/artworks/131969442) as the original whale character designer. The [whale character notice](https://www.bilibili.com/opus/1247156596114456581) specifies CC BY-NC-SA 4.0 for that adaptation. The other four posts do not individually specify a CC license.
+
+ZipZipPipe 在[视频简介](https://www.bilibili.com/video/BV1bARXBYEZz/)中欢迎再创作，[Pixiv 合集](https://www.pixiv.net/artworks/148186519)要求署名、非商用。星港按这两项条件使用上述五张图。[系列署名](https://www.bilibili.com/video/BV1tE9XBbErS/)注明鲸鱼娘原设为[上善无形](https://www.pixiv.net/artworks/131969442)，[该角色的改编声明](https://www.bilibili.com/opus/1247156596114456581)采用 CC BY-NC-SA 4.0。其余四张动态未逐一注明 CC 协议。
+
+### ApprenTice
+
+[ApprenTice (sdn1111)](https://space.bilibili.com/634972797) published [AI-Girls-and-Chibis](https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/README.md) under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The 20 optional `*-apprentice-*.png` files are AI-assisted transparent adaptations of ten full-size and chibi pairs, shared under the same license. The artist credits ZipZipPipe’s [series](https://www.bilibili.com/video/BV1tE9XBbErS/) and [reference post](https://www.bilibili.com/opus/1236341305800392709), and 上善无形 for the original DeepSeek design.
+
+ApprenTice 的 10 套正比与 Q 版作品覆盖 ChatGPT、Gemini、Claude、DeepSeek、Kimi、GLM（两套）、Qwen、Grok 和 MiniMax。星港经 AI 辅助去背后将 20 张改编图按原协议 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)分享。原设及参考来源沿用作者的署名，其他权利归原权利人。
+
+## Classic portraits, avatars and Little Planet / 经典立绘、头像与小星球
+
+- The original character references include [ZipZipPipe’s series](https://www.bilibili.com/video/BV1tE9XBbErS/) and [ApprenTice’s adaptations](https://space.bilibili.com/634972797). The individual reference sheets carry the credits and license terms recorded below.
+- StarPort used AI assistance to draw full-proportion portraits, adapted the designs for chibi poses, removed backgrounds and cut transparent rig layers. StarPort also prepared PNG/WebP files, cropped and resized avatars with selective mirroring and emblem corrections, and composed new illustrations with the female navigator for the hugging interactions.
 
 `companion-portraits/<id>.png` is the full portrait. `assets/<prefix>_*` covers chibi sprites and rig layers. `companion-avatars/<id>.png` is the avatar. Hugging illustrations under `assets/protagonist_female_<prefix>_tietie_*` carry the corresponding companion credit wherever present.
 
 | 角色 Character (id / prefix) | 正比 Full portrait | Q 版 Chibi | 头像 Avatar | 贴贴合绘 Pair | 条款与出处 Terms and evidence |
 | --- | --- | --- | --- | --- | --- |
 | DeepSeek 小肥鱼 (`deepseek` / `xiaofeiyu`) | 星港 AI 辅助重绘，上善无形「溟月」→ ZipZipPipe 女仆造型 | 星港重绘，参考 ZipZipPipe 和流传的二头身鲸鱼女仆梗图 | 星港基于同角色图裁切与修整 | 星港用女领航员与小肥鱼重新合绘 | [上善无形「溟月」Pixiv 131969442](https://www.pixiv.net/artworks/131969442)，[公开出处汇总](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md)。ZipZipPipe 女仆改编声明 CC BY-NC-SA 4.0。二头身线索见下 |
-| Claude (`claude` / `claude`) | 星港 Claude v3 定稿，以 ZipZipPipe 系列造型为基线，用原图稿调整头身比例 | 星港按系列形象重绘 | 星港使用系列造型的改编头像 | 星港与女领航员合绘 | 系列 CC BY-NC-SA 4.0。ApprenTice 整理包含 Claude 参考，缺单角色原始署名文件。最终立绘没有单独的外部发布出处 |
-| ChatGPT (`chatgpt` / `gpt`) | 星港基于 ZipZipPipe 龙娘形象改编 | 星港按同源龙娘重绘 | 星港基于同角色图裁切与修整 | 星港与女领航员合绘 | 系列 CC BY-NC-SA 4.0。ApprenTice 整理包为参考，缺单角色原始署名文件 |
+| Claude (`claude` / `claude`) | 星港 Claude v3 定稿，以 ZipZipPipe 系列造型为基线，用原图稿调整头身比例 | 星港按系列形象重绘 | 星港使用系列造型的改编头像 | 星港与女领航员合绘 | 参考 ApprenTice 整理的 Claude 形象，单角色原始署名文件待补。最终立绘没有单独的外部发布出处 |
+| ChatGPT (`chatgpt` / `gpt`) | 星港基于 ZipZipPipe 龙娘形象改编 | 星港按同源龙娘重绘 | 星港基于同角色图裁切与修整 | 星港与女领航员合绘 | 参考 ApprenTice 整理包，单角色原始署名文件待补 |
 | Gemini (`gemini` / `gemini`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Gemini V2 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港与女领航员合绘 | CC BY-NC-SA 4.0，ApprenTice Gemini V2 署名底稿 |
 | GLM (`glm` / `glm`) | 星港重绘，ZipZipPipe 原设及 ApprenTice GLM V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港与女领航员合绘 | CC BY-NC-SA 4.0，ApprenTice GLM V1 署名底稿 |
 | Grok (`grok` / `grok`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Grok V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港与女领航员合绘 | CC BY-NC-SA 4.0，ApprenTice Grok V1 署名底稿 |

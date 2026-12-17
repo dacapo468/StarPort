@@ -121,10 +121,10 @@ test('old CLI edges and a structured Bash tool result link a task to streamed in
   assert.equal(taskStatus(events, build.task_id), 'complete');
 });
 
-test('watch, unknown commands, and foreground inputs never hold the reply based on their description', async () => {
+test('explicit watchers and services end with the reply', async () => {
   for (const [command, input] of [
     ['npm test -- --watchAll', {}], ['npm run build:watch', {}], ['npm test && npm run dev', {}],
-    ['echo "npm test" | cat', {}], ['custom-check.exe', {}], ['npm test', { run_in_background: false }],
+    ['pnpm dev', {}], ['npx vite preview', {}], ['node dist/server.js', {}], ['tail -F app.log', {}],
   ]) {
     const events = [];
     const makeQuery = ({ prompt }) => ({ close() {}, async *[Symbol.asyncIterator]() {
@@ -289,5 +289,30 @@ for (const mode of ['success', 'failed', 'silent', 'stuck']) {
     assert.equal(taskStatus(events, 'tests-1'), { success: 'complete', failed: 'error', silent: 'complete', stuck: 'interrupted' }[mode]);
     if (mode === 'stuck') assert.match(events.find(e => e.type === 'notice').text, /时间上限/);
     else assert.ok(!events.some(e => e.type === 'notice'));
+  });
+}
+
+for (const mode of ['bash-incident', 'monitor', 'bash-services', 'bash-stop']) {
+  test('actual SDK transport preserves the expected background lifecycle (' + mode + ')', { timeout: 12000 }, async () => {
+    const events = [];
+    let control;
+    const elapsedLimit = AbortSignal.timeout(mode === 'bash-stop' ? 3000 : 10000);
+    await runClaude({ ...base, backgroundSettleMs: 100, backgroundBashWaitMs: 5000,
+      runtime: { command: process.execPath, prefixArgs: [fileURLToPath(new URL('./fixtures/claude-background-agent.mjs', import.meta.url)), mode] },
+      signal: elapsedLimit, setControl: value => { control = value; },
+      emit: e => {
+        events.push(e);
+        if (mode === 'bash-stop' && e.type === 'phase' && e.phase === 'background') void control.stop();
+      },
+      sdkOptions: { persistSession: false, settingSources: [], env: { CLAUDECODE: undefined } } });
+    assert.equal(elapsedLimit.aborted, false);
+    const completes = mode === 'bash-incident' || mode === 'monitor';
+    assert.deepEqual(answers(events), ["I'll get a notification when it finishes.",
+      ...(completes ? ['I received the task result.'] : [])]);
+    assert.equal(events.some(e => e.type === 'phase' && e.phase === 'background'), mode !== 'bash-services');
+    assert.equal(taskStatus(events, 'scenario-0'), completes ? 'complete' : 'interrupted');
+    if (mode === 'bash-incident') assert.equal(taskStatus(events, 'scenario-1'), 'complete');
+    if (mode === 'bash-services') assert.equal(taskStatus(events, 'scenario-2'), 'interrupted');
+    if (mode === 'bash-stop') assert.match(events.find(e => e.type === 'notice').text, /已停止等待后台任务/);
   });
 }

@@ -19,7 +19,9 @@ const files = process.argv.slice(2), controller = new AbortController(), running
 const shardValue = process.env.STARPORT_TEST_SHARD;
 const [index, total] = (shardValue || '').split('/').map(Number);
 const shard = shardValue ? { index, total } : undefined;
-const concurrency = Math.min(availableParallelism(), shard ? 2 : 6);
+// Each CI shard already has its own runner. Avoid competing WebView2 and
+// headless browser launches on the same small Windows runner.
+const concurrency = shard ? 1 : Math.min(availableParallelism(), 6);
 const stream = run({ shard, ...(files.length ? { files } : { globPatterns: ['tests/*.test.mjs'] }), concurrency, timeout: TEST_LIMIT, signal: controller.signal });
 const isFile = data => data.nesting === 0 && data.file && data.name === basename(data.file);
 stream.on('test:dequeue', data => { if (isFile(data)) running.set(data.file, Date.now()); });

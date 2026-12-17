@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connect, listen, waitFor } from './windows-zoom.mjs';
+import { connect, listen, waitFor, webViewPort } from './windows-zoom.mjs';
 
 const caption = 'document.querySelector("starport-window-caption")';
 const shadow = caption + '.shadowRoot';
@@ -104,14 +104,11 @@ export async function verifyWindowsCaption(t, exe) {
   const popups = [];
   try {
     const origin = 'http://127.0.0.1:' + await listen(server);
-    const reserve = createServer();
-    const debugPort = await listen(reserve);
-    await new Promise(resolve => reserve.close(resolve));
     const ready = join(dir, 'ready');
     app = spawn(exe, ['--url', origin + '/', '--user-data-dir', dir, '--ready-file', ready], {
       env: {
         ...process.env,
-        STARPORT_MUTE_ALERTS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--mute-audio --remote-debugging-port=' + debugPort + ' --disable-background-networking'
+        STARPORT_MUTE_ALERTS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--mute-audio --remote-debugging-port=0 --disable-background-networking'
       }
     });
     exit = once(app, 'exit');
@@ -123,6 +120,7 @@ export async function verifyWindowsCaption(t, exe) {
       if (status?.startsWith('failed:')) throw Error(status);
       return status === 'ready';
     }, 'isolated caption WebView2 readiness'), exit.then(result => { throw Error('Early StarPort exit: ' + result); })]);
+    const debugPort = await webViewPort(dir);
     page = await connect(debugPort, origin + '/');
     await waitFor(() => page.js(caption + '?.hasAttribute("fused")'), '44px fused caption');
     assert.equal(await page.js(caption + '.offsetHeight'), 44);

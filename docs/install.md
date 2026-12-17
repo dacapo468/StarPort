@@ -44,7 +44,7 @@ To import data from an older source ZIP, stop the old StarPort first, then pass 
 
 ## Connect your first companion
 
-When no tools are connected, open a new chat and pick a companion that works with your account or API key. Choose Ollama for local models. To add more tools later, open **Settings → AI access**.
+When no tools are connected, open a new chat and pick a companion that works with your account or API key. A companion can also connect through another tool that runs its models, such as GitHub Copilot, Qoder CN or Ollama. StarPort selects a tool you have already connected. Click the tool name under the companion to switch. For tools without a companion, choose **Use other tools**. To add more tools later, open **Settings → AI access**.
 
 1. StarPort looks for the tool on your computer. If it is missing, follow the link to the official installation guide. Return to StarPort to check again. If you have several installations, choose the executable you want to use.
 2. Sign in or configure a key in the original tool. For Ollama, start the service and download a model.
@@ -52,3 +52,9 @@ When no tools are connected, open a new chat and pick a companion that works wit
 4. Send a message to verify the connection. A reply confirms that the call succeeded. The chat is saved and usage may be billed.
 
 The first Claude conversation or history import downloads the pinned Claude Agent SDK from the npm registry. If setup fails, check the connection or configured npm registry and retry. The rest of StarPort remains available. TeX compilation and optional project tools require the tools associated with those features. [安装说明](zh-CN/install.md)
+
+## Change a companion’s portrait
+
+Click the portrait in the right sidebar. Use the thumbnails or the left and right arrow keys to preview a picture, then click **Set portrait**. You can also choose a picture or upload your own in **Character settings** and click **Save companion**. Each companion has a separate gallery. Avatars and Little Planet characters stay the same. Click an artist’s name below a portrait to view the source.
+
+Default portraits can change with each release. A manual choice stays in place until you choose **Restore default**. Earlier versions stored the same record for an automatic classic portrait and a manual selection of that identical file. To keep the classic portrait after upgrading, select **Classic** once.
