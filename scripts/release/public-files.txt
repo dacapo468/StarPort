@@ -1448,6 +1448,7 @@ tests/fixtures/usage-cli.mjs
 tests/fixtures/windows-caption.mjs
 tests/fixtures/windows-restore.ps1
 tests/fixtures/windows-tray.ps1
+tests/fixtures/windows-webview-options.cs
 tests/fixtures/windows-zoom.mjs
 tests/fixtures/world-rig-png.mjs
 tests/focus-timer.test.mjs

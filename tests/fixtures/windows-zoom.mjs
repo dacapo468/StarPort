@@ -126,14 +126,7 @@ export async function verifyWindowsZoom(t, exe) {
     const savedFactor = async () => JSON.parse(await readFile(store, 'utf8'))[origin].Factor;
     await preset(1.35);
     app = spawn(exe, ['--url', origin + '/', '--user-data-dir', dir, '--ready-file', ready], {
-      env: {
-        ...process.env,
-        STARPORT_MUTE_ALERTS: '1',
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
-          process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS,
-          '--remote-debugging-port=0', '--disable-background-networking', '--mute-audio'
-        ].filter(Boolean).join(' ')
-      }
+      env: { ...process.env, STARPORT_MUTE_ALERTS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '' }
     });
     exit = once(app, 'exit');
     await Promise.race([waitFor(async () => {

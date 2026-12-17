@@ -20,18 +20,32 @@ const nativeApp = join('C:/StarPort', 'StarPort.exe');
 const edge = join('C:/Apps', 'Microsoft/Edge/Application/msedge.exe');
 const url = 'http://127.0.0.1:3210';
 
-let testBuild, testBuildDir;
+const testBuilds = {}, testBuildDirs = [];
 after(async () => {
-  if (testBuildDir) await rm(testBuildDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const dir of testBuildDirs) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
-function buildTestWindowsApp() {
-  return testBuild ??= (async () => {
-    const dir = testBuildDir = await mkdtemp(join(tmpdir(), 'starport-windows-test-build-'));
+function buildTestWindowsApp(kind = 'standard') {
+  return testBuilds[kind] ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'starport-windows-test-build-'));
+    testBuildDirs.push(dir);
     for (const file of ['scripts/windows/StarPort.cs', 'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'scripts/windows/chrome.js',
       'public/assets/starport-desktop-azure.ico', 'public/i18n.js']) {
       const copy = join(dir, file);
       await mkdir(dirname(copy), { recursive: true });
       await copyFile(new URL('../' + file, import.meta.url), copy);
+    }
+    if (kind === 'webview') {
+      // Elevated runners ignore WEBVIEW2_* overrides. Only instrument the temporary
+      // executable used by these two tests. The release host never opens a debug port.
+      const file = join(dir, 'scripts/windows/StarPort.cs');
+      const source = await readFile(file, 'utf8');
+      const options = await readFile(new URL('./fixtures/windows-webview-options.cs', import.meta.url), 'utf8');
+      const call = 'Marshal.ThrowExceptionForHR(create(true, 0, profile, IntPtr.Zero, callback));';
+      assert.equal(source.split(call).length, 2, 'expected exactly one WebView2 environment creation');
+      await writeFile(file, source.replace(call, `
+        var options = Marshal.GetComInterfaceForObject(new BrowserTestOptions(), typeof(IBrowserTestOptions));
+        try { Marshal.ThrowExceptionForHR(create(true, 0, profile, options, callback)); }
+        finally { Marshal.Release(options); }`) + '\n' + options);
     }
     return buildWindowsApp(dir, join(dir, 'build'));
   })();
@@ -380,13 +394,13 @@ test('compiled Windows host restores WebView focus, caption style and client geo
 });
 
 test('compiled Windows host applies precise zoom and HUD in WebView2', { skip: process.platform !== 'win32' }, async t => {
-  await verifyWindowsZoom(t, await buildTestWindowsApp());
+  await verifyWindowsZoom(t, await buildTestWindowsApp('webview'));
 });
 
 test('compiled Windows host handles caption gestures in WebView2', {
   skip: process.platform !== 'win32', timeout: 90000
 }, async t => {
-  await verifyWindowsCaption(t, await buildTestWindowsApp());
+  await verifyWindowsCaption(t, await buildTestWindowsApp('webview'));
 });
 
 test('compiled tray checks binary identity, restores WinForms geometry and keeps the first-close preference', {

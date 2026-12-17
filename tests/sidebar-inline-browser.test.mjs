@@ -88,11 +88,17 @@ test('a companion call keeps the running mark until its parent answers and the d
   const other=store.newChat({...scope,provider:'codex',title:'Other chat'});
   const {evaluate,call}=await browser(t,join(dir,'browser'));
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200}));
-  await call('Emulation.setFocusEmulationEnabled',{enabled:true});
   await call('Page.navigate',{url:'http://127.0.0.1:'+await hub.listen()});
   const mark='document.querySelector(\'[data-chat-id="' + chat.id + '"] .chat-status\')';
-  await until(()=>evaluate(`!!document.querySelector('[data-chat-id="${chat.id}"]')`),'Chat did not load');
+  await until(()=>evaluate(`!!document.querySelector('[data-chat-id="${chat.id}"]') &&
+    document.readyState === 'complete' && state.loaded && !!liveSync`),'Chat did not load');
+  // Read receipts require a visible, focused document. Apply focus to the workbench
+  // after navigation, not the initial about:blank target.
+  await call('Page.bringToFront');
+  await call('Emulation.setFocusEmulationEnabled',{enabled:true});
   await evaluate(`openChat('${other.id}')`);
+  await until(()=>evaluate(`state.chat?.id === '${other.id}' && !state.openingChat &&
+    !document.hidden && document.hasFocus()`),'The other conversation did not become active');
   const background=await runner.start(chat.id,'Please ask Worker to check the fixture.',[],{companionId:lead.id});
   await until(()=>finishMain,'Child did not settle');
   await until(()=>evaluate(`${mark}?.classList.contains('running')`),'Running mark missing after child completion');
@@ -101,6 +107,8 @@ test('a companion call keeps the running mark until its parent answers and the d
   await background.done;
   await until(()=>evaluate(`${mark}?.classList.contains('unread')`),'Main completion did not show a dot');
   await evaluate(`document.querySelector('[data-chat-id="${chat.id}"] .chat-link').click()`);
+  await until(()=>evaluate(`state.chat?.id === '${chat.id}' && !state.openingChat &&
+    !document.hidden && document.hasFocus()`),'The completed conversation did not open in the foreground');
   await until(()=>store.chat(chat.id).read_message_id===background.assistant.id,'Opening the chat did not mark the main reply read');
   await until(()=>evaluate(`!${mark}?.classList.contains('unread')`),'Read dot did not clear');
 

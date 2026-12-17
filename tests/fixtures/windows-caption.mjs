@@ -106,10 +106,7 @@ export async function verifyWindowsCaption(t, exe) {
     const origin = 'http://127.0.0.1:' + await listen(server);
     const ready = join(dir, 'ready');
     app = spawn(exe, ['--url', origin + '/', '--user-data-dir', dir, '--ready-file', ready], {
-      env: {
-        ...process.env,
-        STARPORT_MUTE_ALERTS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--mute-audio --remote-debugging-port=0 --disable-background-networking'
-      }
+      env: { ...process.env, STARPORT_MUTE_ALERTS: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '' }
     });
     exit = once(app, 'exit');
     // The parent and popup use their own DevTools page endpoints. Input stays within each WebView.
