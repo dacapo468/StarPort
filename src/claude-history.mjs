@@ -11,7 +11,7 @@ export function claudeHistorySummary(session){
 }
 
 export function convertClaudeMessages(records,fallback){
-  const messages=[],state={};let lastAssistant=null;
+  const messages=[],state={historyImport:true};let lastAssistant=null;
   for(const record of records){
     if(!['user','assistant'].includes(record.type)||record.parent_tool_use_id||record.parent_agent_id||record.isSidechain||record.isMeta)continue;
     const raw=record.message?.content;let referenced=false;

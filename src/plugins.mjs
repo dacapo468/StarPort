@@ -40,9 +40,11 @@ export function coreChangedSince(since,{root=CODE_ROOT,skip=PLUGIN_DIR}={}){
 }
 
 export class PluginHost{
-  constructor({dir=PLUGIN_DIR,services={},dataDir=null,onUiChange=null}={}){
+  #turnMcp;
+  #beforeDisable=new Map();
+  constructor({dir=PLUGIN_DIR,services={},turnMcp=null,dataDir=null,onUiChange=null}={}){
     this.dir=dir;this.ctx=new Context();this.routes=new Map();this.loaded=new Map();this.copies=0;
-    this.store=services.store;this.enabledOverrides={};
+    this.store=services.store;this.#turnMcp=turnMcp;this.enabledOverrides={};
     const toolbarOrder=this.store?.setting?.(CHAT_TOOLBAR_ORDER,[]);
     this.toolbarOrder=Array.isArray(toolbarOrder)?[...new Set(toolbarOrder.filter(id=>typeof id==='string'&&UI_ID.test(id)))]:[];
     this.dataDir=dataDir?resolve(dataDir):null;this.tempDataDir=null;
@@ -52,10 +54,10 @@ export class PluginHost{
     this.uis=new Map();this.uiVersion=Date.now();this.onUiChange=onUiChange;
     // routes and prompts are the host's own: what a plugin serves, and what it adds to a turn (prompt-parts.mjs).
     for(const[name,value]of Object.entries({prompts:new PromptParts(),broadcast:()=>{},...services}))this.ctx.provide(name,value);
-    this.ctx.provide('routes',{add:(path,handler,{auth='hub',skipMutationCount=false}={})=>{
+    this.ctx.provide('routes',{add:(path,handler,{auth='hub',skipMutationCount=false,immediate=false}={})=>{
       if(!['hub','custom'].includes(auth))throw Error('插件路由鉴权方式无效');
       if(this.routes.has(path))throw Error(`路由 ${path} 已被占用`);
-      const route={handler,auth,skipMutationCount};
+      const route={handler,auth,skipMutationCount,immediate:auth==='hub'&&immediate===true};
       this.routes.set(path,route);
       return()=>{if(this.routes.get(path)===route)this.routes.delete(path);};
     }});
@@ -240,6 +242,7 @@ export class PluginHost{
         let started;
         try{
           if(enabled&&!entry.fiber)started=await this.start(entry.module);
+          if(!enabled)await this.#beforeDisable.get(id)?.();
           if(started)this.syncToolbarOrder();
           if(this.store?.setSetting)this.store.setSetting('plugins.enabled',settings);
           else this.enabledOverrides=settings;
@@ -263,7 +266,7 @@ export class PluginHost{
     return run;
   }
   isOfficialId(id){
-    return ['world','prompt-snippets','music-library','music','music-toolbar','latex','focus-timer','citation-check','edge-bridge'].includes(id)
+    return ['world','prompt-snippets','music-library','music','music-toolbar','latex','focus-timer','citation-check','edge-bridge','computer-use'].includes(id)
       ||this.officialIds?.has(id)||[...this.loaded.values()].some(entry=>entry.name===id);
   }
   async syncUsers(result){
@@ -365,7 +368,7 @@ export class PluginHost{
           return Reflect.get(target,key,receiver);
         }
       }));
-    }});
+    }},false);
   }
   async changeUserEnabled(id,enabled,confirmed){
     if(typeof enabled!=='boolean')throw pluginError('插件启用状态必须为布尔值');
@@ -432,7 +435,26 @@ export class PluginHost{
       this.uiVersion++;
     });
   }
-  async start(module){
+  async start(module,official=true){
+    if(official&&this.#turnMcp&&Array.isArray(module.inject)&&module.inject.includes('turnMcp')){
+      const original=module;
+      const turnMcp=this.#turnMcp;
+      const disable=()=>this.setEnabled(original.name,false);
+      const beforeDisable=callback=>{
+        this.#beforeDisable.set(original.name,callback);
+        return ()=>{
+          if(this.#beforeDisable.get(original.name)===callback)this.#beforeDisable.delete(original.name);
+        };
+      };
+      module={...original,inject:original.inject.filter(name=>name!=='turnMcp'),apply:ctx=>original.apply(new Proxy(ctx,{
+        get(target,key,receiver){
+          if(key==='turnMcp')return turnMcp;
+          if(key==='disableSelf')return disable;
+          if(key==='beforeDisable')return beforeDisable;
+          return Reflect.get(target,key,receiver);
+        }
+      }))};
+    }
     const fiber=this.ctx.plugin(module);
     try{await fiber;}catch(error){await fiber.dispose();throw error;}
     // Every service is provided up front, so a plugin still waiting is asking for one that does not exist.
@@ -441,6 +463,9 @@ export class PluginHost{
   }
   // A route answers {status,data} as JSON, or {status,body,headers} for other content; request carries the URL.
   async handleRoute(auth,method,path,read,request){
+    const current=this.routes.get(path);
+    if(current?.immediate&&current.auth===auth)return current.handler(method,read,request);
+    if(auth==='custom'&&current?.auth==='hub')return null;
     await this.queue;
     const route=this.routes.get(path);
     return route?.auth===auth?route.handler(method,read,request):null;

@@ -1112,6 +1112,7 @@ src/adapters/retry-window.mjs
 src/adapters/zcode.mjs
 src/agent-log-history.mjs
 src/antigravity-history.mjs
+src/antigravity-model.mjs
 src/app-window.mjs
 src/attachments.mjs
 src/bond-assets.mjs
@@ -1148,6 +1149,12 @@ src/collaboration/server.mjs
 src/collaboration/store.mjs
 src/compaction.mjs
 src/companion-limits.mjs
+src/computer-use/antigravity-profile.mjs
+src/computer-use/capabilities.mjs
+src/computer-use/driver.mjs
+src/computer-use/gateway.mjs
+src/computer-use/ui/computer-use.js
+src/computer-use/windows.ps1
 src/context-limits.mjs
 src/context-maintenance.mjs
 src/context-mcp.mjs
@@ -1232,6 +1239,7 @@ src/plugin-ai.mjs
 src/plugin-text-ai.mjs
 src/plugins.mjs
 src/plugins/citation-check.mjs
+src/plugins/computer-use.mjs
 src/plugins/edge-bridge.mjs
 src/plugins/focus-timer.mjs
 src/plugins/latex.mjs
@@ -1255,6 +1263,7 @@ src/provider-setup-recipes.mjs
 src/provider-setup.mjs
 src/providers.mjs
 src/qr.mjs
+src/redacted-mcp.mjs
 src/run-model.mjs
 src/runner.mjs
 src/sdk-usage.mjs
@@ -1263,6 +1272,7 @@ src/static-cache.mjs
 src/storage.mjs
 src/subagents.mjs
 src/templates.mjs
+src/turn-mcp.mjs
 src/usage.mjs
 src/user-plugins.mjs
 src/user-profile.mjs
@@ -1378,6 +1388,8 @@ tests/composer-input-attachments.test.mjs
 tests/composer-permissions-usage-browser.test.mjs
 tests/composer-toolbar-browser.test.mjs
 tests/composer.test.mjs
+tests/computer-use-partners.test.mjs
+tests/computer-use.test.mjs
 tests/context-budget.test.mjs
 tests/context-indicator-ui.test.mjs
 tests/context-limits.test.mjs
@@ -1431,6 +1443,7 @@ tests/fixtures/codex-stall-rpc.mjs
 tests/fixtures/codex-writer-rpc.mjs
 tests/fixtures/collaboration-native.mjs
 tests/fixtures/composer-rpc.mjs
+tests/fixtures/computer-use-acp.mjs
 tests/fixtures/context-native.mjs
 tests/fixtures/custom-acp-cli.mjs
 tests/fixtures/deepseek-activity-rpc.mjs

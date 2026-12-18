@@ -17,7 +17,7 @@ export async function connectCodex(runtime, cwd, handlers={}) {
 
 // `ephemeral` asks for a thread Codex keeps out of its saved history (and so out of the Codex
 // app), for one-off desks nobody resumes. A server without the option just saves it as usual.
-export async function runCodex({runtime,options,session,threadName,ephemeral=false,prompt,contextTools,contextEnv={},images=[],goalObjective,cwd,roomDirs=[],signal,emit,setControl,reconcileIntervalMs=15000,reconcileAfterMs=45000,retryTimeoutMs}) {
+export async function runCodex({runtime,options,session,threadName,ephemeral=false,prompt,contextTools,turnMcp,contextEnv={},images=[],goalObjective,cwd,roomDirs=[],signal,emit,setControl,reconcileIntervalMs=15000,reconcileAfterMs=45000,retryTimeoutMs}) {
   const permissions=codexPermissions(options,cwd,roomDirs);
   let rpc,threadId,turnId,canceled=false,pendingTurn=null,goal=null,paused=false,model=null;
   // Turns that already ended. Their late deltas must not append to the answer.
@@ -95,17 +95,22 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
     if(method==='thread/goal/updated') {goal=p.goal;emit({type:'goal',goal});}
     if(method==='thread/goal/cleared') {goal=null;emit({type:'goal',goal:null});}
     if(method==='error') {
+      const nativeError=turnMcp?'Codex 电脑操作轮次执行失败':p.error?.message;
       if(p.willRetry&&pendingTurn)retry.start();
       else if(p.willRetry===false)retry.clear();
-      else emit({type:'notice',text:p.error?.message || 'Codex 报告执行错误'});
-      emit({type:'diagnostic',kind:'native-error',turnId:p.turnId||turnId,willRetry:p.willRetry,error:p.error?.message||'',code:p.error?.codexErrorInfo});
-      if(p.willRetry===false&&pendingTurn)endTurn({id:p.turnId||turnId,status:'failed',error:p.error});
+      else emit({type:'notice',text:nativeError || 'Codex 报告执行错误'});
+      emit({type:'diagnostic',kind:'native-error',turnId:p.turnId||turnId,willRetry:p.willRetry,error:nativeError||'',code:turnMcp?undefined:p.error?.codexErrorInfo});
+      if(p.willRetry===false&&pendingTurn)endTurn({id:p.turnId||turnId,status:'failed',error:turnMcp?{message:nativeError}:p.error});
     }
     if(method==='turn/completed'){if(p.turn?.id)doneTurns.add(p.turn.id);turnId=null;emit({type:'input-state'});endTurn(p.turn);}
   };
   const onRequest=async(request)=>{
     const {id,method,params={}}=request;
     if(method==='item/tool/call'&&contextTools){
+      if(turnMcp&&(params.threadId!==threadId||params.turnId&&params.turnId!==turnId)){
+        rpc.respond(id,{success:false,contentItems:[{type:'inputText',text:'工具仅供当前主会话轮次调用'}]});
+        return;
+      }
       try{const output=await contextTools.call(params.tool,params.arguments);rpc.respond(id,{success:true,contentItems:[{type:'inputText',text:JSON.stringify(output)}]});}
       catch(error){rpc.respond(id,{success:false,contentItems:[{type:'inputText',text:error.message}]});}
     }else if(['item/commandExecution/requestApproval','item/fileChange/requestApproval','item/tool/requestUserInput','tool/requestUserInput'].includes(method)) {
@@ -118,11 +123,57 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       rpc.respond(id,{permissions:{},scope:'turn'});
       emit({type:'notice',text:'工具请求额外权限，当前界面尚未支持此类授权，已保持原权限。'});
     } else if(method==='mcpServer/elicitation/request') {
+      if(turnMcp&&params.serverName===turnMcp.name&&params.threadId===threadId&&
+        (!params.turnId||params.turnId===turnId)&&params.mode==='form'&&params.requestedSchema?.type==='object'&&
+        !Object.keys(params.requestedSchema?.properties??{}).length&&permissions.approvalPolicy==='on-request'){
+        const actions=turnMcp.approval?.actions;
+        const names=actions&&Object.keys(actions).filter(name=>
+          params._meta?.tool_name===name||new RegExp('(?:^|[^a-z0-9_])'+name+'(?:$|[^a-z0-9_])','i').test(params.message||'')||
+          (params.message||'').includes('__'+name));
+        if(actions&&names.length!==1){rpc.respond(id,{action:'decline',content:null});return;}
+        const action=actions?actions[names[0]]:'执行插件操作';
+        approvals.set(String(id),request);
+        emit({type:'approval',request:{id:String(id),provider:'codex',kind:'permission',unattendedFallback:true,method,
+          params:{toolName:action,reason:turnMcp.approval?.application?'目标应用：'+turnMcp.approval.application:undefined,
+            input:'仅允许本次后台操作。',availableDecisions:['accept','decline'],defaultToNo:true}}});
+        return;
+      }
       rpc.respond(id,{action:'cancel'});emit({type:'notice',text:'MCP 请求交互认证，请在原工具完成配置后重试。'});
     } else rpc.respondError(id,`Harness Hub 尚不支持 ${method}`);
   };
   try {
-    rpc=await connectCodex(runtime,cwd,{env:contextEnv,onEvent,onRequest});
+    if(turnMcp){
+      let original;
+      try{
+        original=await connectCodex(runtime,cwd);
+        const settings=await original.request('config/read',{cwd,includeLayers:false},8000);
+        const existing=settings.config?.shell_environment_policy?.exclude;
+        const exclude=[...(Array.isArray(existing)?existing:[]),turnMcp.envKey];
+        signal?.throwIfAborted();
+        const overrides=[
+          `mcp_servers.${turnMcp.name}.url=${JSON.stringify(turnMcp.url)}`,
+          `mcp_servers.${turnMcp.name}.bearer_token_env_var=${JSON.stringify(turnMcp.envKey)}`,
+          `shell_environment_policy.exclude=${JSON.stringify(exclude)}`,
+          'features.multi_agent=false',
+          'features.multi_agent_v2={enabled=false, max_concurrent_threads_per_session=1}',
+          'agents.enabled=false',
+          'agents.max_depth=0',
+        ];
+        runtime={...runtime,prefixArgs:[...runtime.prefixArgs,...overrides.flatMap(value=>['-c',value])]};
+      }finally{await original?.close();}
+    }
+    rpc=await connectCodex(runtime,cwd,{env:{...contextEnv,...turnMcp?.env},onEvent,onRequest});
+    if(turnMcp){
+      const incompatible='当前 Codex 版本无法确认电脑操作的隔离配置，请更新 Codex 后重试';
+      const [{config},{data:features}]=await Promise.all([
+        rpc.request('config/read',{cwd,includeLayers:false},8000),
+        rpc.request('experimentalFeature/list',{limit:200},8000),
+      ]).catch(()=>{throw Error(incompatible);});
+      if(config?.agents?.enabled!==false||config.agents.max_depth!==0||
+        !['multi_agent','multi_agent_v2'].every(name=>features?.some(feature=>feature.name===name&&feature.enabled===false))||
+        !config?.shell_environment_policy?.exclude?.includes(turnMcp.envKey))
+        throw Error(incompatible);
+    }
     signal?.addEventListener('abort',onAbort,{once:true});
     if(signal?.aborted){await stop();throw Object.assign(new Error('已停止'),{canceled:true});}
     const config={cwd,approvalPolicy:permissions.approvalPolicy,approvalsReviewer:permissions.approvalsReviewer,sandbox:permissions.sandbox};
@@ -183,7 +234,11 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       },
       answer:async(id,answer)=>{
         const request=approvals.get(String(id));if(!request)throw new Error('该请求已失效');
-        if(request.method.endsWith('requestUserInput')) {
+        if(request.method==='mcpServer/elicitation/request'){
+          if(!['accept','decline','cancel'].includes(answer.decision))throw new Error('无效的审批选项');
+          const action=answer.decision;
+          rpc.respond(request.id,{action,content:action==='accept'?{}:null});
+        }else if(request.method.endsWith('requestUserInput')) {
           if(!['accept','skip'].includes(answer.decision))throw new Error('无效的审批选项');
           const response={};
           for(const q of answer.decision==='skip'?[]:request.params.questions || []) {
@@ -230,10 +285,10 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       const completed=await Promise.race([complete,rpc.closed.then(error=>{throw error;})]);
       turnId=null;
       if(canceled)throw Object.assign(new Error('已停止'),{canceled:true});
-      if(completed?.status==='failed')throw new Error(completed.error?.message || 'Codex 执行失败');
+      if(completed?.status==='failed')throw new Error(turnMcp?'Codex 电脑操作轮次执行失败':completed.error?.message||'Codex 执行失败');
       if(completed?.status==='interrupted' && !paused)throw Object.assign(new Error('执行已中断'),{canceled:true});
       if(!paused&&completed?.status==='completed'){
-        const followUp=companionWaitFollowUp(contextTools,emit);
+        const followUp=!turnMcp&&companionWaitFollowUp(contextTools,emit);
         if(followUp){
           followedUp=true;
           // The next text event replaces the previous draft without flashing

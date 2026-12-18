@@ -5,11 +5,13 @@ const argv=process.argv.slice(2);
 if(argv.includes('--version')){console.log('1.5.28');process.exit(0);}
 if(argv.includes('--help')){console.log('Start the Agent Client Protocol (ACP) stdio server');process.exit(0);}
 const sessionId='agy-native-session',scenario=process.env.STARPORT_AGY_ACP_SCENARIO;
+const computerModelCheck=scenario.startsWith('computer-model-');
+const computerHttp={name:'starport_fixture_computer',type:'http',url:'http://127.0.0.1:7/mcp',headers:[]};
 const send=data=>console.log(JSON.stringify({jsonrpc:'2.0',...data}));
 const update=(sessionUpdate,fields={},id=sessionId)=>send({method:'session/update',params:{sessionId:id,update:{sessionUpdate,...fields}}});
 const configs=[
-  {id:'model',options:['old','new'],currentValue:'old'},
-  {id:'thought_level',options:['low','high'],currentValue:'low'},
+  {id:'model',options:scenario==='model-tiers'||computerModelCheck?['old','gemini-4-neon','gemini-4-carbon','gemini-4-neon-high-edition-high']:['old','new'],currentValue:'old'},
+  {id:'thought_level',options:scenario==='model-tiers'||computerModelCheck?['low','high','xhigh']:['low','high'],currentValue:'low'},
   {id:'mode',options:['default','auto','accept-edits','plan'],currentValue:scenario==='sandbox-off'?'auto':'default'}
 ].map(config=>({...config,options:config.options.map(value=>({value,name:value}))}));
 let turn=0,requestId;
@@ -19,12 +21,13 @@ for await(const line of createInterface({input:process.stdin})){
   if(method==='initialize'){
     assert.equal(argv[0],'acp');
     assert.ok(!argv.includes('--dangerously-skip-permissions'));
-    reply({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{}},
+    reply({protocolVersion:1,agentInfo:{version:'1.6.0'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{}},
       mcpCapabilities:{http:scenario!=='no-http'},promptCapabilities:{image:true}}});
   }else if(method==='session/new'||method==='session/resume'||method==='session/load'){
     if(scenario==='load'&&method==='session/resume'){send({id,error:{code:-32601,message:'Method not found'}});continue;}
     if(method!=='session/new')assert.equal(params.sessionId,sessionId);
-    assert.deepEqual(params.mcpServers,scenario==='no-http'||scenario==='continue'?[]:[{name:'starport',type:'http',url:'http://127.0.0.1:9/mcp',headers:[]}]);
+    assert.deepEqual(params.mcpServers,scenario==='no-http'||scenario==='continue'?[]:[
+      {name:'starport',type:'http',url:'http://127.0.0.1:9/mcp',headers:[]},...computerModelCheck?[computerHttp]:[]]);
     assert.equal(params._meta,undefined);
     update('usage_update',{used:3,size:100});
     update('usage_update',{used:99,size:100},'another-session');
@@ -34,9 +37,17 @@ for await(const line of createInterface({input:process.stdin})){
     const config=configs.find(entry=>entry.id===params.configId);
     assert.ok(config.options.some(entry=>entry.value===params.value));
     config.currentValue=params.value;
+    if(scenario==='computer-model-'+config.id)configs[0].currentValue='gemini-4-carbon';
     reply({configOptions:configs});
     update('usage_update',{used:4,size:200});
+    if(scenario==='computer-model-discovery'&&config.id==='mode')
+      setTimeout(()=>update('config_option_update',{configOptions:[]}),200);
   }else if(method==='session/prompt'){
+    if(scenario==='computer-model-drift'){
+      update('current_model_update',{currentModelId:'gemini-4-carbon'});
+      continue;
+    }
+    assert.ok(!computerModelCheck,'Mismatched authorization must not send a prompt');
     turn++;
     if(scenario==='sandbox-off'){
       assert.ok(!argv.includes('--sandbox'));
@@ -61,7 +72,8 @@ for await(const line of createInterface({input:process.stdin})){
       continue;
     }
     update('agent_thought_chunk',{content:{type:'text',text:'thinking'}});
-    update('agent_message_chunk',{content:{type:'text',text:'turn '+turn}});
+    const text=scenario==='model-tiers'?configs.slice(0,2).map(config=>config.currentValue).join(' / '):'turn '+turn;
+    update('agent_message_chunk',{content:{type:'text',text}});
     reply({stopReason:'end_turn',usage:{inputTokens:80,outputTokens:1,cachedReadTokens:20}});
   }else if(id===97){
     assert.equal(result.outcome.optionId,scenario==='deny'?'deny':'allow');

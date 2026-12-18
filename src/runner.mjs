@@ -19,6 +19,9 @@ import { runZCode } from './adapters/zcode.mjs';
 import { isAcpProviderId, isCustomAcpProviderId } from './provider-ids.mjs';
 import { customAcpEntry, requireRegisteredProvider } from './custom-acp.mjs';
 import { mergeActivity, settleActivity } from './activity.mjs';
+import {computerAuthorizationError,computerCapabilities,computerGoal,computerModelId,computerSupport,COMPUTER_PARTNER_UNSUPPORTED} from './computer-use/capabilities.mjs';
+import { isRedactedMcpServer, redactedMcpTool } from './redacted-mcp.mjs';
+import { TurnMcp } from './turn-mcp.mjs';
 import { LivePatch } from './live-patch.mjs';
 import { computeChatPromptCache } from './prompt-cache.mjs';
 import { ActivityHistory, recoverActivity } from './activity-history.mjs';
@@ -75,7 +78,7 @@ function requireSelectedSeats(snapshot) {
 export class Runner {
   promptCacheMemo = new Map();
 
-  constructor(store,registry,broadcast,implementations={},attachments=null,history=null) {this.store=store;this.registry=registry;this.broadcast=broadcast;this.active=new Map();this.dispatching=new Set();this.implementations=implementations;this.attachments=attachments;this.subagentReader=new AntigravitySubagents();this.activityHistory=history?new ActivityHistory(history):null;this.preferences=new ProviderPreferences(store);this.prompts=new PromptParts();}
+  constructor(store,registry,broadcast,implementations={},attachments=null,history=null) {this.store=store;this.registry=registry;this.broadcast=broadcast;this.active=new Map();this.dispatching=new Set();this.implementations=implementations;this.attachments=attachments;this.subagentReader=new AntigravitySubagents();this.activityHistory=history?new ActivityHistory(history):null;this.preferences=new ProviderPreferences(store);this.prompts=new PromptParts();this.turnMcp=new TurnMcp();}
   checkAttachments(ids=[]){
     if(!this.attachments){if(Array.isArray(ids)&&!ids.length)return [];throw new Error('附件不可用');}
     return this.attachments.rows(ids);
@@ -112,7 +115,7 @@ export class Runner {
     const chat=chatId?this.store.chat(chatId):null;
     const run=chatId?this.active.get(chatId):null;
     const message=run?.message||(chat?.last_assistant_id?this.store.messageById(chatId,chat.last_assistant_id):null);let reply={message};
-    if(run&&have?.id===message?.id){
+    if(run&&message&&have?.id===message.id){
       const revision=message.details.liveRevision,base=run.patch?.base?.revision;
       if(have.revision===revision)reply={};
       else if(Number.isFinite(base)&&base<=have.revision&&have.revision<revision)reply={patch:run.patch.diff()};
@@ -377,6 +380,36 @@ export class Runner {
     const {messages,page}=await this.messagePage(chatId);
     return {...result,...this.snapshot(chatId,messages),page};
   }
+  directChatTarget(chat,metadata){
+    const requestedId=metadata.companionId===undefined?this.store.setting?.('world.chatCompanions',{})?.[chat.id]:metadata.companionId;
+    if(chat.project_bound&&!chat.options?.desk&&!metadata.nativeRecovery&&!metadata.queued&&requestedId&&this.workflows?.workbenchGear){
+      const companion=this.workflows.companion(requestedId);
+      const gear=metadata.gearId?companion?.gears.find(item=>item.id===metadata.gearId):this.workflows.workbenchGear(companion,chat);
+      if(!gear)throw Object.assign(new Error('请选择模型'),{status:409,code:'model_required'});
+      return {...chat,...this.workflows.companionTarget(chat,companion,gear)};
+    }
+    return chat;
+  }
+  computerBinding(chat,companionId,partner,runtimeId=this.registry.identity?.(chat.provider),modelId){
+    return {provider:chat.provider,companionId:companionId??null,runtimeId,modelId,name:partner?.name||computerCapabilities[chat.provider]?.label};
+  }
+  async computerModel(chat,options){
+    const {provider,workspace}=chat;
+    const catalog=provider==='claude'||provider==='antigravity'?await this.registry.models(provider,workspace):undefined;
+    return computerModelId(provider,options.model,catalog);
+  }
+  async computerTarget(chatId,metadata){
+    const source=this.store.chat(chatId);
+    if(!source||source.options?.desk)return {supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
+    const chat=this.directChatTarget(source,metadata);
+    if(!computerCapabilities[chat.provider])return {supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
+    const {options,companionId,partner}=this.turnOptions(chat,metadata);
+    const probe=chat.provider==='codex'?{}:await this.registry.probe(chat.provider);
+    const support=computerSupport({...probe,provider:chat.provider,companionId,options});
+    if(!support.supported)return support;
+    const modelId=await this.computerModel(chat,options);
+    return {...support,binding:this.computerBinding(chat,companionId,partner,probe.runtimeId||undefined,modelId)};
+  }
   async start(chatId,text,attachmentIds=[],metadata={}) {
     if(this.closing)throw Object.assign(new Error('星港正在关闭'),{status:503});
     if(this.active.has(chatId))throw Object.assign(new Error('这个对话正在运行，请先停止或等待完成'),{status:409});
@@ -385,13 +418,7 @@ export class Runner {
       const {isolated,exam,planner}=chat.options.desk;
       metadata={...metadata,desk:true,bare:metadata.bare||isolated||exam||planner||metadata.seat==='blind'};
     }
-    const requestedId=metadata.companionId===undefined?this.store.setting?.('world.chatCompanions',{})?.[chat.id]:metadata.companionId;
-    if(chat.project_bound&&!chat.options?.desk&&!metadata.nativeRecovery&&!metadata.queued&&requestedId&&this.workflows?.workbenchGear){
-      const companion=this.workflows.companion(requestedId);
-      const gear=metadata.gearId?companion?.gears.find(item=>item.id===metadata.gearId):this.workflows.workbenchGear(companion,chat);
-      if(!gear)throw Object.assign(new Error('请选择模型'),{status:409,code:'model_required'});
-      chat={...chat,...this.workflows.companionTarget(chat,companion,gear)};
-    }
+    chat=this.directChatTarget(chat,metadata);
     validateInput(text);const replyTo=validateReply(this.store,chatId,metadata.replyTo);
     // A reply to a workflow run card carries that run's result into this turn only.
     const runRef=metadata.runRef!=null?(this.resolveRunRef?this.resolveRunRef(chatId,metadata.runRef):null):null;
@@ -400,6 +427,13 @@ export class Runner {
     const definition=providerDefinition(chat.provider,customAcpEntry(this.store,chat.provider));
     let runtime, snapshot, providerVersion=definition.name;
     const {options,desk,partner,boundId,companionId:steerCompanionId}=this.turnOptions(chat,metadata);
+    const computerBinding=this.computerBinding(chat,steerCompanionId,partner);
+    const computerAuthorizationVersion=metadata.localDirect===true&&!computerGoal(chat.provider,options)?metadata.computerAuthorizationVersion:null;
+    const capturedMcp=Number.isSafeInteger(computerAuthorizationVersion)&&!desk&&!metadata.desk&&!chat.options?.desk&&
+      !metadata.queued&&!metadata.nativeRecovery&&!metadata.background&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.bare?
+      this.turnMcp.capture({chatId,binding:computerBinding,computerAuthorizationVersion}).filter(entry=>entry.authorization):[];
+    if(computerAuthorizationVersion!=null&&!capturedMcp.length)
+      throw computerAuthorizationError('窗口或伙伴已变更');
     const deskInfo=chat.options?.desk;
     // Maintenance desks may still follow the main conversation's existing model settings.
     const maintenanceTurn=!metadata.publicDeskSend&&!metadata.queued&&(deskInfo?.compact||deskInfo?.maintain||deskInfo?.memoryScan);
@@ -460,25 +494,29 @@ export class Runner {
           throw new Error(providerVersion+' · app-server · 暂不支持自动审核'+(probe.error?'。'+probe.error:''));
         const deepseekModel=chat.provider==='deepseek'?(findDeepseekModel(catalog,options)||
           findDeepseekModel(this.registry.knownModels?.(chat.provider,executable,chat.workspace),options)):undefined;
-        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true,deepseekModel};
+        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true,version:probe.version,deepseekModel};
       }
       throw new Error(providerVersion+' · 启动 · 工具正在更新，请稍后重试');
     };
-    let nativeAcp=false,deepseekModel;
+    let nativeAcp=false,deepseekModel,runtimeVersion;
     const acceptRuntime=prepared=>{
       runtime=prepared.runtime;
       snapshot=prepared.snapshot;
-      nativeAcp=prepared.nativeAcp;
+      nativeAcp=prepared.nativeAcp;runtimeVersion=prepared.version;
       deepseekModel=prepared.deepseekModel;
       if(prepared.fastMode!==undefined)options.fastMode=prepared.fastMode;
       if(chat.provider==='claude')options.nativeNoPrompts=prepared.nativeNoPrompts;
     };
     const runtimeChanged=()=>snapshot&&this.registry.identity(chat.provider)!==snapshot.fingerprint;
+    const prepareAuthorizedLaunch=()=>prepareLaunch().catch(error=>{
+      if(capturedMcp.length&&!run.controller.signal.aborted)throw computerAuthorizationError('无法确认当前运行时');
+      throw error;
+    });
     try {
-      acceptRuntime(await prepareLaunch());
+      acceptRuntime(await prepareAuthorizedLaunch());
       const attached=this.attachments?await this.attachments.resolve(attachmentIds):[];
       run.controller.signal.throwIfAborted();
-      if(runtimeChanged())acceptRuntime(await prepareLaunch());
+      if(runtimeChanged())acceptRuntime(await prepareAuthorizedLaunch());
       const rememberPreferences = !desk && !partner && !boundId && !metadata.queued;
       if(rememberPreferences && !metadata.editId)this.preferences.remember(chat.provider,options,{updateFastMode:false});
       const attachmentContext=this.attachments?.context(attached)||'';
@@ -804,6 +842,11 @@ export class Runner {
           if(e.context?.status==='compacting')assistant.details.compacted=true;
         }
         if(e.type==='tool'){
+          const previous=assistant.details.tools.find(t=>t.id===e.id);
+          if(isRedactedMcpServer(e.server)||isRedactedMcpServer(previous?.server)){
+            e=redactedMcpTool({...e,server:isRedactedMcpServer(e.server)?e.server:previous.server});
+            if(previous)for(const key of Object.keys(previous))if(!Object.hasOwn(e,key))delete previous[key];
+          }
           const event=JSON.parse(redact(JSON.stringify(e)));delete event.type;
           const old=assistant.details.tools.find(t=>t.id===event.id);
           if(old?.status==='denied'&&event.status==='error')event.status='denied';
@@ -843,7 +886,7 @@ export class Runner {
       };
       let polling=null,watching=true;
       const pollSubagents=()=>{
-        if(chat.provider!=='antigravity'||!nativeId||polling||!watching)return polling;
+        if(run.turnMcp?.approve||chat.provider!=='antigravity'||!nativeId||polling||!watching)return polling;
         polling=this.subagentReader.snapshot(nativeId,{since:Date.parse(run.started)}).then(rows=>{
           for(const row of rows){
             const old=assistant.details.subagents.find(item=>item.id===row.id);
@@ -875,6 +918,7 @@ export class Runner {
       // The last check is before invoking the adapter. After that point it may have sent
       // work to the vendor, so a runtime change never replays the request.
       run.done=Promise.resolve().then(async()=>{
+        let authorizedModel;
         run.controller.signal.throwIfAborted();
         if(runtimeChanged()){
           try{
@@ -882,10 +926,23 @@ export class Runner {
             if(sessionFingerprint(prepared.runtime,chat,options)+deskSuffix!==fingerprint)
               throw new Error('连接配置和会话不再匹配，请检查连接设置后重试');
             acceptRuntime(prepared);
-          }catch(error){error.beforeLaunch=true;throw error;}
+          }catch(error){if(capturedMcp.length)throw computerAuthorizationError('运行时已变更');error.beforeLaunch=true;throw error;}
         }
         run.controller.signal.throwIfAborted();
-        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
+        if(capturedMcp.length){
+          const support=computerSupport({provider:chat.provider,companionId:steerCompanionId,options,nativeAcp,version:runtimeVersion});
+          if(!support.supported)throw computerAuthorizationError(support.reason);
+          const modelId=await this.computerModel(chat,options).catch(()=>{throw computerAuthorizationError('无法确认当前模型');});
+          authorizedModel=modelId;
+          if(runtimeChanged())throw computerAuthorizationError('运行时已变更');
+          run.controller.signal.throwIfAborted();
+          const binding=this.computerBinding(chat,steerCompanionId,partner,snapshot?.fingerprint,modelId);
+          run.turnMcp=await this.turnMcp.open({chatId,binding,hostApproval:chat.provider!=='codex',runId:run.id,signal:run.controller.signal,stop:()=>this.stop(chatId)},capturedMcp)
+            .catch(()=>{throw computerAuthorizationError('无法启动轮次工具');});
+          if(!run.turnMcp)throw computerAuthorizationError('窗口、模型或运行时已变更');
+        }
+        const launchedPrompt=run.turnMcp?.instructions?run.turnMcp.instructions+'\n\n'+prompt:prompt;
+        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),runtimeVersion,nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt:launchedPrompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,turnMcp:run.turnMcp,authorizedModel,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
         deepseekModel,signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
       })
         .then(async()=>{
@@ -914,6 +971,7 @@ export class Runner {
           else if(!error.beforeLaunch) this.store.clearSession(chatId,chat.provider);
           if(assistant.status==='error'&&!assistant.details.nativeConflict&&!error.beforeLaunch)this.registry.record(chat.provider,false,assistant.details.error,snapshot?.fingerprint);
         }).finally(async()=>{
+          run.turnMcp?.close(assistant.status==='complete'?undefined:'revoke');
           await run.inputChain.catch(()=>{});
           // The native input can finish before its queued draft is erased or held.
           if(run.queueSteers)await Promise.all(run.queueSteers);
@@ -1000,7 +1058,7 @@ export class Runner {
   async prepareMessages(chatId,messages,{nextCreated}={}){
     for(let index=0;index<messages.length;index++){
       const message=messages[index];
-      if(this.activityHistory&&!this.active.has(chatId)&&['codex','claude'].includes(message.provider)&&message.role==='assistant'&&message.details.sessionId&&!message.details.activity?.length){
+      if(this.activityHistory&&!this.active.has(chatId)&&['codex','claude','antigravity'].includes(message.provider)&&message.role==='assistant'&&message.details.sessionId&&!message.details.activity?.length){
         try{
           const source=await this.activityHistory.read(message.provider,message.details.sessionId),activity=recoverActivity(message,source);
           // Saved with its tool list in full, not the outline it was read with.
@@ -1295,8 +1353,13 @@ export class Runner {
     if(['permissionMode','sandbox','mode','worktree'].some(key=>qOpts[key]!==rOpts[key]))return boundaryIssue;
     return null;
   }
-  async steerQueued(chatId,id,{revision,runId}={}){
-    const run=this.active.get(chatId);if(!run||run.id!==runId||run.control?.inputMode!=='steer'||!this.inputReady(run))throw Object.assign(new Error('当前任务暂不支持引导，消息仍在队列中'),{status:409});
+  requireLocalInput(run,source){
+    if(run?.turnMcp&&source!=='local')throw Object.assign(new Error('此轮审批和引导仅限本机'),{status:403});
+  }
+  async steerQueued(chatId,id,{revision,runId}={}, {source}={}){
+    const run=this.active.get(chatId);
+    this.requireLocalInput(run,source);
+    if(!run||run.turnMcp?.approve||run.id!==runId||run.control?.inputMode!=='steer'||!this.inputReady(run))throw Object.assign(new Error('当前任务暂不支持引导，消息仍在队列中'),{status:409});
     const queued=this.store.queue.editable(chatId,id,revision);
     const checkTarget=()=>{
       const issue=this.queueSteerIssue(this.store.chat(chatId),run,queued);
@@ -1308,7 +1371,7 @@ export class Runner {
     const settled=Promise.withResolvers();
     (run.queueSteers??=new Set()).add(settled.promise);
     try{
-      const result=await this.guidance(chatId,{text:row.content,runId,clientId:row.id+'-'+revision,replyTo:row.details.replyTo,attachments:attachmentIds(row)},checkTarget);
+      const result=await this.guidance(chatId,{text:row.content,runId,clientId:row.id+'-'+revision,replyTo:row.details.replyTo,attachments:attachmentIds(row)},checkTarget,{source});
       if(['not-delivered','unconfirmed'].includes(result.delivery))throw new Error(result.user?.details?.error||'未确认送达');
       result.user.details.queuedMessage={...queuedMessageReceipt(row),revised:true};
       result.user.details.liveRevision=(result.user.details.liveRevision||0)+1;this.store.saveMessage(result.user);
@@ -1324,8 +1387,11 @@ export class Runner {
       throw error;
     }finally{run.queueSteers.delete(settled.promise);settled.resolve();}
   }
-  async answer(chatId,id,answer,fallbackRequest=null){
-    const run=this.active.get(chatId),request=run?.approvals.get(String(id));if(!request||!run?.control?.answer)throw new Error('请求已失效');
+  async answer(chatId,id,answer,fallbackRequest=null,{source}={}){
+    const run=this.active.get(chatId);
+    this.requireLocalInput(run,source);
+    if((run?.turnMcp||answer.runId!=null)&&answer.runId!==run?.id)throw Object.assign(new Error('此批准请求已过期'),{status:409});
+    const request=run?.approvals.get(String(id));if(!request||!run?.control?.answer)throw new Error('请求已失效');
     if(answer.decision==='skip'&&request?.kind!=='question')throw new Error('无效的审批选项');
     const promise=run.inputChain.catch(()=>{}).then(async()=>{
       if(this.active.get(chatId)!==run||run.approvals.get(String(id))!==request||run.controller.signal.aborted){
@@ -1333,6 +1399,7 @@ export class Runner {
         throw new Error('请求已失效');
       }
       if(fallbackRequest&&fallbackRequest!==request)return false;
+      this.requireLocalInput(run,source);
       await run.control.answer(id,answer);
       if(run.approvals.get(String(id))===request){
         run.approvals.delete(String(id));
@@ -1361,7 +1428,8 @@ export class Runner {
   }
   // Attachments join the running task as they would a new message: images go to tools that take
   // them natively, and each attachment's description (path, file text) follows the text.
-  async guidance(chatId,{text,runId,clientId,replyTo,attachments=[]}={},checkTarget){
+  async guidance(chatId,{text,runId,clientId,replyTo,attachments=[]}={},checkTarget,{source}={}){
+    this.requireLocalInput(this.active.get(chatId),source);
     validateInput(text);
     if(typeof clientId!=='string'||!/^[-\w]{1,100}$/.test(clientId)||typeof runId!=='string')throw new Error('补充消息标识无效');
     const rows=this.checkAttachments(attachments),ids=rows.map(row=>row.id).join();
@@ -1383,6 +1451,7 @@ export class Runner {
     const promise=run.inputChain.catch(()=>{}).then(async()=>{
       if(run.controller.signal.aborted||run.finalizing)throw Object.assign(new Error('当前任务已结束；输入已保留，请重新发送。'),{status:409});
       const attached=rows.length?await this.attachments.resolve(rows.map(row=>row.id)):[];
+      this.requireLocalInput(run,source);
       checkTarget?.();
       user??=recordInput();
       const result=await run.control.steer(attachmentContext?text+'\n\n'+attachmentContext:text,{id:user.id,images:attached.length?this.attachments.images(attached):[]});

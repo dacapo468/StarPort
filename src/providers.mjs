@@ -764,7 +764,7 @@ export class ProviderRegistry {
         if(id==='antigravity'){
           const help=await exec(found.command,[...found.prefixArgs,'acp','--help'],
             {timeout:2500,maxBuffer:100000,windowsHide:true,env:childEnvironment(found.env)}).catch(()=>null);
-          value.nativeAcp=/Agent Client Protocol[\s\S]*stdio server/i.test(help?.stdout||'');
+          value.nativeAcp=/Agent Client Protocol[\s\S]*stdio server/i.test([help?.stdout,help?.stderr].filter(Boolean).join('\n'));
         }
         if(id==='claude'){
           Object.assign(value,claudeCapabilities(value.version));

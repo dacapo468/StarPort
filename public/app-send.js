@@ -121,6 +121,7 @@ async function sendMessage(text, metadata = {}) {
   let attachmentIds = metadata.replyTo ? [] : globalThis.StarportComposer?.ids() || [];
   const sourceDraft = draftKey();
   const originalInput = $('#prompt').value;
+  const computerAuthorizationVersion=metadata.replyTo?null:visibleComputerAuthorization(state.chat?.id);
   // A quote card from the LaTeX editor (latex-dock.js) can go out on its own, like an attachment.
   const quoted = !metadata.replyTo && !!state.chat && !!globalThis.StarportLatexDock?.has(state.chat.id);
   if (!text.trim() && !attachmentIds.length && !quoted) return;
@@ -171,7 +172,8 @@ async function sendMessage(text, metadata = {}) {
     const sentDraft = draftKey();
     const path = messagePath(chatId);
     const body = messageBody(chatId, text, attachmentIds, state.chat.provider || p.id, metadata.replyTo,
-      created?.companionId ?? (target ? target.companion?.id || null : undefined), created?.gearId || target?.companion?.gearId);
+      created?.companionId ?? (target ? target.companion?.id || null : undefined), created?.gearId || target?.companion?.gearId,
+      computerAuthorizationVersion);
     if (receipt) body.draftReceipt = receipt;
     if (!metadata.replyTo && !quoted && !attachmentIds.length &&
         !globalThis.StarportWorkRequests.has(path, body) &&
@@ -334,7 +336,14 @@ function messagePath(chatId) {
   return '/chats/' + chatId + '/messages';
 }
 
-function messageBody(chatId, text, attachmentIds, providerId, replyTo, companionId, gearId) {
+function visibleComputerAuthorization(chatId) {
+  if(typeof currentId==='function'&&typeof opts==='function'&&currentId()==='codex'&&opts('codex')?.mode==='goal')return null;
+  const data=globalThis.document?.querySelector?.('.sp-computer-bar[data-computer-authorization]')?.dataset;
+  return data?.computerChat===chatId&&data?.computerAuthorization?Number(data.computerAuthorization):null;
+}
+
+function messageBody(chatId, text, attachmentIds, providerId, replyTo, companionId, gearId,
+  computerAuthorizationVersion=visibleComputerAuthorization(chatId)) {
   const companion = globalThis.StarportAgentsRoom?.activeCompanion?.();
   if (companionId === undefined && companion?.id && companion.provider === providerId) companionId = companion.id;
   if (companionId && companion?.id === companionId && !gearId) {
@@ -346,6 +355,7 @@ function messageBody(chatId, text, attachmentIds, providerId, replyTo, companion
   return {
     text: replyTo ? text : globalThis.StarportLatexDock?.withQuote(chatId, text) ?? text,
     attachments: attachmentIds,
+    ...(computerAuthorizationVersion!=null ? { computerAuthorizationVersion } : {}),
     ...(companionId ? { companionId, ...(gearId ? { gearId } : {}) } : {}),
     ...(replyTo ? { replyTo } : {})
   };

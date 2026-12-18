@@ -361,15 +361,31 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .history-destination input { grid-column: 2; }
 .history-memory-actions {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
   min-inline-size: 0;
 }
 .history-memory-actions label { display: flex; align-items: center; gap: 8px; min-block-size: 36px; cursor: pointer; }
-.history-memory-actions button { margin-inline-start: auto; }
-:root dialog.sp-dialog .history-options-row :is(select, #history-group-name, #history-scan-open) { min-block-size: 36px; }
+.history-memory-actions input[type=checkbox] { margin: 0; }
+/* Secondary path for conversations imported without extraction: a quiet text link under its checkbox. */
+:root dialog.sp-dialog .history-memory-backfill {
+  margin: -6px 0 0;
+  padding: 2px 0 2px 24px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font: 400 12px/1.5 var(--sans);
+  text-align: start;
+  cursor: pointer;
+}
+:root dialog.sp-dialog .history-memory-backfill:enabled:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+:root dialog.sp-dialog .history-memory-backfill:focus-visible { outline: 1px solid var(--focus-edge); outline-offset: 2px; color: var(--ink); }
+:root dialog.sp-dialog .history-memory-backfill:disabled { opacity: var(--disabled-opacity, .45); cursor: default; }
+@media (hover: none) { :root dialog.sp-dialog .history-memory-backfill { min-block-size: 36px; margin-top: -2px; } }
+:root dialog.sp-dialog .history-options-row :is(select, #history-group-name) { min-block-size: 36px; }
 .history-search { display: flex; gap: 8px; padding: 0 28px 16px; }
 .history-search input { min-width: 0; flex: 1; }
 :root dialog.sp-dialog .history-search select { inline-size: 112px; }
@@ -412,14 +428,17 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 .scan-progress > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 :root dialog.sp-dialog .scan-progress select { inline-size: min(180px, 100%); }
 #history-scan-dialog { width: min(700px, calc(100vw - 24px)); }
-#history-scan-dialog .history-body { padding: 6px 28px 14px; }
+#history-scan-dialog .history-body { padding: 14px 28px 14px; }
+#history-scan-dialog .scan-lead { margin: 0 0 16px; font-size: 12px; line-height: 1.7; }
 #history-scan-dialog .dialog-footer { flex-wrap: wrap; align-items: center; }
 #history-scan-dialog .dialog-footer > span { margin-right: auto; font-size: 12px; }
 #history-scan-dialog .scan-progress { padding: 0 28px; flex: none; }
 #history-scan-dialog .scan-filters select { flex: 1; min-inline-size: 0; }
 .scan-list { margin-top: 10px; max-height: 29dvh; overflow: auto; border-block: 1px solid var(--line); }
-.scan-choice { padding: 10px 4px; overflow-wrap: anywhere; }
-.scan-choice small { display: block; margin-top: 3px; font-size: 11px; }
+.history-dialog .scan-scope .scan-choice { padding: 10px 6px; overflow-wrap: anywhere; border-radius: 6px; }
+:is(.scan-choice, .scan-filters) input[type=checkbox] { margin: 0; }
+.scan-choice > span { display: grid; gap: 2px; min-inline-size: 0; line-height: 1.5; }
+.history-dialog .scan-choice small { margin: 0; font-size: 11px; line-height: 1.5; }
 .scan-choice:hover { background: color-mix(in srgb,var(--ink-link) 7%,transparent); }
 @media (max-width: 650px) {
   #history-scan-dialog .history-body, #history-scan-dialog .scan-progress { padding-inline: 16px; }

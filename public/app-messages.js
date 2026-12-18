@@ -1451,13 +1451,14 @@ function renderRun() {
     const root = runInputPanels[0];
     StarportApprovals.remember(root);
     root.replaceChildren();
+    const approvalRunId=state.run?.id;
     for (const request of approvals) {
       root.append(
         StarportApprovals.render(request, {
           el,
           t,
           scope: chatId + ':' + state.run.id,
-          answer: answer => api('/chats/' + chatId + '/approval', 'POST', answer),
+          answer: answer => api('/chats/' + chatId + '/approval', 'POST', {...answer,runId:approvalRunId}),
           onError: error => toast(error.message)
         })
       );

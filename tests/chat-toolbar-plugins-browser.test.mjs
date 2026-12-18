@@ -85,6 +85,189 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
   await arrive(first, defaultOrder);
   await first.evaluate("StarportTheme.set('sea')");
 
+  await t.test('computer approval cannot be implicitly submitted with Enter in any provider card',async()=>{
+    for(const provider of ['claude','antigravity','codebuddy']){
+      const card='[data-approval-id="audit-approval"]';
+      try{
+        await first.evaluate(`(() => {
+          globalThis.computerDecisions=[];
+          const card=StarportApprovals.render({id:'audit-approval',provider:${q(provider)},
+            params:{toolName:'写入',defaultToNo:true}},{el,t,answer:value=>computerDecisions.push(value.decision),onError(){}});
+          const probe=document.createElement('input');
+          card.prepend(probe);
+          card.style.position='fixed';
+          document.body.append(card);
+          probe.focus();
+          card.requestSubmit();
+        })()`);
+        assert.equal(await first.evaluate(`document.activeElement===${node(card+' input')}`),true);
+        await key('Enter','Enter',13);
+        assert.deepEqual(await first.evaluate('computerDecisions'),[]);
+        assert.equal(await first.evaluate(`${node(card+' button')}.textContent`),'拒绝');
+        await first.click(card+' .primary-button');
+        assert.deepEqual(await first.evaluate('computerDecisions'),['accept']);
+      }finally{await first.evaluate(`${node(card)}?.remove()`);}
+    }
+  });
+
+  await t.test('computer use mounts its composer entry and removes it with the dialog and style', async () => {
+    const composerBar='[data-plugin-slot="composer-bar"]';
+    const entry='#add-computer-use';
+    const dialog='#action-dialog';
+    await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:true}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+    await first.wait(`!!${node(composerBar)}?.querySelector('[data-plugin-id="computer-use"]')`);
+    await click('#add-context');
+    await first.wait(visible(entry));
+    await click(entry);
+    await first.wait(`${node(dialog)}.open && ${node(dialog)}.textContent.includes('Cua Driver 0.76.7')`);
+    assert.deepEqual(await first.evaluate(domOrder),defaultOrder);
+    await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+    await first.wait(`!${node(composerBar)} && !${node(dialog)}.open`);
+    assert.equal(await first.evaluate(`[...document.querySelectorAll('style')].some(style=>style.textContent.includes('.sp-computer-stop'))`),false);
+    await click('#add-context');
+    assert.equal(await first.evaluate(visible(entry)),false);
+    await first.escape();
+  });
+
+  await t.test('computer emergency stop survives switching conversations and opening the selector',async()=>{
+    const other=hub.store.newChat({title:'急停验收',workspace:folder,project_bound:true,world_visible:false});
+    const peer=await startEdge(join(folder,'edge-computer-peer'));
+    const bar='[data-plugin-slot="composer-bar"] .sp-computer-stop',modal='#action-dialog .sp-computer-stop';
+    try{
+      await peer.call('Page.navigate',{url:origin});
+      await arrive(peer,defaultOrder);
+      for(const browser of [first,peer])await browser.evaluate(`(() => {
+        const original=globalThis.fetch;
+        globalThis.auditComputer={version:1,active:true,supported:true,installed:true,driverVersion:'0.76.7',
+          target:{supported:true},authorization:{chatId:${q(chat.id)},title:'Audit Window',version:1}};
+        globalThis.fetch=async (path,options)=>{
+          if(path==='/api/computer-use'||path==='/api/computer-use/stop')
+            return Response.json(path.endsWith('/stop')?
+              Object.assign(auditComputer,{version:3,active:false,authorization:null,notice:'已撤销权限'}):auditComputer);
+          const response=await original(path,options);
+          if(path===${q('/api/chats/'+chat.id+'/messages')}&&options?.method==='POST')
+            globalThis.auditMessage={body:JSON.parse(options.body),status:response.status,error:(await response.clone().json()).error};
+          return response;
+        };
+        globalThis.restoreAuditFetch=()=>{globalThis.fetch=original;};
+      })()`);
+      await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:true}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+      await first.wait(visible(bar));
+      await peer.wait(visible(bar));
+      const unregister=hub.runner.turnMcp.add('observed-window-audit',()=>{assert.fail('stale authorization must not reach MCP open');},
+        ({computerAuthorizationVersion})=>computerAuthorizationVersion===2?{version:2}:null);
+      try{
+        await peer.evaluate(`Object.assign(auditComputer,{version:2,authorization:{...auditComputer.authorization,version:2,title:'Other Window'}});
+          StarportPluginSlots.dispatchEvent({pluginId:'computer-use',type:'computer-use-changed'})`);
+        await peer.wait(`document.querySelector('.sp-computer-bar')?.dataset.computerAuthorization==='2'`);
+        assert.equal(await first.evaluate(`document.querySelector('.sp-computer-bar').dataset.computerAuthorization`),'1');
+        assert.equal(await first.evaluate(`(() => {
+          const saved=state.chat.options;
+          state.chat.options={...saved,codex:{...saved?.codex,mode:'goal'}};
+          try{return Object.hasOwn(messageBody(state.chat.id,'goal fixture',[],'codex'),'computerAuthorizationVersion');}
+          finally{state.chat.options=saved;}
+        })()`),false);
+        await first.evaluate(`currentProvider().installed=true; sendMessage('不应发给新窗口')`);
+        const attempt=await first.evaluate('globalThis.auditMessage');
+        assert.equal(attempt?.body.computerAuthorizationVersion,1);
+        assert.equal(attempt?.status,409);
+        assert.match(attempt.error,/电脑操作授权已失效/);
+      }finally{unregister();}
+      await peer.evaluate(`auditComputer.active=false;auditComputer.target={supported:false,reason:'当前权限模式不支持电脑操作，请切到询问审批。'};
+        StarportPluginSlots.dispatchEvent({pluginId:'computer-use',type:'computer-use-changed'})`);
+      await peer.wait(`document.querySelector('.sp-computer-bar')?.textContent.includes('当前权限模式不支持电脑操作')`);
+      assert.equal(await peer.evaluate(`document.querySelector('.sp-computer-bar').dataset.computerAuthorization`),undefined);
+      await first.evaluate(`globalThis.originalAuditStop=${node(bar)};openChat(${q(other.id)})`);
+      await first.wait(`state.chat?.id===${q(other.id)} && ${visible(bar)}`);
+      assert.equal(await first.evaluate(`originalAuditStop===${node(bar)}`),true);
+      await first.click('#add-context');
+      await first.wait(visible('#add-computer-use'));
+      await first.click('#add-computer-use');
+      await first.wait(visible(modal));
+      await click(modal);
+      await first.wait('!'+visible(modal));
+      await peer.evaluate(`Object.assign(auditComputer,{version:3,active:false,authorization:null})`);
+      hub.runner.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed',version:3});
+      await peer.wait('!'+visible(bar));
+    }finally{
+      await first.escape();
+      await first.evaluate(`restoreAuditFetch?.();api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+      await peer.close();
+      await arrive(first,defaultOrder);
+    }
+  });
+
+  for(const mode of ['pending','failed']){
+    await t.test(`the window selector keeps emergency stop and refresh available with enumeration ${mode}`,async()=>{
+      const target=hub.store.newChat({provider:'codex',title:'窗口枚举验收',workspace:folder,world_visible:false});
+      const modal='#action-dialog .sp-computer-stop',refresh='#action-dialog .sp-computer-refresh';
+      await first.evaluate(`openChat(${q(target.id)})`);
+      await first.wait(`state.chat?.id===${q(target.id)}`);
+      try{
+        await first.evaluate(`(() => {
+          const original=globalThis.fetch;
+          const status={version:1,active:true,supported:true,installed:true,driverVersion:'0.76.7',target:{supported:true},
+            authorization:{chatId:${q(target.id)},title:'Audit Window'}};
+          const pending=new Set();
+          globalThis.auditEnumeration={calls:0,stops:0,retryOk:false,status};
+          globalThis.fetch=async(path,options)=>{
+            if(path==='/api/computer-use/stop'){
+              auditEnumeration.stops++;
+              Object.assign(status,{version:status.version+1,active:false,authorization:null});
+              return Response.json({...status,notice:'已撤销权限'});
+            }
+            if(path==='/api/computer-use'){
+              const {action}=JSON.parse(options.body);
+              if(action==='windows'){
+                auditEnumeration.calls++;
+                if(auditEnumeration.retryOk)return Response.json({...status,windows:[
+                  {application:'notepad',title:'Window after retry',selectionToken:'fixture'}
+                ]});
+                if(${q(mode)}==='failed')return Response.json({error:'process_timeout'},{status:409});
+                return new Promise(resolve=>pending.add(resolve));
+              }
+              return Response.json(status);
+            }
+            return original(path,options);
+          };
+          globalThis.restoreEnumerationFetch=()=>{
+            globalThis.fetch=original;
+            for(const resolve of pending)resolve(Response.json(status));
+          };
+        })()`);
+        await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:true}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+        await first.wait(visible('[data-plugin-slot="composer-bar"] .sp-computer-stop'));
+        await click('#add-context');
+        await first.wait(visible('#add-computer-use'));
+        await click('#add-computer-use');
+        const message=mode==='failed'?'无法加载窗口，请刷新重试。':'正在加载窗口…';
+        await first.wait(`auditEnumeration.calls===1 && ${node('#action-dialog [role="status"]')}?.textContent===${q(message)}
+          && ${visible(modal)} && ${visible(refresh)}`);
+        await first.evaluate(`globalThis.enumerationStop=${node(modal)}`);
+        if(mode==='failed'){
+          await first.evaluate('auditEnumeration.retryOk=true');
+          await click(refresh);
+          await first.wait(`auditEnumeration.calls===2 && ${node('#action-dialog')}.textContent.includes('Window after retry')`);
+        }else{
+          await first.evaluate('Object.assign(auditEnumeration.status,{version:2,active:false})');
+          hub.runner.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed',version:2});
+          await first.wait('!'+visible(modal));
+          await first.evaluate('Object.assign(auditEnumeration.status,{version:3,active:true})');
+          hub.runner.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed',version:3});
+          await first.wait(visible(modal));
+        }
+        assert.equal(await first.evaluate(`enumerationStop===${node(modal)} && ${visible(modal)}`),true);
+        await click(modal);
+        await first.wait(`auditEnumeration.stops===1 && ${node('#action-dialog')}.open && !${visible(modal)}`);
+        assert.equal(await first.evaluate('auditEnumeration.calls'),mode==='pending'?1:2);
+      }finally{
+        await first.escape();
+        await first.evaluate(`globalThis.restoreEnumerationFetch?.();api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+        await arrive(first,defaultOrder);
+      }
+    });
+  }
+
   await t.test('short press opens the timer and a drag moves the full plugin group without clicking', async () => {
     await click(button('focus-timer'));
     await first.wait(visible(popover));

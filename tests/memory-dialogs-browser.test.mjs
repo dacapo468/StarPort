@@ -158,15 +158,20 @@ test('opt-in extraction on import and a second scan use the same checkpoint', br
   await wait("!$('#memory-dialog').open");
   await click('#import-conversations');
   await wait("!!$('.history-row input')");
+  await new Promise(resolve => setTimeout(resolve, 400));
+  // The finished run from the previous visit is not shown again.
+  assert.equal(await evaluate("$('#history-dialog .scan-progress').hidden"), true);
   await click('#history-scan-open');
   await wait("!!$('.scan-list input')");
   await wait("!$('#history-scan-dialog .scan-settings button').disabled");
+  assert.equal(await evaluate("$('#history-scan-dialog .scan-progress').hidden"), true);
+  assert.equal(await evaluate("$('#scan-title').textContent"), '从已导入对话提炼记忆');
   assert.equal(await evaluate("$('#history-scan-start').disabled"), true);
   await click('.scan-filters input');
   await screenshot('history-scan');
   assert.equal(await evaluate("$('.scan-list input').checked"), true);
   await tap('#history-scan-start');
-  await wait("$('.scan-progress').innerText.includes('跳过 1')");
+  await wait("$('.scan-progress').innerText.includes('无新内容 1')");
   assert.equal(prompts.length, 1);
   assert.doesNotMatch(prompts[0], /Second page answer|missing\.png/);
   await escape();
@@ -180,7 +185,7 @@ test('opt-in extraction on import and a second scan use the same checkpoint', br
   await click('#history-scan-open');
   await wait("!!$('.scan-list input')");
   await screenshot('history-scan-en');
-  assert.equal(await evaluate("$('#history-scan-start').textContent"), 'Start scan');
+  assert.equal(await evaluate("$('#history-scan-start').textContent"), 'Extract');
   assert.ok(await evaluate("$('#history-scan-dialog .history-body').scrollWidth <= $('#history-scan-dialog .history-body').clientWidth + 1"));
 });
 

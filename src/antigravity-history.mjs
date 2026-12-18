@@ -1,3 +1,4 @@
+import {antigravityArtifactIdentity,computerToolIdentity,redactNativeTool} from './redacted-mcp.mjs';
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -77,14 +78,14 @@ export function toolResult(record,limit=FIELD_LIMIT){
 // One transcript becomes user and assistant messages. Hidden reasoning, agy's own system
 // messages and checkpoints stay behind; tool calls become a record on the reply they belong to.
 export function convertAntigravityTranscript(records,{fallback=new Date().toISOString(),running=false}={}){
-  const messages=[],calls=[];let assistant=null,pending=[],turnError=null,unknown=0,packed=false;
+  const messages=[],calls=[];let assistant=null,pending=[],turnError=null,unknown=0,packed=false,privateTurn=false;
   const finishTurn=()=>{
     if(pending.length){assistant={role:'assistant',content:'',status:'complete',created:messages.at(-1)?.created||fallback,details:{source:{provider:'antigravity',type:'activity'},activity:pending}};messages.push(assistant);pending=[];}
     if(turnError){
       const target=assistant||(messages.push({role:'assistant',content:'',status:'error',created:turnError.created,details:{source:{provider:'antigravity',type:'ERROR_MESSAGE'},activity:[]}}),messages.at(-1));
-      target.status='error';(target.details.notices??=[]).push('Antigravity 报错：'+capText(redact(turnError.text),500));
+      target.status='error';(target.details.notices??=[]).push(privateTurn?'Antigravity 电脑操作轮次报错。':'Antigravity 报错：'+capText(redact(turnError.text),500));
     }
-    assistant=null;turnError=null;calls.length=0;
+    assistant=null;turnError=null;privateTurn=false;calls.length=0;
   };
   for(const record of records){
     if(!record||typeof record!=='object'||!KNOWN.has(record.type)){unknown++;continue;}
@@ -117,13 +118,28 @@ export function convertAntigravityTranscript(records,{fallback=new Date().toISOS
         const summary=typeof args?.toolSummary==='string'?args.toolSummary:undefined;
         if(args&&typeof args==='object'){delete args.toolSummary;delete args.toolAction;}
         const target=assistant?assistant.details.activity:pending,id=`agy:${step??messages.length}:${index}`;
-        mergeActivity(target,{type:'tool',id,name:call.name,status:'running',input:capInput(args),...(summary?{text:summary}:{}),stepIndex:step});
-        calls.push({id,target});
+        const identity=computerToolIdentity({...call,args})??antigravityArtifactIdentity({args});
+        const event={type:'tool',id,name:call.name,status:'running',stepIndex:step};
+        if(identity){privateTurn=true;mergeActivity(target,redactNativeTool({...event,...identity}));}
+        else mergeActivity(target,{...event,input:capInput(args),...(summary?{text:summary}:{})});
+        calls.push({id,target,identity,nativeId:call.id??call.tool_call_id??call.tool_use_id});
       }
       continue;
     }
     if(record.type==='GENERIC'){
-      const call=calls.shift(),{output,durationMs}=toolResult(record),status=nativeStatus(record.status);
+      const nativeId=record.tool_use_id??record.tool_call_id;
+      const index=nativeId==null?0:calls.findIndex(call=>call.nativeId===nativeId);
+      const call=index>=0?calls.splice(index,1)[0]:undefined;
+      const callData={...record,args:record.args??record.tool_args};
+      const identity=call?.identity??computerToolIdentity(callData)??antigravityArtifactIdentity(callData);
+      const status=nativeStatus(record.status);
+      if(identity){
+        mergeActivity(call?.target??assistant?.details.activity??pending,
+          redactNativeTool({type:'tool',id:call?.id??`agy:${step??messages.length}:result`,status,...identity}));
+        continue;
+      }
+      if(!call&&privateTurn)continue;
+      const {output,durationMs}=toolResult(record);
       if(call)mergeActivity(call.target,{type:'tool',id:call.id,status,output,durationMs});
       else mergeActivity(assistant?assistant.details.activity:pending,{type:'tool',id:`agy:${step??messages.length}:result`,kind:'step',name:'工具结果',status,output,durationMs,stepIndex:step});
       continue;

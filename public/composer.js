@@ -491,6 +491,7 @@ globalThis.StarportComposer = (() => {
     updateAttachmentEdges();
   }
 
+  const renderListeners=new Set();
   function render() {
     plus.setAttribute('aria-label', t('添加'));
     renderDraftAttachments();
@@ -528,6 +529,9 @@ globalThis.StarportComposer = (() => {
 
     mode.hidden = !mode.children.length;
     if (menuOpen) renderMenu();
+    for(const listener of renderListeners){
+      try{listener();}catch(error){console.warn('Composer plugin render failed',error);}
+    }
   }
 
   async function uploadFilesRaw(files, kind) {
@@ -827,6 +831,7 @@ globalThis.StarportComposer = (() => {
     attachmentList, uploadFilesRaw,
     registerMenuItem,
     registerBeforeSend,
+    onRender(listener) {renderListeners.add(listener);return ()=>renderListeners.delete(listener);},
     beforeSend,
     draftKey: () => draftKey(),
     readAttachments: read,

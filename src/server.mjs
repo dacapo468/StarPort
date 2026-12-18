@@ -70,6 +70,9 @@ const gzipAsync = promisify(gzip);
 
 export const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 function equal(a,b){const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);}
+function remoteRun(packet){
+  return packet.run?{...packet,run:{...packet.run,approvals:[],inputReady:false,inputMode:null,steerableQueueIds:[]}}:packet;
+}
 async function body(req,limit=20*1024*1024,tooLarge){
   let size=0;const chunks=[];
   // Keep the socket open long enough to send 413 if a streaming body exceeds its limit.
@@ -197,7 +200,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         const parentId=data.chat.options?.desk?.parentChatId;
         if(!(parentId?store.chat(parentId)?.world_visible:data.chat.world_visible))continue;
       }
-      if(client.writableLength>2*1024*1024){client.destroy();clients.delete(client);}else client.write(payload);
+      if(client.writableLength>2*1024*1024){client.destroy();clients.delete(client);}
+      else if(client.deviceId&&data?.run&&runner.active.get(data.chatId||data.chat?.id)?.turnMcp){
+        client.write(`event: ${event}\ndata: ${JSON.stringify(remoteRun(data))}\n\n`);
+      }else client.write(payload);
     }
     return payload.length;
   };
@@ -236,8 +242,8 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const aiService=pluginAi||createPluginAI({store,runner,workflows,registry,dataDir});
   worldLightChat=createWorldLightChat({store,workflows,intimacy,inference:createPluginTextAI({root,dataDir,registry})});
   const exportDownloads=chatExportDownloads();
-  const plugins=new PluginHost({dir:pluginDir,dataDir,onUiChange:manifest=>broadcast('plugins',manifest),
-    services:{store,attachments,root,prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
+  const plugins=new PluginHost({dir:pluginDir,dataDir,turnMcp:runner.turnMcp,onUiChange:manifest=>broadcast('plugins',manifest),
+    services:{store,attachments,root,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
   plugins.queue.then(({failed})=>{if(failed.length)console.warn('部分插件未能加载：',failed);});
   // Native popups only for the real desktop server; tests and fixtures pass their own notifier or none.
   // STARPORT_MUTE_ALERTS=1 suppresses native popups and alert audio for isolated runs.
@@ -322,10 +328,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     }
     json(res,data,status,headers);
   }
-  function pluginRequest(req,res,url){
+  function pluginRequest(req,res,url,source='remote'){
     const gone=new AbortController();
     res.once('close',()=>{if(!res.writableFinished)gone.abort();});
-    return {url,headers:req.headers,signal:gone.signal};
+    return Object.freeze({url,headers:req.headers,signal:gone.signal,source});
   }
   async function handle(req,res,isRemoteChannel){
     const address=server.address(), currentPort=typeof address==='object'?address?.port:port;
@@ -333,6 +339,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     const channel=isRemoteChannel?mobileLink.requestChannel(req):hosts.includes(req.headers.host)?{base:'http://'+req.headers.host}:null;
     if(!channel){json(res,{error:'非法访问地址或来源'},403);return;}
     const {base}=channel;
+    const source=isDesktopFullscreenSource(req,{remote:isRemoteChannel,base})?'local':'remote';
     let url;
     try {
       url=new URL(req.url,base);
@@ -353,7 +360,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     }
     if(!isRemoteChannel){
       try{
-        const result=await plugins.handleCustom(req.method,path,limit=>body(req,limit),pluginRequest(req,res,url));
+        const result=await plugins.handleCustom(req.method,path,limit=>body(req,limit),pluginRequest(req,res,url,source));
         if(result){sendPlugin(res,result);return;}
       }catch(error){json(res,{error:redact(error.message)},error.status||400);return;}
     }
@@ -700,7 +707,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         }
         const pluginBodyLimit=(path==='/api/world/avatar'||path==='/api/world/prop')?96*1024*1024:path==='/api/world/portrait'?33*1024*1024:path==='/api/world/companion-avatar'?16*1024*1024:4*1024*1024;
         const pluginResult=await plugins.handle(req.method,path,limit=>body(req,Math.min(Number(limit)||pluginBodyLimit,96*1024*1024)),
-          pluginRequest(req,res,url));
+          pluginRequest(req,res,url,source));
         if(pluginResult?.status===200&&path==='/api/world/state'&&req.method==='GET'){
           json(res,{...pluginResult.data,attentionTargets:worldAttentionTargets(store,runner)},200,pluginResult.headers);return;
         }
@@ -743,7 +750,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             const visible=new Set(chatStatuses.map(row=>row.id));
             for(const key of ['active','asking','awaitingApproval'])packet[key]=packet[key].filter(id=>visible.has(id));
           }
-          json(res,{...packet,chatStatuses});return;
+          json(res,{...(isRemoteChannel&&runner.active.get(id)?.turnMcp?remoteRun(packet):packet),chatStatuses});return;
         }
         if(path==='/api/memory-sync'&&req.method==='GET'){json(res,memorySync.status());return;}
         if(path==='/api/memory-sync'&&req.method==='PATCH'){json(res,await memorySync.configure(await body(req,4096)));return;}
@@ -1227,7 +1234,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           if(item&&action==='edit'&&req.method==='POST'){json(res,runner.beginQueuedEdit(id,item,await body(req)));return;}
           if(item&&action==='cancel-edit'&&req.method==='POST'){json(res,runner.cancelQueuedEdit(id,item,await body(req)));return;}
           if(item&&action==='refresh-seats'&&req.method==='POST'){json(res,runner.refreshQueuedSeats(id,item,await body(req)));return;}
-          if(item&&action==='steer'&&req.method==='POST'){json(res,await runner.steerQueued(id,item,await body(req)));return;}
+          if(item&&action==='steer'&&req.method==='POST'){
+            const data=await body(req);
+            json(res,await runner.steerQueued(id,item,data,{source}));return;
+          }
           if(item&&action==='send'&&req.method==='POST'){
             const data=await body(req),row=store.queue.get(id,item);
             await runner.dispatchQueue(id,item,data.revision);
@@ -1280,8 +1290,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             const params=url.searchParams,keys=['before','include','budget','min','max'];
             if(action==='messages'||params.has('paged')||keys.some(key=>params.has(key))){
               const {messages,page}=await runner.messagePage(id,Object.fromEntries(keys.map(key=>[key,params.get(key)])));
-              json(res,action==='messages'?{chatId:id,messages:runner.withActiveReply(id,messages),page}:{...runner.snapshot(id,messages),page});
-            }else json(res,runner.snapshot(id,await runner.messages(id)));
+              const snapshot=action==='messages'?{chatId:id,messages:runner.withActiveReply(id,messages),page}:{...runner.snapshot(id,messages),page};
+              json(res,isRemoteChannel&&runner.active.get(id)?.turnMcp?remoteRun(snapshot):snapshot);
+            }else{
+              const snapshot=runner.snapshot(id,await runner.messages(id));
+              json(res,isRemoteChannel&&runner.active.get(id)?.turnMcp?remoteRun(snapshot):snapshot);
+            }
             return;
           }
           if(!action&&req.method==='DELETE'){
@@ -1317,18 +1331,23 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           }
           if(action==='messages'&&req.method==='POST'){
             const data=await body(req);
+            if(source==='local'&&data.computerAuthorizationVersion!=null&&!Number.isSafeInteger(data.computerAuthorizationVersion))
+              throw Object.assign(new Error('电脑操作授权版本无效。'),{status:400});
             const accepted=await intimacy.request('chat_message',id,data,(workId,receipt)=>runner.start(id,data.text,data.attachments||[],{
-              publicDeskSend:!!chat.options?.desk,replyTo:data.replyTo,companionId:data.companionId,gearId:data.gearId,disableContextTools:data.disableContextTools===true,workId,receipt,...data.runRef!=null?{runRef:data.runRef}:{},
+              publicDeskSend:!!chat.options?.desk,replyTo:data.replyTo,companionId:data.companionId,gearId:data.gearId,disableContextTools:data.disableContextTools===true,workId,receipt,localDirect:source==='local',...data.runRef!=null?{runRef:data.runRef}:{},
+              computerAuthorizationVersion:source==='local'?(data.computerAuthorizationVersion??null):null,
             }));
             if(!data.replyTo)drafts.consume(id,data.draftReceipt);
             json(res,accepted,202);return;
           }
           if(action==='recover-session'&&req.method==='POST'){const data=await body(req,4096);json(res,await runner.recoverNativeSession(id,data),202);return;}
-          if(action==='guidance'&&req.method==='POST'){const data=await body(req),accepted=await runner.guidance(id,data);
+          if(action==='guidance'&&req.method==='POST'){const data=await body(req);
+            const accepted=await runner.guidance(id,data,null,{source});
             if(!data.replyTo&&!['not-delivered','unconfirmed'].includes(accepted.delivery))drafts.consume(id,data.draftReceipt);
             json(res,accepted,202);return;}
           if(action==='stop'&&req.method==='POST'){await runner.stop(id);json(res,{ok:true});return;}
-          if(action==='approval'&&req.method==='POST'){const data=await body(req);await runner.answer(id,data.id,data);json(res,{ok:true});return;}
+          if(action==='approval'&&req.method==='POST'){const data=await body(req);
+            await runner.answer(id,data.id,data,null,{source});json(res,{ok:true});return;}
           if(action==='read'&&req.method==='POST'){const data=await body(req,1024);json(res,store.chatStatus.read(id,data.messageId));broadcast('message',runner.packet(id));return;}
           if(action==='branch'&&req.method==='POST'){const data=await body(req,4096);const branch=store.branchChat(id,data.messageId);json(res,branch,201);broadcast('refresh',{chatId:branch.id});return;}
           if(action==='question-skip'&&req.method==='POST'){const data=await body(req,4096);json(res,runner.skipQuestions(id,data.replyTo));return;}

@@ -1,4 +1,5 @@
 import { nativeStatus, blockText } from '../activity.mjs';
+import { REDACTED_MCP_PREFIX, isRedactedMcpServer, redactedMcpTool } from '../redacted-mcp.mjs';
 
 const terminal=new Set(['complete','error','interrupted']);
 const childStatuses={completed:'complete',errored:'error',interrupted:'interrupted',shutdown:'unknown',notFound:'unknown',running:'running',pendingInit:'running'};
@@ -59,6 +60,12 @@ export function parseCodexActivity(method,p,state={}) {
       activity({id:item.id,kind:'thinking',nativeType:'reasoning',...(summaries.length?{text:summaries.join('\n\n')}:{}) ,status});
     }else if(item.type!=='userMessage'){
       const name=typeof item.tool==='string'?item.tool:item.tool?.name||item.name||item.agentPath||item.type;
+      if(item.type==='mcpToolCall'&&(!item.server||isRedactedMcpServer(item.server))){
+        const denied=item.error?.message==='user rejected MCP tool call';
+        out.push(redactedMcpTool({id:item.id,name,server:item.server||REDACTED_MCP_PREFIX,status:denied?'denied':item.result?.isError?'error':status,
+          durationMs:item.durationMs,summary:item.result?.structuredContent?.summary}));
+        return out;
+      }
       out.push({type:'tool',id:item.id,name,kind:['subAgentActivity','enteredReviewMode','exitedReviewMode','contextCompaction'].includes(item.type)?'step':'tool',nativeType:item.type,status,
         input:item.arguments??item.command??item.query??item.changes??item.prompt??item.file??item.input,
         output:item.aggregatedOutput??item.error?.message??(typeof item.result==='string'?item.result:item.result?.output)??(item.contentItems?.length?blockText(item.contentItems):undefined)??item.output,

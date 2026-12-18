@@ -8,6 +8,7 @@ import {zstdCompressSync} from 'node:zlib';
 import {DatabaseSync} from 'node:sqlite';
 import {Store,buildContext} from '../src/storage.mjs';
 import {HistoryImporter} from '../src/history.mjs';
+import {ActivityHistory} from '../src/activity-history.mjs';
 import {AntigravityHistory,unpackStarportPrompt} from '../src/antigravity-history.mjs';
 import {DeepseekHistory,zstdFrames} from '../src/deepseek-history.mjs';
 import {createHub} from '../src/server.mjs';
@@ -111,6 +112,8 @@ test('conversations Starport already holds are not offered again',async t=>{
   const chat=store.newChat({title:'Mine',provider:'antigravity'});store.message(chat.id,'assistant','antigravity','hi','complete',{sessionId:KEPT});
   const importer=new HistoryImporter(store,registry,process.cwd(),undefined,undefined,{antigravity:new AntigravityHistory(home)});
   assert.ok(!(await importer.list('antigravity')).data.some(r=>r.id===KEPT));
+  await assert.rejects(importer.read('antigravity',KEPT),/已由星港管理/);
+  assert.equal((await new ActivityHistory(importer).read('antigravity',KEPT)).id,KEPT);
   await assert.rejects(()=>importer.list('gemini'),/DeepSeek/);
 });
 

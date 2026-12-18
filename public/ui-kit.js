@@ -411,7 +411,7 @@ globalThis.StarportUI = (() => {
   }
 
   function modelPicker({ provider = '', model = '', effort = '', service = '' } = {},
-    { allowNone = false, fixedService, onModels, effortLabel = (value, label = value) => tr(label) } = {}) {
+    { allowNone = false, fixedService, onModels, effortLabel = (value, label = value) => tr(label), refreshLabel = '刷新列表' } = {}) {
     const ADD_CLI = '__add_cli__';
     const installed = id => (typeof state === 'undefined' ? true : (state.providers || []).find(p => p.id === id)?.installed !== false);
     const providerSelect = el('select', {});
@@ -445,7 +445,7 @@ globalThis.StarportUI = (() => {
     let stopWatching, watchedKey;
     let requestId = 0;
     let modelEdited = false;
-    const refreshButton = textAction(tr('刷新列表'), () => drawModels({ refresh: true }));
+    const refreshButton = textAction(tr(refreshLabel), () => drawModels({ refresh: true }));
     const active = () => modelSelect.isConnected && !modelSelect.closest?.('dialog:not([open])');
 
     const connection = el('span', {class:'companion-gear-connection'});
@@ -498,7 +498,7 @@ globalThis.StarportUI = (() => {
       modelSelect.disabled = effortSelect.disabled = none;
       if (none) {
         refreshButton.disabled = true;
-        refreshButton.textContent = tr('刷新列表');
+        refreshButton.textContent = tr(refreshLabel);
         status.hidden = true;
         modelSelect.replaceChildren(el('option', { value: '', text: '—' }));
         effortSelect.replaceChildren(el('option', { value: '', text: '—' }));
@@ -550,7 +550,7 @@ globalThis.StarportUI = (() => {
       }
       catalog = loaded || { models: [] };
       refreshButton.disabled = false;
-      refreshButton.textContent = tr('刷新列表');
+      refreshButton.textContent = tr(refreshLabel);
       const models = (catalog.models || []).filter(row => fixedService === undefined || (row.provider || '') === fixedService);
       const stillCustom = !custom.hidden && modelSelect.value === '__custom__';
       const wanted = stillCustom ? custom.value.trim() : current.model;
@@ -592,7 +592,7 @@ globalThis.StarportUI = (() => {
         : !models.length
         ? tr('暂未取得模型列表，可刷新重试或手动输入模型 ID。')
         : catalog.source === 'aliases'
-          ? tr('未取得实际版本，暂显示模型别名；可点「刷新列表」重试。')
+          ? tr(refreshLabel === '刷新模型' ? '未取得实际版本，暂显示模型别名；可点「刷新模型」重试。' : '未取得实际版本，暂显示模型别名；可点「刷新列表」重试。')
           : '');
       status.hidden = !status.textContent;
       drawEffort();

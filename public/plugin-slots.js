@@ -14,7 +14,14 @@
         workspace: document.querySelector('#tree-title')?.title || null };
     }
     const current = typeof state === 'undefined' ? null : state;
-    return { page, chatId: current?.chat?.id || null, workspace: current?.chat?.workspace || current?.workspace || null };
+    const chatId=current?.chat?.id||null;
+    let target;
+    if(chatId&&typeof snapshotChatTarget==='function'){
+      try{target=snapshotChatTarget(chatId);}catch{}
+    }
+    return {page,chatId,workspace:current?.chat?.workspace||current?.workspace||null,provider:target?.provider??current?.chat?.provider??null,
+      companionId:target?.companion?.id??(target&&Object.hasOwn(target,'companion')?null:undefined),gearId:target?.companion?.gearId,
+      model:target?.options?.model,permissionMode:target?.options?.permissionMode,mode:target?.options?.mode,sandbox:target?.options?.sandbox};
   }
 
   function invoke(fn) {
@@ -72,6 +79,7 @@
         ...(composer && {
           registerMenuItem: item => onDispose(composer.registerMenuItem(item)),
           registerBeforeSend: fn => onDispose(composer.registerBeforeSend(fn)),
+          onComposerRender: fn => onDispose(composer.onRender(fn)),
           composer: Object.fromEntries(['draftKey', 'readAttachments', 'attach', 'withBusy', 'openDialog']
             .map(name => [name, composer[name]])),
           api: typeof api === 'function' ? api : undefined,
@@ -120,10 +128,21 @@
     for (const { id, version, slots } of manifest.plugins) {
       for (const item of slots || []) {
         const composerSlot = page === 'chat' && globalThis.StarportComposer &&
-          ['composer-menu', 'before-send'].includes(item.slot);
+          ['composer-menu', 'composer-bar', 'before-send'].includes(item.slot);
         if (item.slot === slot || composerSlot) {
+          let composerTarget=null;
+          if(item.slot==='composer-bar'){
+            const row=document.querySelector('.composer-input-row');
+            if(!row)continue;
+            composerTarget=row.parentElement.querySelector('[data-plugin-slot="composer-bar"]');
+            if(!composerTarget){
+              composerTarget=document.createElement('div');
+              composerTarget.dataset.pluginSlot='composer-bar';
+              row.before(composerTarget);
+            }
+          }
           desired.set(id + ':' + item.slot, {
-            pluginId: id, slot: item.slot, version, entry: item.entry, target: composerSlot ? null : target
+            pluginId: id, slot: item.slot, version, entry: item.entry, target: composerSlot ? composerTarget : target
           });
         }
       }
@@ -134,6 +153,7 @@
     }
     const changes = Promise.all([...desired].map(([key, item]) =>
       mounted.has(key) ? null : mount(key, item, item.target, page)));
+    if(![...desired.values()].some(item=>item.slot==='composer-bar'))document.querySelector('[data-plugin-slot="composer-bar"]')?.remove();
     for (const listener of listeners) invoke(() => listener(manifest));
     return changes;
   }

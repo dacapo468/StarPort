@@ -7,18 +7,20 @@ export function nativeApprovals(provider, emit, unattended){
     if(!['accept','decline'].includes(decision)&&!(decision==='skip'&&entry.questions))throw new Error('无效的审批选项');
     const selection=decision==='accept'?entry.selectAnswer?.(answers):undefined;
     pending.delete(id);
+    clearTimeout(entry.timer);
     emit({type:'tool',id:entry.toolId,status:decision==='accept'?'running':'denied'});
     entry.reply(decision,selection);
     emit({type:'approval-resolved',id});
   }
   return {
-    request({id,toolId,name,input,reason,method,reply,questions,selectAnswer,metadata}){
+    request({id,toolId,name,input,reason,method,reply,questions,selectAnswer,metadata,server,timeout,traceName=name}){
       if(unattended){
-        emit({type:'tool',id:toolId,name,input,status:'denied'});
+        emit({type:'tool',id:toolId,name:traceName,input,status:'denied',...server?{server}:{}});
         reply('decline');return;
       }
-      pending.set(id,{toolId,reply,questions,selectAnswer});
-      emit({type:'tool',id:toolId,name,input,status:'pending'});
+      const timer=timeout?setTimeout(()=>{if(pending.has(id))finish(id,'decline');},timeout).unref():undefined;
+      pending.set(id,{toolId,reply,questions,selectAnswer,timer});
+      emit({type:'tool',id:toolId,name:traceName,input,status:'pending',...server?{server}:{}});
       emit({type:'approval',request:{id,provider,kind:questions?'question':'permission',method,params:{toolName:name,input,reason,questions,...metadata}}});
     },
     answer(id,{decision,answers}){

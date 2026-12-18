@@ -5,14 +5,14 @@ globalThis.StarportHistoryMemory = (() => {
   const hint = () => el('p', { class: 'muted scan-hint', text: t('将所选对话中尚未处理的用户原话发给提炼模型，可能消耗额度。结果仅进入候选记忆，审核后才生效。') });
   const active = job => ['running', 'stopping'].includes(job?.status);
 
-  function modelFields(parent) {
+  function modelFields(parent, { note = true } = {}) {
     const preferred = currentId();
-    const picker = StarportUI.modelPicker({ provider: preferred && preferred !== 'mcode' ? preferred : 'codex' });
+    const picker = StarportUI.modelPicker({ provider: preferred && preferred !== 'mcode' ? preferred : 'codex' }, { refreshLabel: '刷新模型' });
     picker.provider.setAttribute('aria-label', t('提炼工具'));
     const unsupported = Array.from(picker.provider.options).find(option => option.value === 'mcode');
     if (unsupported) unsupported.remove();
     const fields = el('div', { class: 'scan-model' }, [picker.provider, picker.model, picker.effort]);
-    parent.replaceChildren(el('div', { class: 'scan-actions' }, [el('b', { text: t('提炼模型') }), picker.refresh]), fields, hint());
+    parent.replaceChildren(...[el('div', { class: 'scan-actions' }, [el('b', { text: t('提炼模型') }), picker.refresh]), fields, note && hint()].filter(Boolean));
     return picker;
   }
 
@@ -63,19 +63,19 @@ globalThis.StarportHistoryMemory = (() => {
     }
     render();
     return el('div', {}, [
-      el('div', { class: 'scan-filters' }, [providers, projects, el('label', {}, [all, t('全选当前结果')])]),
+      el('div', { class: 'scan-filters' }, [providers, projects, el('label', {}, [all, t('全选')])]),
       list
     ]);
   }
 
   function mount({ sources, dialog }) {
     const auto = el('input', { type: 'checkbox', id: 'history-auto-scan' });
-    const open = button('扫描已导入对话', 'sp-btn sp-btn-ghost');
+    const open = el('button', { type: 'button', class: 'history-memory-backfill', text: t('从已导入对话提炼记忆') });
     open.id = 'history-scan-open';
     const fields = el('fieldset', { class: 'scan-settings', hidden: true });
     const progress = el('div', { class: 'scan-progress', hidden: true });
     const report = el('span', { role: 'status' });
-    const stop = button('停止扫描');
+    const stop = button('停止提炼');
     const review = el('select', { hidden: true, 'aria-label': t('审核候选记忆') });
     review.onchange = () => {
       if (!review.value) return;
@@ -87,10 +87,12 @@ globalThis.StarportHistoryMemory = (() => {
     };
     progress.append(report, stop, review);
     const actions = el('div', { class: 'history-memory-actions' }, [
-      el('label', {}, [auto, t('导入时提炼长期记忆')]), open
+      el('label', {}, [auto, t('同时提炼长期记忆')]), open
     ]);
     const node = el('section', { class: 'history-memory' }, [fields, progress]);
-    let job, picker, popup, submit, scanFields, timer, version = 0, busy = false, posting = false, ids = [];
+    // Progress belongs to a run the user can see: one started or still running while this dialog is open.
+    // A finished run from an earlier visit stays on the server but is not shown again.
+    let job, picker, popup, submit, scanFields, timer, version = 0, busy = false, posting = false, seen = false, ids = [];
     const controls = () => {
       const locked = busy || posting || active(job);
       auto.disabled = locked;
@@ -109,7 +111,8 @@ globalThis.StarportHistoryMemory = (() => {
     };
     function show(next) {
       job = next;
-      progress.hidden = !next || next.status === 'idle';
+      if (active(next)) seen = true;
+      progress.hidden = !next || next.status === 'idle' || !seen;
       stop.hidden = !active(next);
       review.hidden = active(next) || !next?.scopes?.length;
       if (!review.hidden) {
@@ -123,9 +126,9 @@ globalThis.StarportHistoryMemory = (() => {
       }
       controls();
       if (progress.hidden) return;
-      const labels = { running: '扫描中', stopping: '正在停止…', stopped: '已停止', completed: '扫描完成', failed: '扫描未全部完成' };
+      const labels = { running: '提炼中', stopping: '正在停止…', stopped: '已停止', completed: '提炼完成', failed: '提炼未全部完成' };
       report.textContent = t(labels[next.status]) + ' · ' +
-        t('已处理 {processed}/{total}，跳过 {skipped}，新增候选 {created}，失败 {failed}', next) +
+        t('已处理 {processed}/{total}，无新内容 {skipped}，新增候选 {created}，失败 {failed}', next) +
         (next.error ? ' ' + t(next.error) : '');
       if (active(job)) timer = setTimeout(poll, 1000);
     }
@@ -138,6 +141,7 @@ globalThis.StarportHistoryMemory = (() => {
       } catch (e) {
         if (request !== version || !dialog.open) return;
         if (active(job)) timer = setTimeout(poll, 3000);
+        if (!seen) return;
         progress.hidden = false;
         stop.hidden = !active(job);
         report.textContent = notice(e.message);
@@ -147,6 +151,7 @@ globalThis.StarportHistoryMemory = (() => {
       clearTimeout(timer);
       const request = ++version;
       posting = true;
+      seen = true;
       controls();
       try {
         const next = await api(endpoint, 'POST', data);
@@ -169,19 +174,20 @@ globalThis.StarportHistoryMemory = (() => {
       if (popup) return;
       ids = [];
       const close = button('关闭');
-      const title = el('h2', { id: 'scan-title', text: t('扫描已导入对话') });
+      const title = el('h2', { id: 'scan-title', text: t('从已导入对话提炼记忆') });
+      const lead = el('p', { class: 'muted scan-lead', text: t('只把你说过的话交给提炼模型，结果先进入候选记忆，审核后才生效。已提炼过的内容会自动跳过，可能消耗额度。') });
       const scope = el('div', { class: 'scan-scope', text: t('正在读取…') });
       const settings = el('div', { class: 'scan-settings' });
       const count = el('span', { class: 'muted' });
       const error = el('div', { class: 'error-note', role: 'alert', hidden: true });
-      submit = button('开始扫描', 'primary-button');
+      submit = button('开始提炼', 'primary-button');
       submit.id = 'history-scan-start';
       scanFields = el('fieldset', { class: 'scan-area' }, [scope, settings]);
       const sheet = popup = el('dialog', {
         id: 'history-scan-dialog', class: 'history-dialog sp-dialog sp-dialog-standard', 'aria-labelledby': 'scan-title'
       }, [
         el('div', { class: 'dialog-heading' }, [title]),
-        el('div', { class: 'history-body' }, [scanFields, error]),
+        el('div', { class: 'history-body' }, [lead, scanFields, error]),
         progress,
         el('div', { class: 'dialog-footer' }, [count, close, submit])
       ]);
@@ -204,7 +210,7 @@ globalThis.StarportHistoryMemory = (() => {
         if (!sheet.open) return;
         if (!items.length) { scope.textContent = t('还没有已导入的对话'); return; }
         scope.replaceChildren(scopePicker(items, sources, choose));
-        const scanPicker = modelFields(settings);
+        const scanPicker = modelFields(settings, { note: false });
         submit.onclick = async () => {
           error.hidden = true;
           try { await start(ids, scanPicker.value()); }

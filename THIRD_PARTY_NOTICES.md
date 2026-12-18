@@ -59,3 +59,7 @@ All 117 OGG files are StarPort NumPy synthesis and licensed under MIT. The [per-
 ## 6. External Harness Runtimes & Trademarks
 
 All third-party AI CLIs, desktop apps, SDKs, models, and subscription services (including Codex, Claude Code, Antigravity, DeepSeek, Ollama, Gemini, Qwen, Kimi, GLM, MiniMax, Hunyuan, and Grok) remain separate software/services governed by their respective providers' terms. StarPort runs locally against tools installed and signed in by the user, does not redistribute provider credentials, and is not affiliated with or endorsed by any AI vendor.
+
+## 7. Optional Windows computer control
+
+The Computer Use plugin downloads [Cua Driver 0.76.7 for Windows x64](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.7) on request. The driver is distributed separately. StarPort verifies the download and keeps the upstream license with the driver files.

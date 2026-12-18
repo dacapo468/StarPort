@@ -1,5 +1,7 @@
 import { retryWindow, retryTimeoutMessage } from './retry-window.mjs';
 import { randomUUID } from 'node:crypto';
+import {computerAuthorizationError,computerCapabilities,computerModelMatches} from '../computer-use/capabilities.mjs';
+import {computerToolIdentity,exactComputerToolIdentity,computerApprovalTarget,redactNativeTool,COMPUTER_APPROVAL_TIMEOUT} from '../redacted-mcp.mjs';
 import { CALL_TOOLS } from '../context-tools.mjs';
 import { companionWaitFollowUp } from '../companion-limits.mjs';
 import { loadClaudeSdk } from '../claude-sdk.mjs';
@@ -88,7 +90,7 @@ const thinkingServer=({createSdkMcpServer,tool})=>createSdkMcpServer({name:'star
     async()=>({content:[{type:'text',text:'Checkpoint recorded. Continue your reasoning from here.'}]}),
     {annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}})]});
 
-export async function runClaude({runtime,options,session,initialContext,prompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl,knowledgeDirs=[],roomDirs=[],makeQuery,sdkOptions={},requireCompanionTools=false,backgroundSettleMs=30000,backgroundBashWaitMs=60*60_000,retryTimeoutMs}) {
+export async function runClaude({runtime,options,session,initialContext,prompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl,knowledgeDirs=[],roomDirs=[],makeQuery,sdkOptions={},requireCompanionTools=false,backgroundSettleMs=30000,backgroundBashWaitMs=60*60_000,retryTimeoutMs,turnMcp,authorizedModel}) {
   let stream,child,finishInput,wakeInput,externalCleanup,externalTools,canceled=false,accepting=true,failure='';
   const queued=[],inFlight=new Map();
   const abortController=new AbortController(),pending=new Map();
@@ -98,7 +100,23 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     abortController.abort();
     stream?.close();
   },retryTimeoutMs);
-  const state={model:initialContext?.model,windowTokens:initialContext&&Object.hasOwn(initialContext,'modelWindowTokens')?initialContext.modelWindowTokens:initialContext?.windowTokens};
+  const isolated=!!turnMcp?.approve;
+  if(isolated&&!computerCapabilities.claude.modes.includes(options.permissionMode??'default'))throw new Error('当前 Claude 权限模式不支持电脑操作。');
+  let releaseMount,releasePrompt;
+  const mountReady=isolated?new Promise(resolve=>releaseMount=resolve):null;
+  const promptReady=isolated?new Promise(resolve=>releasePrompt=resolve):null;
+  const probeId=isolated?randomUUID():null;
+  const probeText=isolated?'StarPort local model check '+probeId:null;
+  let probeBlocked=false,probeFinished=false,probeTimer,probeFailure,modelConfirmed=false;
+  let computerInputSent=false,computerInputDelivered=false;
+  function invalidModel(){
+    turnMcp.close?.('revoke');
+    const error=computerAuthorizationError('Claude 实际模型已变更或无法确认');
+    error.beforeLaunch=!computerInputSent;
+    return error;
+  }
+  const delegateTools=['Agent','Task','TaskOutput','TaskStop','Skill','Monitor','SendMessage','TeamCreate','TeamDelete','CronCreate','ScheduleWakeup','Workflow'];
+  const state={computerTurn:isolated,model:initialContext?.model,windowTokens:initialContext&&Object.hasOwn(initialContext,'modelWindowTokens')?initialContext.modelWindowTokens:initialContext?.windowTokens};
   const initialId=randomUUID();
   let initialPending=true,modelActivity=false,previousTaskNotice=false,unrelatedResults=0;
   // Keep task membership separate from the tool call metadata. The snapshot
@@ -113,6 +131,14 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   };
   const content=userContent(prompt,images);
   async function* input(){
+    if(isolated){
+      if(!await mountReady)return;
+      // The pinned CLI emits system:init only after processing an input. Its
+      // local hook blocks this marker while the real prompt stays in StarPort.
+      yield {type:'user',uuid:probeId,message:{role:'user',content:probeText},parent_tool_use_id:null,session_id:session||''};
+      if(!await promptReady)return;
+      computerInputSent=true;
+    }
     yield {type:'user',uuid:initialId,message:{role:'user',content},parent_tool_use_id:null,session_id:session||''};
     while(accepting&&!canceled){
       if(!queued.length){await Promise.race([new Promise(resolve=>wakeInput=resolve),inputDone]);wakeInput=null;}
@@ -201,6 +227,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
   function resolveRequest(id,result){
     const request=pending.get(id);if(!request)return;
     pending.delete(id);request.signal?.removeEventListener('abort',request.abort);
+    clearTimeout(request.timer);
     request.resolve(result);emit({type:'approval-resolved',id});
   }
   // The plan-mode CLI can ask again for an SDK MCP tool despite allowedTools.
@@ -212,24 +239,31 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     const id=randomUUID(),toolUseID=metadata.toolUseID;
     const deny=message=>({behavior:'deny',message,toolUseID,decisionClassification:'user_reject'});
     if(canceled||metadata.signal?.aborted){resolve(deny('用户已停止本次执行。'));return;}
+    const identity=computerToolIdentity({name:toolName,rawInput:toolInput});
+    const exact=exactComputerToolIdentity({name:toolName,rawInput:toolInput},'claude');
+    const computer=computerApprovalTarget(exact,turnMcp,!!(metadata.agentID||metadata.agentId||metadata.parentToolUseID));
+    if(identity&&(!computer||!computerInputDelivered)){resolve(deny('电脑操作工具未获本轮授权。'));return;}
+    if(computer?.readOnly){resolve({behavior:'allow',updatedInput:toolInput,toolUseID});return;}
     // Read-only and touches nothing; asking would stall the reasoning it protects.
     if(toolName===CHECKPOINT_TOOL||delegatedTools.has(toolName)){resolve({behavior:'allow',updatedInput:toolInput,toolUseID});return;}
     const questions=toolName==='AskUserQuestion'?(toolInput.questions||[]).map((q,index)=>({...q,id:String(index)})):null;
-    const request={id,resolve,input:toolInput,questions,toolUseID,signal:metadata.signal,deny};
+    const request={id,resolve,input:toolInput,questions,toolUseID,signal:metadata.signal,deny,computer,identity};
     request.abort=()=>resolveRequest(id,deny('该权限请求已由原工具取消。'));
     pending.set(id,request);metadata.signal?.addEventListener('abort',request.abort,{once:true});
-    emit({type:'tool',id:toolUseID||id,name:toolName,status:'pending',input:toolInput,nativeType:'tool_use',scope:metadata.agentID});
-    emit({type:'approval',request:{id,provider:'claude',kind:questions?'question':'permission',unattendedFallback:true,method:'canUseTool',params:{toolName,input:toolInput,toolUseID,
-      questions,title:metadata.title,description:metadata.description,reason:metadata.decisionReason,blockedPath:metadata.blockedPath,defaultToNo:metadata.defaultToNo,scope:metadata.agentID}}});
+    if(computer)request.timer=setTimeout(request.abort,COMPUTER_APPROVAL_TIMEOUT).unref();
+    emit(redactNativeTool({type:'tool',id:toolUseID||id,name:toolName,status:'pending',input:toolInput,nativeType:'tool_use',scope:metadata.agentID},state.redactedTools??=new Map()));
+    const params=computer?{toolName:computer.name,application:computer.application,defaultToNo:true}:{toolName,input:toolInput,toolUseID,
+      questions,title:metadata.title,description:metadata.description,reason:metadata.decisionReason,blockedPath:metadata.blockedPath,defaultToNo:metadata.defaultToNo,scope:metadata.agentID};
+    emit({type:'approval',request:{id,provider:'claude',kind:questions?'question':'permission',unattendedFallback:true,method:'canUseTool',params}});
   });
   const stop=async()=>{
     if(canceled)return;
     canceled=true;accepting=false;
     for(const [id,request] of pending)resolveRequest(id,request.deny('用户已停止本次执行。'));
-    finishInput();abortController.abort();stream?.close();if(child)await stopProcess(child);
+    releaseMount?.(false);releasePrompt?.(false);finishInput();abortController.abort();stream?.close();if(child)await stopProcess(child);
   };
-  setControl({stop,inputMode:'steer',canSend:()=>accepting&&!canceled,steer:async(text,{id,images=[]})=>{
-    if(!accepting||canceled)throw new Error('当前任务已结束；输入已保留，请重新发送。');
+  setControl({stop,inputMode:isolated?'queue':'steer',canSend:()=>!isolated&&accepting&&!canceled,steer:async(text,{id,images=[]})=>{
+    if(isolated||!accepting||canceled)throw new Error('当前任务已结束；输入已保留，请重新发送。');
     const item={id,text,content:userContent(text,images),delivered:false};inFlight.set(id,item);queued.push(item);wakeInput?.();watch();return {delivery:'queued'};
   },answer:async(id,answer)=>{
     const request=pending.get(String(id));if(!request)throw new Error('该请求已失效');
@@ -238,6 +272,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       emit({type:'tool',id:request.toolUseID||id,status:'denied'});
       resolveRequest(id,request.deny('用户在星港中拒绝了这次操作。'));return;
     }
+    if(request.computer&&!request.computer.approve(request.signal)){resolveRequest(id,request.deny('本轮电脑操作授权已失效。'));return;}
     let updatedInput=request.input;
     if(request.questions&&answer.decision==='skip'){
       updatedInput={...request.input,answers:{},response:'用户跳过了这些问题，没有选择任何选项。请根据已有信息继续；涉及必须确认的操作时不要把跳过视为授权。'};
@@ -269,6 +304,20 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     externalTools=externalToolServers({sdk,runtime,cwd,signal:abortController.signal,canUseTool,emit});
     const hostServers={...sdkOptions.mcpServers,...contextMcp?{starport_context:contextMcp}:{},...externalTools.servers,starport_thinking:thinkingServer(sdk)};
     const hostAllowed=[...(sdkOptions.allowedTools||[]),...contextMcp?contextTools.definitions.map(def=>'mcp__starport_context__'+def.name):[],...externalTools.allowed,CHECKPOINT_TOOL];
+    const denyTools=[...sdkOptions.disallowedTools||[],...knowledgeDirs.map(editDenyRule),...isolated?delegateTools:[]];
+    const modelProbeHook=async({prompt})=>{
+      if(prompt!==probeText&&modelConfirmed&&computerInputSent)return {};
+      if(prompt===probeText)probeBlocked=true;
+      return {decision:'block',reason:'StarPort local model check'};
+    };
+    const computerHook=async({tool_name,tool_input,agent_id,agent_type})=>{
+      const identity=computerToolIdentity({name:tool_name,rawInput:tool_input});
+      const child=!!(agent_id||agent_type);
+      if(delegateTools.includes(tool_name)||tool_input?.run_in_background||
+         identity&&(!computerInputDelivered||!computerApprovalTarget(exactComputerToolIdentity({name:tool_name,rawInput:tool_input},'claude'),turnMcp,child)))
+        return {hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:'本轮电脑操作仅限主对话。'}};
+      return {};
+    };
     stream=makeQuery({prompt:input(),options:{pathToClaudeCodeExecutable:runtime.command,cwd,abortController,
       settingSources:['user','project','local'],systemPrompt:{type:'preset',preset:'claude_code',append:LONG_REASONING_PROMPT},env:childEnvironment(),
       includePartialMessages:true,forwardSubagentText:true,permissionMode:options.permissionMode,permissionPrompts:'host',canUseTool,
@@ -278,14 +327,79 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       ...(typeof options.fastMode==='boolean'?{settings:{...sdkOptions.settings,fastMode:options.fastMode}}:{}),
       extraArgs:{...(!session&&options.worktree?{worktree:null}:{}),...sdkOptions.extraArgs,'replay-user-messages':null},
       mcpServers:hostServers,allowedTools:hostAllowed,
+      ...isolated?{
+        strictMcpConfig:true,hooks:{...sdkOptions.hooks,
+          UserPromptSubmit:[{hooks:[modelProbeHook]},...sdkOptions.hooks?.UserPromptSubmit||[]],
+          PreToolUse:[{hooks:[computerHook]},...sdkOptions.hooks?.PreToolUse||[]]},
+      }:{},
       // Room co-working folders are readable & writable; knowledge folders remain read-only (edits denied).
       ...(roomDirs.length||knowledgeDirs.length)?{additionalDirectories:[...sdkOptions.additionalDirectories||[],...roomDirs,...knowledgeDirs]}:{},
-      ...knowledgeDirs.length?{disallowedTools:[...sdkOptions.disallowedTools||[],...knowledgeDirs.map(editDenyRule)]}:{},
+      ...denyTools.length?{disallowedTools:denyTools}:{},
       spawnClaudeCodeProcess:({args,cwd,env,signal})=>(child=sdkOptions.spawnClaudeCodeProcess?sdkOptions.spawnClaudeCodeProcess({args,cwd,env,signal}):startProcess(runtime.command,[...(runtime.prefixArgs||[]),...args],{cwd,env,signal}))}});
+    async function mountComputer(){
+      const {name,url,headers}=turnMcp.http;
+      let timeout;
+      try{
+        const [mounted,servers]=await Promise.race([
+          (async()=>{
+            const result=await stream.setMcpServers({...hostServers,[name]:{type:'http',url,headers:Object.fromEntries(headers.map(({name,value})=>[name,value]))}});
+            return [result,await stream.mcpServerStatus()];
+          })(),
+          new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('电脑操作工具挂载超时。')),15000);timeout.unref();}),
+        ]);
+        if(!mounted?.added?.includes(name)||Object.keys(mounted.errors||{}).length||
+           !servers.some(server=>server.name===name&&server.status==='connected')||canceled)
+          throw new Error('电脑操作工具挂载未获确认。');
+      }catch{
+        throw Object.assign(new Error('Claude 电脑操作工具未能安全挂载，本轮未发送。'),{beforeLaunch:true});
+      }finally{clearTimeout(timeout);}
+    }
+    if(isolated){
+      await mountComputer();
+      probeTimer=setTimeout(()=>{
+        probeFailure=invalidModel();
+        abortController.abort();stream.close();
+      },15000);
+      probeTimer.unref();
+      releaseMount(true);
+    }
     try{for await(const message of stream){
+      if(isolated&&!message.parent_tool_use_id){
+        const init=message.type==='system'&&message.subtype==='init';
+        const ownsProbe=message.user_message_uuid===probeId||message.user_message_uuids?.includes(probeId);
+        if(init&&(probeFinished||ownsProbe)){
+          if(!computerModelMatches('claude',authorizedModel,message.model))throw invalidModel();
+          if(message.permissionMode!==(options.permissionMode??'default')){
+            turnMcp.close?.('revoke');
+            throw computerAuthorizationError('Claude 实际权限模式与窗口授权不一致');
+          }
+          modelConfirmed=true;
+        }
+        const fallback=message.type==='system'&&message.subtype==='model_refusal_fallback'&&message.scope!=='local';
+        const model=fallback?(message.direction==='revert'?message.original_model:message.fallback_model):
+          message.type==='stream_event'&&message.event?.type==='message_start'?message.event.message?.model:
+          message.type==='assistant'&&!message.error?message.message?.model:undefined;
+        if((fallback||model&&model!=='<synthetic>')&&!computerModelMatches('claude',authorizedModel,model))throw invalidModel();
+        if(!probeFinished){
+          if(message.type==='result'&&ownsProbe){
+            const usage=message.usage;
+            if(!probeBlocked||!modelConfirmed||message.is_error||message.subtype!=='success'||message.num_turns!==0||
+                !usage||['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens'].some(key=>usage[key]!==0))
+              throw invalidModel();
+            clearTimeout(probeTimer);
+            probeFinished=true;
+            releasePrompt(true);
+          }
+          continue;
+        }
+      }
+      if(isolated&&!probeFinished)continue;
       // Native echoes acknowledge delivery; a result identifies which inputs it
       // actually handled. Keep the process alive for a send racing the last result.
-      if(message.type==='user'&&message.isReplay)confirmInput(message.uuid);
+      if(message.type==='user'&&message.isReplay){
+        if(message.uuid===initialId)computerInputDelivered=true;
+        confirmInput(message.uuid);
+      }
       if(isPreviousSessionTaskNotice(message,state))previousTaskNotice=true;
       const result=message.type==='result'&&!message.parent_tool_use_id;
       if(!message.parent_tool_use_id&&(result||['assistant','stream_event'].includes(message.type)||message.type==='system'&&message.subtype==='init'))turnActive=!result;
@@ -317,7 +431,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
       if(zeroWorkResult&&!modelActivity&&!failed)throw new Error('Claude Code 未对本次请求产生回答（零轮次、零用量）。请重试；任务没有被标记为完成。');
       if(!message.parent_tool_use_id&&(message.type==='assistant'||message.type==='stream_event'&&
         ['content_block_start','content_block_delta'].includes(message.event?.type)))modelActivity=true;
-      if(message.type==='system'&&message.subtype==='init'&&message.permissionMode&&message.permissionMode!==options.permissionMode){
+      if(!isolated&&message.type==='system'&&message.subtype==='init'&&message.permissionMode&&message.permissionMode!==options.permissionMode){
         if(options.permissionMode==='auto')throw new Error('Claude Code 未启用自动审核，请检查原工具的账号、模型和权限设置。');
         if(options.permissionMode==='bypassPermissions')throw new Error('Claude Code 未启用跳过权限审批，请检查原工具的权限设置。');
       }
@@ -333,9 +447,10 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
         if(event.type==='error')failure=event.message;else emit(event);
       }
       // Task state is read after parsing so edge events can use its names.
-      trackBackground(message);
+      if(!isolated)trackBackground(message);
       if(state.terminal){
         initialPending=false;
+        if(isolated){computerInputDelivered=false;accepting=false;finishInput();break;}
         // A Bash completion can race a user's guidance turn. Its result can
         // arrive before the native notification gets a turn of its own.
         const guidanceBeforeBashReport=waiting&&waitedForBash&&!bashWaitExpired&&
@@ -350,7 +465,7 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
           for(const [id,item]of inFlight)if(item.delivered||id===message.user_message_uuid||item.internal&&item.sent&&modelActivity&&!receiptIds.length){confirmInput(id);inFlight.delete(id);}
         }
         if(!failure&&!inFlight.size&&!holding()&&!guidanceBeforeBashReport&&!canceled){
-          const followUp=companionWaitFollowUp(contextTools,emit);
+          const followUp=isolated?null:companionWaitFollowUp(contextTools,emit);
           if(followUp){
             const item={id:randomUUID(),content:followUp.prompt,internal:true};
             inFlight.set(item.id,item);queued.push(item);wakeInput?.();
@@ -374,14 +489,26 @@ export async function runClaude({runtime,options,session,initialContext,prompt,c
     if(initialPending&&unrelatedResults)throw new Error('Claude Code 只返回了其他轮次的通知，本次请求尚未完成。请重试；星港没有自动重复执行任务。');
     if(!state.terminal&&!waiting)throw new Error('工具未返回完整的结束事件，结果已保留。');
     releaseBackground();
-  }catch(error){if(canceled)error.canceled=true;throw error;}
+  }catch(error){
+    if(probeFailure&&!canceled)throw probeFailure;
+    if(isolated&&!canceled&&error.code==='computer_authorization_changed')throw error;
+    if(isolated)throw Object.assign(new Error(canceled?'已停止':error.beforeLaunch?'Claude 电脑操作工具未能安全挂载，本轮未发送。':'Claude 电脑操作轮次未正常结束。'),
+      {canceled,beforeLaunch:error.beforeLaunch===true});
+    if(canceled)error.canceled=true;throw error;
+  }
   finally{
     retry.clear();
     clearTimeout(settleTimer);
     clearTimeout(bashWaitTimer);
+    clearTimeout(probeTimer);
     abortController.abort();
-    accepting=false;signal?.removeEventListener('abort',stop);finishInput();
+    accepting=false;signal?.removeEventListener('abort',stop);releaseMount?.(false);releasePrompt?.(false);finishInput();
     for(const [id,request] of pending)resolveRequest(id,request.deny('本次执行已结束，权限请求失效。'));
-    try{stream?.close();if(child)await stopProcess(child);await externalTools?.settled();}finally{await externalCleanup?.();}
+    try{
+      try{stream?.close();if(child)await stopProcess(child);await externalTools?.settled();}finally{await externalCleanup?.();}
+    }catch(error){
+      if(isolated)throw Object.assign(new Error(canceled?'已停止':'Claude 电脑操作轮次清理失败。'),{canceled});
+      throw error;
+    }
   }
 }

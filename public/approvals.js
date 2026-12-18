@@ -26,8 +26,9 @@
       card.append(field);fields.push({q,choices,free});
     }else{
       if(params.toolName)card.append(el('strong',{class:'approval-tool',text:params.toolName}));
+      if(params.application)card.append(el('p',{class:'approval-path',text:params.application}));
       const input=params.input??params.command??params.changes??params;
-      card.append(el('pre',{text:typeof input==='string'?input:JSON.stringify(input,null,2)}));
+      if(!params.application)card.append(el('pre',{text:typeof input==='string'?input:JSON.stringify(input,null,2)}));
       if(params.blockedPath||params.cwd)card.append(el('p',{class:'approval-path',text:params.blockedPath||params.cwd}));
     }
     const draft=drafts.get(key);
@@ -59,7 +60,12 @@
         const session=el('button',{class:'secondary-button sp-btn sp-btn-ghost',type:'button',text:t('本次原生会话内允许')});session.onclick=()=>submit('acceptForSession');buttons.append(session);
       }
     }
-    card.onsubmit=event=>{event.preventDefault();submit('accept');};card.append(buttons,status);return card;
+    if(params.defaultToNo&&!question){
+      accept.type='button';
+      accept.onclick=()=>submit('accept');
+      queueMicrotask(()=>{if(card.isConnected&&!card.contains(document.activeElement))deny.focus();});
+    }
+    card.onsubmit=event=>{event.preventDefault();if(!params.defaultToNo||question)submit('accept');};card.append(buttons,status);return card;
   }
   globalThis.StarportApprovals={render,remember};
 })();

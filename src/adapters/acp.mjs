@@ -1,3 +1,7 @@
+import {computerAuthorizationError,computerCapabilities,computerMode,computerModelMatches} from '../computer-use/capabilities.mjs';
+import {antigravityModelSelection} from '../antigravity-model.mjs';
+import {createComputerAgent} from '../computer-use/antigravity-profile.mjs';
+import {antigravityArtifactIdentity,computerResultSummary,computerToolIdentity,exactComputerToolIdentity,computerApprovalTarget,deferredToolName,isDeferredTool,redactNativeTool,COMPUTER_APPROVAL_TIMEOUT} from '../redacted-mcp.mjs';
 import { requireSelectedModel } from '../run-model.mjs';
 import { randomUUID } from 'node:crypto';
 import { childEnvironment, exec, JsonRpc, redact } from '../process.mjs';
@@ -52,6 +56,15 @@ function currentModel(state){
   return configFor(state,'model')?.currentValue||state.models?.currentModelId;
 }
 
+function observeModel(state,payload,required=false){
+  if(!state.verifyModel)return;
+  const configs=payload?.configOptions;
+  const ids=[Array.isArray(configs)?configFor(payload,'model')?.currentValue:undefined,
+    payload?.models?.currentModelId,payload?.currentModelId,payload?.modelId].filter(id=>id!==undefined);
+  if(ids.length||required||configs!==undefined)
+    state.observedModel=typeof ids[0]==='string'&&ids.every(id=>id===ids[0])?ids[0]:null;
+}
+
 export function acpCatalog(state){
   const effort=configFor(state,'effort');
   const thinking=effort?effortChoices(choices(effort).map(row=>({value:row.value,label:row.name,description:row.description})),{defaultLevel:effort.currentValue}):null;
@@ -88,13 +101,16 @@ export function acpLaunchArgs(provider,options={},runtime={}){
   const copilot=provider==='copilot'&&copilotEfforts.includes(options.effort)?['--effort='+options.effort]:[];
   return [...grok,...args[provider],...buddy,...copilot];
 }
-function acpConnection(provider,runtime,cwd,callbacks={},env={},options={},contextMcp=null){
+function acpConnection(provider,runtime,cwd,callbacks={},env={},options={},contextMcp=null,computer=false){
   // CodeBuddy exposes its CLI MCP config in ACP mode. Use the process environment for the turn key.
   const config=provider==='codebuddy'&&contextMcp?['--mcp-config',JSON.stringify({mcpServers:{
     [contextMcp.name]:{type:'stdio',command:contextMcp.stdio.command,args:contextMcp.stdio.args,
       env:Object.fromEntries(contextMcp.stdio.env.map(({name})=>[name,'${'+name+'}']))}
   }}),'--allowedTools',contextMcp.toolNames.map(name=>'mcp__'+contextMcp.name+'__'+name).join(',')]:[];
-  return new JsonRpc(runtime.command,[...(runtime.prefixArgs||[]),...acpLaunchArgs(provider,options,runtime),...config],{cwd,env:{...runtime.env,...env},...callbacks});
+  const limited=computer&&provider==='codebuddy';
+  const limits=limited?['--tools','ToolSearch,DeferExecuteTool','--disallowedTools','Agent,Task,TaskOutput','--subagent-permission-mode','dontAsk']:[];
+  return new JsonRpc(runtime.command,[...(runtime.prefixArgs||[]),...acpLaunchArgs(provider,options,runtime),...config,...limits],
+    {cwd,env:{...runtime.env,...env,...limited?{CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS:'1'}:{}},...callbacks});
 }
 
 async function initialize(rpc){
@@ -132,20 +148,27 @@ async function setConfig(rpc,state,role,value,timeout=15000){
       return rpc.request('session/set_config_option',{...params,value:{value:desired}},timeout);
     });
     if(updated?.configOptions)state.configOptions=updated.configOptions;
+    observeModel(state,updated,role==='model');
     return;
   }
   if(role==='model'&&state.models?.availableModels?.some(row=>row.modelId===value)){
     if(state.models.currentModelId!==value){
       const updated=await rpc.request('session/set_model',{sessionId,modelId:value},timeout);
       if(updated?.configOptions)state.configOptions=updated.configOptions;
-      state.models.currentModelId=value;
+      observeModel(state,updated,true);
+      if(!state.verifyModel)state.models.currentModelId=value;
     }
     return;
   }
   if(role==='permission'&&state.modes?.availableModes){
     const desired=aliases(state.provider,value).find(id=>state.modes.availableModes.some(mode=>mode.id===id));
     if(desired){
-      if(state.modes.currentModeId!==desired)await rpc.request('session/set_mode',{sessionId,modeId:desired},timeout);
+      if(state.modes.currentModeId!==desired){
+        const updated=await rpc.request('session/set_mode',{sessionId,modeId:desired},timeout);
+        state.modes.currentModeId=desired;
+        if(state.verifyModel&&updated?.configOptions)state.configOptions=updated.configOptions;
+        observeModel(state,updated);
+      }
       return;
     }
   }
@@ -282,13 +305,29 @@ function mcodeQuestion(options,toolCall){
     options:[...byLabel.keys()].map(label=>({label}))}]};
 }
 
-export async function runAcp({provider,runtime,options,session,prompt,images=[],cwd,signal,contextTools,contextEnv,contextMcp,unattended,ephemeral,emit,setControl,roomDirs=[],knowledgeDirs=[],startupQueue=[]}){
+export async function runAcp({provider,runtime,runtimeVersion,options,session,prompt,images=[],cwd,signal,contextTools,contextEnv,contextMcp,unattended,ephemeral,emit,setControl,roomDirs=[],knowledgeDirs=[],startupQueue=[],turnMcp,authorizedModel}){
   if(provider==='qoder'||provider==='qodercn')requireSelectedModel(provider,options);
-  const antigravity=provider==='antigravity';
+  const antigravity=provider==='antigravity',isolated=!!turnMcp?.approve;
+  if(isolated&&!computerCapabilities[provider]?.modes?.includes(computerMode(provider,options)))
+    throw new Error('当前 ACP 权限模式不支持电脑操作。');
+  const privateCalls=new Map(),publicCalls=new Set(),opaqueCalls=new Set(),childCalls=new Set(),approvedCalls=new Map();
+  const completeDeferredName=/^(?:mcp__[\w-]+__[\w-]+|(?!mcp__)[A-Za-z][\w-]*)$/;
+  const childMeta=meta=>!!(meta?.['codebuddy.ai/parentToolCallId']||meta?.parentToolCallId||meta?.parentSessionId||meta?.agentId||meta?.subagentId);
+  const childEnvelope=packet=>childMeta(packet)||childMeta(packet?._meta)||childMeta(packet?._meta?.antigravity);
+  let agent;
+  if(isolated&&antigravity){
+    if(!turnMcp.profileDir)throw new Error('星港受限主代理配置目录不可用。');
+    agent=await createComputerAgent(turnMcp.profileDir,'sp-computer-'+randomUUID().replaceAll('-','').slice(0,16));
+  }
+  const launchOptions=antigravity?{...options,additionalDirs:[...roomDirs,...knowledgeDirs,...agent?[agent.directory]:[]],...agent?{agent:agent.name}:{}}:options;
   let active=false,canceled=false,state,resultText='',replacing=false;
   let kimiStatus,stopping,requestedModel=options.model,ready=false,contextUpdate,denied=false,denialFollowUps=0,nativeWork=false;
+  let computerDenied=false,computerResult=false,modelDrift;
+  const verifyModel=isolated&&computerCapabilities[provider]?.path==='acp';
+  const validModel=()=>!verifyModel||computerModelMatches(provider,authorizedModel,state?.observedModel);
+  let confirmingMount=false;
   const earlyContext=new Map();
-  let inputId;
+  let inputId,setupStage='协议初始化';
   const consumeInput=()=>{
     if(!inputId)return;
     const id=inputId;
@@ -296,16 +335,21 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     emit({type:'input-consumed',id});
   };
   const publishContext=update=>emit({type:'context',context:contextSample({usedTokens:update.used,windowTokens:update.size,
-    model:currentModel(state)||requestedModel||null,basis:'acp-usage'})});
+    model:verifyModel?state.observedModel:currentModel(state)||requestedModel||null,basis:'acp-usage'})});
   const emitUsage=value=>{
     const usage=value?.usage??value?._meta?.usage??(antigravity?value?._meta?.antigravity?.usage:null);
     if(usage&&typeof usage==='object'&&!Array.isArray(usage))emit({type:'usage',usage:antigravity?{...usage,scope:'acp-turn'}:usage});
   };
   const approvals=nativeApprovals(provider,emit,unattended);
   const approvalPrefix=provider==='mcode'||antigravity?`acp-${randomUUID()}-`:'acp-';
-  const rpc=acpConnection(provider,runtime,cwd,{onEvent(method,params){
-    if((provider==='mcode'||antigravity)&&method==='$/cancel_request'){
-      if(params?.requestId!=null)queueMicrotask(()=>approvals.expire(approvalPrefix+params.requestId));
+  let rpc;
+  try{rpc=acpConnection(provider,runtime,cwd,{onEvent(method,params){
+    if((isolated||provider==='mcode'||antigravity)&&method==='$/cancel_request'){
+      if(params?.requestId!=null)queueMicrotask(()=>{
+        approvals.expire(approvalPrefix+params.requestId);
+        approvedCalls.get(params.requestId)?.();
+        approvedCalls.delete(params.requestId);
+      });
       return;
     }
     if(method!=='session/update')return;
@@ -321,7 +365,16 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     }
     if(!state||params.sessionId!==state.sessionId)return;
     if(active)consumeInput();
-    if(update.sessionUpdate==='config_option_update')state.configOptions=update.configOptions;
+    if(update.sessionUpdate==='config_option_update'||state.verifyModel&&update.sessionUpdate==='current_model_update'){
+      if(update.sessionUpdate==='config_option_update')state.configOptions=update.configOptions;
+      observeModel(state,update,true);
+      if((confirmingMount||active)&&!modelDrift&&!validModel()){
+        modelDrift=computerAuthorizationError('实际模型已变更或无法确认');
+        modelDrift.beforeLaunch=!active;
+        turnMcp.close('revoke');
+        abort();
+      }
+    }
     if(!active)return;
     emitUsage(update);
     if(['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(update.sessionUpdate))nativeWork=true;
@@ -329,9 +382,33 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
       resultText+=update.content.text;
       emit({type:replacing?'replace':'delta',text:update.content.text});replacing=false;
     }
-    if(update.sessionUpdate==='agent_thought_chunk'&&update.content?.type==='text')emit({type:'activity',item:{id:'acp-thought',kind:'thinking'},delta:update.content.text});
+    // ACP reasoning chunks have no tool id and can repeat a private tool's input or output.
+    if(!isolated&&update.sessionUpdate==='agent_thought_chunk'&&update.content?.type==='text')
+      emit({type:'activity',item:{id:'acp-thought',kind:'thinking'},delta:update.content.text});
     if(['tool_call','tool_call_update'].includes(update.sessionUpdate)&&update.toolCallId){
-      emit({type:'tool',id:update.toolCallId,...update.title?{name:update.title}:{},
+      const id=update.toolCallId;
+      if(childEnvelope(update)||childEnvelope(params))childCalls.add(id);
+      const matched=computerToolIdentity(update)??(antigravity?antigravityArtifactIdentity(update):null);
+      const recorded=privateCalls.get(id);
+      const status=toolStatus[update.status];
+      if(matched||recorded){
+        const identity=matched?.name==='MCP'&&recorded?recorded:matched??recorded;
+        if(isolated&&status==='complete'&&identity.name!=='MCP')computerResult=true;
+        emit(redactNativeTool({type:'tool',id,...identity,status,summary:computerResultSummary(update.rawOutput??update.content)},privateCalls));
+        return;
+      }
+      if(isDeferredTool(update)&&(!publicCalls.has(id)||update.sessionUpdate==='tool_call'))opaqueCalls.add(id);
+      if(opaqueCalls.has(id)){
+        const name=deferredToolName(update);
+        // CodeBuddy sends a pending tool_call snapshot after the argument fragments.
+        if(update.sessionUpdate!=='tool_call'||update.status!=='pending'||typeof name!=='string'||
+           !completeDeferredName.test(name))return;
+        if(isolated&&!contextMcp?.toolNames?.some(tool=>name===`mcp__${contextMcp.name}__${tool}`))return;
+        opaqueCalls.delete(id);
+      }
+      if((isolated||provider==='codebuddy')&&!publicCalls.has(id)&&!update.title)return;
+      if(update.title)publicCalls.add(id);
+      emit({type:'tool',id,...update.title?{name:update.title}:{},
         ...toolStatus[update.status]?{status:toolStatus[update.status]}:{},
         ...update.rawInput!==undefined?{input:update.rawInput}:{},
         ...update.rawOutput!==undefined||update.content!==undefined?{output:summarize(update.rawOutput??update.content)}:{}});
@@ -340,6 +417,38 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     if(request.method!=='session/request_permission')return rpc.respondError(request.id,'星港没有启用此客户端能力');
     const {toolCall={},options=[]}=request.params||{};
     const id=approvalPrefix+request.id;
+    const identity=computerToolIdentity(toolCall);
+    const exact=exactComputerToolIdentity(toolCall,provider);
+    if(identity||privateCalls.has(toolCall.toolCallId)){
+      const selection=(kind)=>options.find(option=>option.kind===kind)?.optionId;
+      const respond=optionId=>{
+        if(!rpc.ended)rpc.respond(request.id,{outcome:optionId?{outcome:'selected',optionId}:{outcome:'cancelled'}});
+      };
+      const reject=()=>respond(selection('reject_once'));
+      const toolId=toolCall.toolCallId||id;
+      if(identity)privateCalls.set(toolId,{server:identity.server,name:identity.name});
+      if(!active||canceled||request.params?.sessionId!==state.sessionId)return reject();
+      const child=childCalls.has(toolId)||childEnvelope(toolCall)||childEnvelope(request.params);
+      const computer=computerApprovalTarget(exact,turnMcp,child);
+      const allow=selection('allow_once');
+      if(!computer||!allow||!validModel())return reject();
+      if(computer.readOnly)return respond(allow);
+      approvals.request({id,toolId,name:computer.name,traceName:identity.name,method:request.method,
+        metadata:{application:computer.application,defaultToNo:true},server:identity.server,timeout:COMPUTER_APPROVAL_TIMEOUT,
+        reply(decision){
+          const revoke=decision==='accept'&&active&&!canceled&&!signal?.aborted&&validModel()?computer.approve(signal):null;
+          if(!revoke){computerDenied=true;reject();return;}
+          approvedCalls.set(request.id,revoke);
+          respond(allow);
+        }});
+      return;
+    }
+    if(provider==='codebuddy'&&(isDeferredTool(toolCall)||opaqueCalls.has(toolCall.toolCallId))){
+      const name=deferredToolName(toolCall);
+      if(typeof name!=='string'||!completeDeferredName.test(name)){
+        return rpc.respond(request.id,{outcome:{outcome:'cancelled'}});
+      }
+    }
     if(provider==='mcode'&&options.some(option=>String(option.optionId).startsWith('questionnaire:'))){
       const reply=optionId=>{
         if(!rpc.ended)rpc.respond(request.id,{outcome:optionId?{outcome:'selected',optionId}:{outcome:'cancelled'}});
@@ -373,7 +482,7 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
       input:toolCall.rawInput??toolCall.content??toolCall.locations,method:request.method,reply,
       reason:typeof review==='string'?review:typeof review?.reason==='string'?review.reason:undefined,
       metadata:review!=null?{autoReview:review}:undefined});
-  }},contextEnv,antigravity?{...options,additionalDirs:[...roomDirs,...knowledgeDirs]}:options,contextMcp);
+  }},contextEnv,launchOptions,contextMcp,isolated);}catch(error){await agent?.close();throw error;}
   const stop=()=>{
     if(stopping)return stopping;
     canceled=true;approvals.cancel();
@@ -382,7 +491,7 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     return stopping;
   };
   const abort=()=>{stop().catch(()=>{});};
-  setControl({stop,...antigravity?{inputMode:'queue',canSend:()=>active&&!canceled,steer(text,{id,images=[]}){
+  setControl({stop,...antigravity&&!isolated?{inputMode:'queue',canSend:()=>active&&!canceled,steer(text,{id,images=[]}){
     if(!active||canceled)throw new Error('Antigravity 当前无法接收新输入');
     startupQueue.push({id,text,images});return {delivery:'queued'};
   }}:{},answer(id,answer){
@@ -394,30 +503,53 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     if(signal?.aborted)await stop();
     if(canceled)throw Object.assign(new Error('已停止'),{canceled:true});
     const init=await initialize(rpc);
+    // CodeBuddy 2.191.2 can omit agentInfo when started with a model flag.
+    // Starport already probed this same executable before launch.
+    const version=init.agentInfo?.version??runtimeVersion;
+    if(isolated&&(!init.agentCapabilities?.mcpCapabilities?.http||version!==computerCapabilities[provider]?.version))
+      throw Object.assign(new Error('当前 CLI 无法安全挂载电脑操作工具。'),{beforeLaunch:true});
     const supportsResume=!!init.agentCapabilities?.sessionCapabilities?.resume;
     const supportsLoad=!!init.agentCapabilities?.loadSession;
     if(session&&!supportsResume&&!supportsLoad)throw new Error('此 CLI 版本不能恢复原生会话。');
     const mcpServer=contextMcp&&provider!=='codebuddy'?(init.agentCapabilities?.mcpCapabilities?.http?contextMcp.http:antigravity?null:contextMcp.stdio):null;
-    const params={...sessionParams(cwd,mcpServer?[mcpServer]:[]),...session?{sessionId:session}:{}};
+    const servers=[...mcpServer?[mcpServer]:[],...isolated?[turnMcp.http]:[]];
+    const params={...sessionParams(cwd,servers),...session?{sessionId:session}:{}};
     const openSession=p=>rpc.request(!session?'session/new':supportsResume?'session/resume':'session/load',p,30000).catch(error=>{
       if(!session||!supportsResume||!supportsLoad||error.rpcCode!==-32601)throw error;
       return rpc.request('session/load',p,30000);
     });
+    setupStage='会话与 MCP 注册';
     const info=await openSession(params).catch(error=>{
-      if(!mcpServer||!/mcp|runtime identity/i.test(error.message))throw error;
+      if(isolated||!mcpServer||!/mcp|runtime identity/i.test(error.message))throw error;
       emit({type:'notice',text:'此 CLI 无法注册星港 MCP，本轮可使用随会话提供的星港工具命令。'});
       return openSession({...params,mcpServers:[]});
     }).catch(error=>{
       if(antigravity&&session&&error.rpcCode===-32002)error.antigravityLegacySession=true;
       throw error;
     });
-    state={...info,sessionId:info?.sessionId||session,provider};
+    setupStage='模型与权限设置';
+    state={...info,sessionId:info?.sessionId||session,provider,verifyModel};
+    observeModel(state,info,true);
     if(!state.sessionId)throw new Error('CLI 没有返回会话 ID。');
     contextUpdate=earlyContext.get(state.sessionId);earlyContext.clear();
     if(requestedModel&&currentModel(state)&&requestedModel!==currentModel(state))contextUpdate=undefined;
-    if(provider!=='codebuddy'||configFor(state,'model')||state.models)await setConfig(rpc,state,'model',requestedModel);
-    const launchEffort=provider==='copilot'&&copilotEfforts.includes(options.effort);
-    if(configFor(state,'effort')||provider!=='codebuddy'&&!launchEffort)await setConfig(rpc,state,'effort',options.effort);
+    let effort=options.effort;
+    if(antigravity&&requestedModel){
+      const selected=antigravityModelSelection(requestedModel,{
+        models:modelRows(state).map(row=>({id:row.value??row.modelId})),
+        efforts:choices(configFor(state,'effort')).map(row=>row.value),
+      });
+      if(authorizedModel!==undefined&&selected.model!==authorizedModel)
+        throw computerAuthorizationError('准备启动的原生模型与窗口授权不一致');
+      requestedModel=selected.model;
+      effort||=selected.effort;
+    }
+    if(provider!=='codebuddy'||configFor(state,'model')||state.models){
+      try{await setConfig(rpc,state,'model',requestedModel);}
+      catch(error){if(verifyModel)throw computerAuthorizationError('无法切换到窗口授权的模型');throw error;}
+    }
+    const launchEffort=provider==='copilot'&&copilotEfforts.includes(effort);
+    if(configFor(state,'effort')||provider!=='codebuddy'&&!launchEffort)await setConfig(rpc,state,'effort',effort);
     if(antigravity){
       const mode=options.sandbox===false&&options.mode==='auto'?'default':options.mode;
       if(mode!=='auto'||configFor(state,'permission')||state.modes?.availableModes?.length)
@@ -425,7 +557,18 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     }
     else if(provider==='mcode')await setMcodePermissions(rpc,state,options.permissionMode);
     else if(provider!=='codebuddy'||configFor(state,'permission')||state.modes)await setConfig(rpc,state,'permission',options.permissionMode);
-    const model=currentModel(state)||requestedModel;
+    if(isolated){
+      if(!validModel())throw computerAuthorizationError('实际模型与窗口授权不一致或无法确认');
+      const actualMode=configFor(state,'permission')?.currentValue??state.modes?.currentModeId;
+      if(!computerCapabilities[provider].modes.includes(actualMode)||!aliases(provider,computerMode(provider,options)).includes(actualMode))
+        throw Object.assign(new Error('原生权限模式未确认，本轮未发送。'),{beforeLaunch:true});
+      confirmingMount=true;
+      if(!await turnMcp.confirmAcpMount?.())
+        throw computerAuthorizationError('ACP 未完成电脑操作工具发现');
+      confirmingMount=false;
+      if(!validModel())throw computerAuthorizationError('实际模型在启动期间变更或无法确认');
+    }
+    const model=state.verifyModel?state.observedModel:currentModel(state)||requestedModel;
     emit({type:'session',id:state.sessionId,model,ephemeral:ephemeral||!supportsLoad&&!supportsResume});
     ready=true;
     if(contextUpdate)publishContext(contextUpdate);
@@ -433,7 +576,9 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     if(images.length&&!init.agentCapabilities?.promptCapabilities?.image)throw new Error('当前 CLI 不支持图片输入。');
     active=true;
     if(antigravity)emit({type:'input-state'});
-    let nextPrompt=prompt,turnImages=images;
+    const toolAddress=agent?`本轮电脑操作的 MCP 服务器名为 ${turnMcp.name}。用 call_mcp_tool 调用这个服务器。computer_inspect 的 Arguments 是空对象。computer_write_text 的 Arguments 只填 token 和 text。computer_click 支持仅传 token，或同时传 snapshot、x、y。\n\n`:
+      isolated&&provider==='codebuddy'?`本轮电脑操作工具使用 mcp__${turnMcp.name}__ 前缀。请通过 ToolSearch 加载该前缀的 computer_inspect、computer_click 或 computer_write_text；历史中的名称和控件 token 在本轮已经失效。\n\n`:'';
+    let nextPrompt=toolAddress+prompt,turnImages=images;
     for(;;){
       denied=false;
       if(provider==='kimi')kimiStatus=observeKimiTurn({sessionId:state.sessionId,env:{...process.env,...runtime.env,...contextEnv},emit});
@@ -441,8 +586,8 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
         ...turnImages.map(image=>({type:'image',data:image.data,mimeType:image.mime}))]},24*60*60*1000);
       const result=await (kimiStatus?kimiStatus.result(request):request);
       emitUsage(result);
-      if(provider==='mcode'||antigravity)approvals.cancel();
-      if(canceled||result?.stopReason==='cancelled')throw Object.assign(new Error('已停止'),{canceled:true});
+      if(isolated||provider==='mcode'||antigravity)approvals.cancel();
+      if(canceled||result?.stopReason==='cancelled'&&!computerDenied)throw Object.assign(new Error('已停止'),{canceled:true});
       if(!result?.stopReason)throw new Error('CLI 未返回完整的结束事件。');
       consumeInput();
       if(provider==='codebuddy'&&result.stopReason==='refusal')throw new Error(codeBuddyRefusal(result));
@@ -463,16 +608,18 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
       if(antigravity&&result.stopReason==='max_tokens'&&unattended)
         throw Object.assign(new Error('Antigravity exceeded the output token limit'),{antigravityResumable:true});
       let next;
-      if(antigravity&&denied&&!resultText.trim()&&result.stopReason==='end_turn'&&denialFollowUps<DENIED_FOLLOW_UPS){
+      if(!isolated&&antigravity&&denied&&!resultText.trim()&&result.stopReason==='end_turn'&&denialFollowUps<DENIED_FOLLOW_UPS){
         denialFollowUps++;
         emit({type:'notice',text:'无人值守工位已拒绝审批请求，正在请 Antigravity 继续。'});
         next={text:DENIED_FOLLOW_UP};
-      }else if(antigravity&&startupQueue.length)next=startupQueue.shift();
-      else if(result.stopReason==='end_turn'){
+      }else if(!isolated&&antigravity&&startupQueue.length)next=startupQueue.shift();
+      else if(!isolated&&result.stopReason==='end_turn'){
         const followUp=companionWaitFollowUp(contextTools,emit);
         if(followUp)next={text:followUp.prompt};
       }
       if(!next){
+        if(!resultText.trim()&&computerDenied)resultText='电脑操作未获批准。';
+        if(!resultText.trim()&&computerResult)resultText='电脑操作已返回，结果见工具记录。';
         if(!resultText.trim())throw new Error(`CLI 未输出文字回复（${result.stopReason}）。`);
         emit({type:'final-answer',text:resultText});
         break;
@@ -482,7 +629,14 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
       if(turnImages.length&&!init.agentCapabilities?.promptCapabilities?.image)throw new Error('当前 CLI 不支持图片输入。');
     }
   }catch(error){
+    if(modelDrift)throw modelDrift;
     if(canceled)throw Object.assign(new Error('已停止',{cause:error}),{canceled:true});
+    if(error.code==='computer_authorization_changed'){
+      turnMcp?.close?.('revoke');
+      throw error;
+    }
+    if(isolated)throw Object.assign(new Error(active?'电脑操作轮次未正常结束。':setupStage+'失败，电脑操作轮次未发送。'),
+      {beforeLaunch:!active});
     if(antigravity){
       const details=[error.message,errorDetails(error.rpcData),rpc.log].filter(Boolean);
       if(!nativeWork&&details.some(temporaryAntigravityStartup)){
@@ -508,6 +662,8 @@ export async function runAcp({provider,runtime,options,session,prompt,images=[],
     throw error;
   }finally{
     kimiStatus?.close();
-    active=false;approvals.cancel();signal?.removeEventListener('abort',abort);await (stopping||rpc.close());
+    active=false;approvals.cancel();for(const revoke of approvedCalls.values())revoke();
+    signal?.removeEventListener('abort',abort);
+    try{await (stopping||rpc.close());}finally{await agent?.close();}
   }
 }

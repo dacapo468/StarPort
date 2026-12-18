@@ -95,7 +95,7 @@ export function contextToolHost({store,chat,messages,isDesk=false,excludeMessage
     if(signal?.aborted||!isActive())throw Error('本次任务已结束');
     // Waiting on a long call is bounded by time, not by the number of checks.
     if(name!=='starport_companion_wait'&&++count>80)throw Error('本次历史与记忆工具调用已达到上限');
-    const def=definitions.find(row=>row.name===name);if(!def||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(key=>!(key in def.inputSchema.properties)))throw Error('星港工具参数无效');
+    const def=definitions.find(row=>row.name===name);if(!def||!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(key=>!Object.hasOwn(def.inputSchema.properties,key)))throw Error('星港工具参数无效');
     const id='context-'+randomUUID();onEvent({type:'tool',id,name,status:'running',input:args});
     try{
       const projectId=chat?.project_id||null;let result;

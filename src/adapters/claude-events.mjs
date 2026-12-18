@@ -1,4 +1,5 @@
 import { claudeContext, contextSample } from '../context.mjs';
+import {computerResultSummary,computerToolIdentity,redactNativeTool} from '../redacted-mcp.mjs';
 import { blockText, nativeStatus } from '../activity.mjs';
 
 export function isPreviousSessionTaskNotice(e,state={}) {
@@ -10,7 +11,14 @@ export function isPreviousSessionTaskNotice(e,state={}) {
 }
 
 export function parseClaudeEvent(e,state={}) {
-  const events=[],emit=(type,data)=>events.push({type,...data});
+  const events=[],known=state.redactedTools??=new Map(),publicTools=state.publicTools??=new Set();
+  const emit=(type,data)=>{
+    if(type!=='tool'){events.push({type,...data});return;}
+    const event={type,...data};
+    const cleaned=redactNativeTool(event,known);
+    if(cleaned===event&&data.name&&data.id)publicTools.add(data.id);
+    events.push(cleaned);
+  };
   const scope=e.parent_tool_use_id||null;
   state.streams??={};const stream=state.streams[scope||'root']??={};
   const activity=(id,kind,fields={},delta)=>emit('activity',{item:{id,kind,scope,...fields},...(delta!==undefined?{delta}:{})});
@@ -32,7 +40,9 @@ export function parseClaudeEvent(e,state={}) {
     if(event.type==='message_start'){stream.id=event.message?.id||e.uuid;stream.blocks={};stream.hasDelta=false;}
     stream.blocks??={};
     if(event.type==='content_block_start'){
-      const block=event.content_block||{};stream.blocks[index]={...block,id:block.id||`${stream.id||e.uuid||'claude'}:${index}:${block.type}`};
+      const block=event.content_block||{};
+      const privateTool=block.type==='tool_use'&&computerToolIdentity({name:block.name});
+      stream.blocks[index]={...(privateTool?{type:block.type,name:block.name}:block),id:block.id||`${stream.id||e.uuid||'claude'}:${index}:${block.type}`};
       const id=stream.blocks[index].id;
       if(block.type==='tool_use')emit('tool',{id,name:block.name,input:block.input,status:'running',nativeType:'tool_use',scope});
       if(block.type==='text')activity(id,'text',{text:block.text||'',status:'running',nativeType:'text'});
@@ -45,7 +55,7 @@ export function parseClaudeEvent(e,state={}) {
         activity(block.id,'text',{status:'running',nativeType:'text'},delta.text||'');
       }
       if(delta.type==='thinking_delta'){block.type='thinking';block.thinking=(block.thinking||'')+(delta.thinking||'');activity(block.id,'thinking',{status:'running',nativeType:'thinking'},delta.thinking||'');}
-      if(delta.type==='input_json_delta'){
+      if(delta.type==='input_json_delta'&&block.type==='tool_use'&&!known.has(block.id)){
         block.json=(block.json||'')+(delta.partial_json||'');
         emit('tool',{id:block.id,status:'running',inputPartial:block.json,scope,nativeType:'tool_use'});
       }
@@ -78,11 +88,15 @@ export function parseClaudeEvent(e,state={}) {
     stream.hasDelta=false;
   }
   if(e.type==='user'&&Array.isArray(e.message?.content))for(const block of e.message.content)if(block.type==='tool_result'){
-    emit('tool',{id:block.tool_use_id,status:block.is_error?'error':'complete',output:blockText(block.content),nativeType:'tool_use',scope});
+    if(known.has(block.tool_use_id))emit('tool',{id:block.tool_use_id,status:block.is_error?'error':'complete',
+      summary:computerResultSummary(block.content),nativeType:'tool_use',scope});
+    else if(publicTools.has(block.tool_use_id)||!state.computerTurn&&!state.historyImport)
+      emit('tool',{id:block.tool_use_id,status:block.is_error?'error':'complete',output:blockText(block.content),nativeType:'tool_use',scope});
   }
   if(e.type==='tool_progress')emit('tool',{id:e.tool_use_id,name:e.tool_name,status:'running',durationMs:e.elapsed_time_seconds*1000,
     scope:scope&&scope!==e.tool_use_id?scope:undefined,nativeType:'tool_use'});
   if(e.type==='system'&&['task_started','task_progress','task_updated','task_notification'].includes(e.subtype)){
+    if(state.computerTurn)return events;
     if(isPreviousSessionTaskNotice(e,state)){
       emit('notice',{text:'上一轮有后台命令未完成。这是旧任务的通知，不表示本次请求已停止；旧命令是否留下结果需查看原日志。'});
       return events;
@@ -107,7 +121,7 @@ export function parseClaudeEvent(e,state={}) {
     if(modelUsage?.contextWindow){state.windowTokens=modelUsage.contextWindow;emit('context',{context:claudeContext(state.requestUsage,state.windowTokens,state.model)});}
     for(const denied of e.permission_denials||[])emit('tool',{id:denied.tool_use_id,name:denied.tool_name,input:denied.tool_input,status:'denied'});
     if(e.permission_denials?.length)emit('notice',{text:`${e.permission_denials.length} 个操作未获权限，未执行。`});
-    if(failed)emit('error',{message:(e.errors||[]).join('\n')||e.result||e.subtype});
+    if(failed)emit('error',{message:state.computerTurn?'Claude 电脑操作轮次未正常结束。':(e.errors||[]).join('\n')||e.result||e.subtype});
   }
   return events;
 }

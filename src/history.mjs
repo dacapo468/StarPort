@@ -189,12 +189,12 @@ export class HistoryImporter {
       return {data:result.data.map(thread=>({...historySummary(thread),importedChatId:this.store.historyImport(provider,thread.id,workbench)?.chat_id||null})),nextCursor:result.nextCursor||null};
     });
   }
-  async read(provider,id,{preview=false}={}){
+  async read(provider,id,{preview=false,managedActivity=false}={}){
     this.validateProvider(provider);this.validateId(id);
     const adapter=this.localAdapter(provider);
     if(adapter){
       const exclude=provider==='claude'?undefined:this.store.nativeSessionIds(provider);
-      if(exclude?.has(id))throw new Error('这段对话已由星港管理');
+      if(exclude?.has(id)&&!(managedActivity&&provider==='antigravity'))throw new Error('这段对话已由星港管理');
       const result=await adapter.read(id,{preview,exclude});
       this.validateProvider(provider);
       if(result.id!==id)throw new Error('历史工具返回了不匹配的对话');
