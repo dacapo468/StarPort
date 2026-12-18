@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -252,7 +252,10 @@ test('an isolated Claude iterator error omits raw native text',async()=>{
 
 test('delayed old CodeBuddy tool fragments stay off every SSE frame and intermediate SQLite rows',{timeout:12000},async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-codebuddy-fragments-'));
-  const runtime={command:process.execPath,prefixArgs:[acpFixture],env:{STARPORT_COMPUTER_ACP_CASE:'stale'}};
+  const sampled=join(root,'checkpoint-sampled');
+  const runtime={command:process.execPath,prefixArgs:[acpFixture],env:{
+    STARPORT_COMPUTER_ACP_CASE:'stale',STARPORT_COMPUTER_ACP_SAMPLED:sampled,
+  }};
   const registry={probe:async()=>({installed:true,loggedIn:true}),models:async()=>({models:[]}),resolve:()=>runtime,record(){}};
   const hub=createHub({port:0,dataDir:root,registry,implementations:{codebuddy:args=>runAcp({...args,
     session:'fixture-session',options:{model:'hy4std',permissionMode:'default'},contextMcp:null})}});
@@ -282,12 +285,15 @@ test('delayed old CodeBuddy tool fragments stay off every SSE frame and intermed
   const done=hub.runner.active.get(chat.id).done;
   await Promise.race([interim,done.then(()=>{throw new Error('No intermediate SSE checkpoint');})]);
   const rows=()=>hub.store.db.prepare('SELECT content,details,status FROM messages WHERE chat_id=?').all(chat.id);
-  for(let attempt=0;attempt<22;attempt++){
+  // SSE can arrive almost a second before the batched SQLite save. Keep the
+  // fixture at the partial tool name until we have checked the running row.
+  for(let attempt=0;attempt<125&&!interimSeen;attempt++){
     const interimRows=rows();
     assert.doesNotMatch(JSON.stringify(interimRows),/PRIVATE_CANARY|mcp__starport_/);
     if(interimRows.some(row=>row.content.includes('ordinary checkpoint')&&row.status==='running'))interimSeen=true;
-    await delay(40);
+    if(!interimSeen)await delay(40);
   }
+  await writeFile(sampled,'ok');
   assert.ok(interimSeen,'intermediate run data was sampled from disk');
   await done;
   await observed;

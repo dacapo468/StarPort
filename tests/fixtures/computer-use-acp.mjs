@@ -51,7 +51,11 @@ for await(const line of createInterface({input:process.stdin})){
     update({sessionUpdate:'tool_call_update',rawInput:{toolName:'mcp__starport_',params:input.params},_meta:meta});
     if(scenario==='stale'){
       update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ordinary checkpoint'}});
-      await new Promise(resolve=>setTimeout(resolve,1800));
+      const sampled=process.env.STARPORT_COMPUTER_ACP_SAMPLED;
+      if(sampled){
+        for(let attempt=0;attempt<350&&!existsSync(sampled);attempt++)await new Promise(resolve=>setTimeout(resolve,20));
+        assert.ok(existsSync(sampled),'timed out waiting for SQLite checkpoint sampling');
+      }else await new Promise(resolve=>setTimeout(resolve,1800));
     }
     update({sessionUpdate:'tool_call_update',rawInput:input,content:{type:'text',text:'PRIVATE_CANARY'},_meta:meta});
     send({id:1,method:'session/request_permission',params:{sessionId,
