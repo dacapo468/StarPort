@@ -7,6 +7,12 @@ import {REDACTED_MCP_PREFIX} from './redacted-mcp.mjs';
 
 export class TurnMcp {
   #providers=new Map();
+  #selectionObservers=new Set();
+  onSelectionChange(observer){
+    this.#selectionObservers.add(observer);
+    return ()=>this.#selectionObservers.delete(observer);
+  }
+  selectionChanged(chatId){for(const observer of this.#selectionObservers)observer(chatId);}
   add(id,prepare,freeze){
     if(!/^[a-z0-9_-]{1,32}$/.test(id)||this.#providers.has(id)||typeof prepare!=='function')throw Error('轮次工具注册无效');
     this.#providers.set(id,{prepare,freeze});
@@ -29,8 +35,27 @@ export class TurnMcp {
 
 export async function openTurnMcp(id,spec,signal){
   const nonce=randomBytes(10).toString('hex');
-  // agy rejects tool declarations when the combined server and tool name is too long.
-  const name=REDACTED_MCP_PREFIX+(spec.compactName?'':id.replaceAll('-','_')+'_')+nonce;
+  // Keep the full qualified name, including the longest tool suffix, below native limits.
+  const name=REDACTED_MCP_PREFIX+(spec.compactName?nonce.slice(0,16):id.replaceAll('-','_')+'_'+nonce);
+  if(spec.transport==='direct'){
+    signal.throwIfAborted();
+    const lifetime=new AbortController();
+    const close=reason=>{
+      if(lifetime.signal.aborted)return;
+      lifetime.abort();signal.removeEventListener('abort',abort);
+      spec.close?.(signal.aborted?'revoke':reason);
+    };
+    const abort=()=>close('revoke');
+    signal.addEventListener('abort',abort,{once:true});
+    try{
+      spec.bindTransport?.(close);
+      await spec.ready?.();
+      lifetime.signal.throwIfAborted();
+    }catch(error){close('revoke');throw error;}
+    return {name,computer:spec.computer,observation:spec.observation,instructions:spec.instructions,tools:spec.tools,
+      confirmIdentity:spec.confirmIdentity,suspendIdentity:spec.suspendIdentity,close,
+      call(tool,args,guard){return spec.call(tool,args,AbortSignal.any([lifetime.signal,guard]));}};
+  }
   const envKey='STARPORT_TURN_MCP_'+nonce.toUpperCase();
   const token=randomBytes(32).toString('hex');
   const header='Bearer '+token;
@@ -65,7 +90,7 @@ export async function openTurnMcp(id,spec,signal){
     const controller=new AbortController();
     controllers.add(controller);
     const aborted=()=>controller.abort();
-    const timeout=setTimeout(()=>{aborted();fail(504);},12000);
+    const timeout=setTimeout(()=>{aborted();fail(504);},spec.requestTimeoutMs??12000);
     res.once('close',aborted);
     let mcp;
     try{
@@ -137,9 +162,10 @@ export async function openTurnMcp(id,spec,signal){
     confirmed=true;
     return true;
   }
-  const transport=spec.hostApproval?{
+  const transport=spec.transport==='headers'?{
     http:{name,type:'http',url,headers:[{name:'Authorization',value:header}]},
-    approve:spec.approve,profileDir:spec.profileDir,confirmAcpMount,
+    profileDir:spec.profileDir,confirmAcpMount,
   }:{envKey,env:{[envKey]:token}};
-  return {name,url,...transport,instructions:spec.instructions,approval:spec.approval,close};
+  return {name,url,...transport,instructions:spec.instructions,computer:spec.computer,requestTimeoutMs:spec.requestTimeoutMs,
+    confirmIdentity:spec.confirmIdentity,suspendIdentity:spec.suspendIdentity,compatibility:spec.compatibility,observation:spec.observation,close};
 }

@@ -21,7 +21,8 @@
     }
     return {page,chatId,workspace:current?.chat?.workspace||current?.workspace||null,provider:target?.provider??current?.chat?.provider??null,
       companionId:target?.companion?.id??(target&&Object.hasOwn(target,'companion')?null:undefined),gearId:target?.companion?.gearId,
-      model:target?.options?.model,permissionMode:target?.options?.permissionMode,mode:target?.options?.mode,sandbox:target?.options?.sandbox};
+      model:target?.options?.model,permissionMode:target?.options?.permissionMode,mode:target?.options?.mode,sandbox:target?.options?.sandbox,
+      allowAll:target?.options?.allowAll};
   }
 
   function invoke(fn) {

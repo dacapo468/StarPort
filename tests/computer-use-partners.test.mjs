@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -8,50 +8,312 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {runClaude} from '../src/adapters/claude.mjs';
 import {runAcp} from '../src/adapters/acp.mjs';
 import {createHub} from '../src/server.mjs';
+import {Runner} from '../src/runner.mjs';
 import {parseClaudeEvent} from '../src/adapters/claude-events.mjs';
 import {convertClaudeMessages} from '../src/claude-history.mjs';
 import {convertAntigravityTranscript} from '../src/antigravity-history.mjs';
 import {recoverActivity} from '../src/activity-history.mjs';
-import {computerSupport} from '../src/computer-use/capabilities.mjs';
-import {computerApprovalTarget,computerToolIdentity,exactComputerToolIdentity} from '../src/redacted-mcp.mjs';
+import {COMPUTER_READ_ONLY_UNSUPPORTED,computerApproval,computerCapability,computerSupport,computerVersionStatus} from '../src/computer-use/capabilities.mjs';
+import {isAuthorizedComputerTool,computerToolIdentity,exactComputerToolIdentity} from '../src/redacted-mcp.mjs';
 import {openTurnMcp} from '../src/turn-mcp.mjs';
 
 const name='starport_redacted_computer_use_0123456789ab';
 const toolName='mcp__'+name+'__computer_write_text';
 const privateInput={token:'fixture',text:'PRIVATE_CANARY'};
-const choices={application:'notepad',actions:{computer_write_text:'向空白正文写入文字'}};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const acpFixture=fileURLToPath(new URL('./fixtures/computer-use-acp.mjs',import.meta.url));
 const claudeModel='claude-opus-5-5';
 const claudeProbeResult=uuid=>({type:'result',subtype:'success',user_message_uuid:uuid,num_turns:0,
   usage:{input_tokens:0,output_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}});
 
-test('capabilities pin verified versions, ACP path, partner and effective permission mode',()=>{
+test('descriptors select verified releases, ACP path, partner and effective permission mode',()=>{
   for(const provider of ['kimi','qoder','qodercn','deepseek','custom-acp-agent'])assert.equal(computerSupport({provider}).supported,false);
   assert.equal(computerSupport({provider:'codex',options:{permissionMode:'full-access'}}).supported,true);
   assert.equal(computerSupport({provider:'claude',version:'2.1.337 (Claude Code)',options:{permissionMode:'acceptEdits'}}).supported,true);
-  assert.equal(computerSupport({provider:'claude',version:'2.1.337',options:{permissionMode:'auto'}}).supported,false);
-  assert.match(computerSupport({provider:'claude',version:'2.1.338'}).reason,/Claude Code 为 2\.1\.338.*2\.1\.337/);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.337',options:{permissionMode:'auto'}}).supported,true);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.337',options:{permissionMode:'bypassPermissions'}}).supported,true);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.337',options:{permissionMode:'dontAsk'}}).supported,false);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.338'}).compatibility,'pending');
+  assert.match(computerSupport({provider:'claude',version:'3.0.0'}).reason,/更新适配器/);
   assert.equal(computerSupport({provider:'antigravity',version:'1.6.0',nativeAcp:false}).supported,false);
-  assert.equal(computerSupport({provider:'antigravity',version:'1.6.0',nativeAcp:true,options:{permissionMode:'allow-all'}}).supported,false);
+  assert.equal(computerSupport({provider:'antigravity',version:'1.6.0',nativeAcp:true,options:{permissionMode:'allow-all'}}).supported,true);
+  assert.equal(computerSupport({provider:'antigravity',version:'1.6.0',nativeAcp:true,options:{permissionMode:'allow-all',mode:'plan'}}).supported,false);
   assert.equal(computerSupport({provider:'antigravity',version:'1.6.0',nativeAcp:true,options:{permissionMode:'configured',mode:'auto'}}).supported,true);
-  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',options:{permissionMode:'plan',model:'hy4std'}}).supported,true);
-  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',options:{permissionMode:'bypassPermissions'}}).supported,false);
+  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',options:{permissionMode:'acceptEdits',model:'hy4std'}}).supported,true);
+  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.3',options:{permissionMode:'acceptEdits',model:'hy4std'}}).probeRequired,true);
+  // One rule: a mode that can write files may use the computer; a mode that cannot, may not.
+  for(const [provider,options,version,nativeAcp] of [['codebuddy',{permissionMode:'plan',model:'hy4std'},'2.191.2'],
+    ['claude',{permissionMode:'plan'},'2.1.337'],['antigravity',{permissionMode:'allow-all',mode:'plan'},'1.6.0',true],
+    ['codex',{permissionMode:'ask',sandbox:'read-only'}],['codex',{}],['codex',{sandbox:'read-only'}]])
+    assert.equal(computerSupport({provider,version,nativeAcp,options}).reason,COMPUTER_READ_ONLY_UNSUPPORTED,provider+' '+JSON.stringify(options));
+  // Codex plan mode plans first and then works, so it keeps computer use.
+  assert.equal(computerSupport({provider:'codex',options:{permissionMode:'ask',sandbox:'workspace-write',mode:'plan'}}).supported,true);
+  assert.equal(computerSupport({provider:'codex',options:{permissionMode:'auto-review',mode:'plan'}}).supported,true);
+  assert.equal(computerSupport({provider:'codex',options:{permissionMode:'full-access',mode:'goal'}}).supported,false);
+  // Ollama has no file or shell tools in StarPort.
+  assert.match(computerSupport({provider:'ollama',version:'0.40.24',options:{}}).reason,/不能修改文件/);
+  for(const provider of ['qoder','qwen','copilot','zcode','mcode','opencode'])
+    assert.match(computerSupport({provider,version:computerCapability(provider).pendingVersions[0],options:{}}).reason,/未经实测/,provider);
+  assert.equal(computerSupport({provider:'qodercn',version:'1.1.107',options:{permissionMode:'default',model:'qmodel_latest'}}).supported,true);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.337-canary'}).supported,false);
+  assert.equal(computerSupport({provider:'claude',version:'2.1.338'}).supported,false);
+  assert.equal(computerSupport({provider:'antigravity',version:'1.6.1',nativeAcp:true}).compatibility,'pending');
+  assert.equal(computerSupport({provider:'codex',options:{permissionMode:'ask',sandbox:'workspace-write'}}).compatibility,'native');
+  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',options:{permissionMode:'bypassPermissions'}}).supported,true);
+  assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',options:{permissionMode:'dontAsk'}}).supported,false);
+  // Approval follows the user's mode: the ask family keeps cards, auto-approving modes skip them.
+  for(const [provider,options,approval] of [['codex',{permissionMode:'ask'},'ask'],['codex',{permissionMode:'full-access'},'auto'],
+    ['codex',{permissionMode:'auto-review'},'auto'],['claude',{permissionMode:'default'},'ask'],['claude',{permissionMode:'acceptEdits'},'ask'],
+    ['claude',{permissionMode:'auto'},'auto'],['claude',{permissionMode:'bypassPermissions'},'auto'],
+    ['antigravity',{permissionMode:'configured',mode:'auto'},'ask'],['antigravity',{permissionMode:'allow-all',mode:'auto'},'auto'],
+    ['codebuddy',{permissionMode:'acceptEdits'},'ask'],['codebuddy',{permissionMode:'bypassPermissions'},'auto']])
+    assert.equal(computerApproval(provider,options),approval,provider+' '+JSON.stringify(options));
   assert.equal(computerSupport({provider:'codebuddy',version:'2.191.2',companionId:'default_deepseek',options:{model:'deepseek-v4.1-flash'}}).supported,false);
+});
+
+test('new ACP profiles require behavior evidence and map permissions explicitly',()=>{
+  assert.equal(computerVersionStatus({path:'acp'},'0.29.1'),'unavailable');
+  assert.equal(computerVersionStatus({path:'acp',verifiedVersions:['0.29.1']},'0.29.2'),'candidate');
+  assert.equal(computerVersionStatus({path:'acp',verifiedVersions:['0.29.1']},'0.30.0'),'unavailable');
+  assert.equal(computerVersionStatus({path:'acp',verifiedVersions:['0.29.1']},'0.29.2-rc.1'),'unavailable');
+  assert.equal(computerVersionStatus({path:'acp',verifiedVersions:['0.29.2-rc.1']},'0.29.2-rc.1'),'verified');
+  assert.equal(computerVersionStatus({path:'acp',verifiedVersions:['0.29.2-rc.1']},'0.29.2'),'unavailable');
+  for(const [provider,version,ask,auto,denied] of [
+    ['qwen','0.29.1',['default','auto-edit'],['auto','yolo'],['plan']],
+    ['qodercn','1.1.107',['default','acceptEdits'],['auto','bypassPermissions'],['dontAsk','plan']],
+    ['grok','grok 1.0.92 (b06756fd6256)',['default','acceptEdits'],[],['auto','bypassPermissions','plan']],
+    ['opencode','opencode v2.4.5',['default','build'],[],['auto','plan']],
+  ]){
+    const descriptor=computerCapability(provider);
+    assert.ok(Array.isArray(descriptor.verifiedVersions));
+    const capability={...descriptor,verifiedVersions:[version.replace(/^(?:grok |opencode v)/,'').split(' ')[0]]};
+    for(const permissionMode of [...ask,...auto]){
+      const options={permissionMode};
+      assert.equal(computerSupport({provider,capability,version,options}).supported,true);
+      assert.equal(computerApproval(provider,options,capability),auto.includes(permissionMode)?'auto':'ask');
+    }
+    for(const permissionMode of denied)
+      assert.equal(computerSupport({provider,capability,version,options:{permissionMode}}).supported,false);
+  }
+  assert.match(computerSupport({provider:'qoder',version:'1.1.107',loggedIn:false}).reason,/qoder login/);
+  assert.equal(computerSupport({provider:'qoder',version:'1.1.107'}).compatibility,'pending');
+  assert.equal(computerSupport({provider:'qodercn',version:'1.1.107'}).compatibility,'verified');
+  assert.equal(computerSupport({provider:'qodercn',version:'1.1.108'}).compatibility,'pending');
+});
+
+test('batch two descriptors keep work modes, approval policy and login status separate',()=>{
+  const uri='https://agentclientprotocol.com/protocol/session-modes#';
+  const copilot={...computerCapability('copilot'),verifiedVersions:['1.0.121']};
+  for(const mode of [uri+'agent',uri+'autopilot'])for(const computerToolPolicy of ['off','on','auto']){
+    const options={permissionMode:mode,computerToolPolicy};
+    assert.equal(computerSupport({provider:'copilot',capability:copilot,version:'GitHub Copilot CLI 1.0.121.',options}).supported,true);
+    assert.equal(computerApproval('copilot',options,copilot),computerToolPolicy==='off'?'ask':'auto');
+  }
+  assert.match(computerSupport({provider:'copilot',capability:copilot,version:'1.0.121',options:{permissionMode:uri+'plan'}}).reason,/权限模式/);
+  assert.deepEqual(copilot.acp.serverToolArgs('fixture'),['--available-tools','fixture-computer_inspect','fixture-computer_click','fixture-computer_write_text']);
+  assert.match(computerSupport({provider:'kimi',version:'0.34.0'}).reason,/子代理能调用电脑工具/);
+  assert.match(computerSupport({provider:'kimi',version:'0.34.0',options:{permissionMode:'default'}}).reason,/子代理能调用电脑工具/);
+  assert.match(computerCapability('kimi').acp.toolAddress('fixture'),/select_tools.*fixture/);
+  assert.match(computerSupport({provider:'mcode',version:'0.8.4',loggedIn:false}).reason,/mcode login/);
+  assert.equal(computerCapability('mcode').acp.toolPolicy.id,'permissionMode');
+  for(const permissionMode of ['default','auto','bypassPermissions'])
+    assert.equal(computerApproval('mcode',{permissionMode}),permissionMode==='default'?'ask':'auto');
+  for(const permissionMode of ['build','guarded','edit','yolo']){
+    assert.equal(computerSupport({provider:'zcode',version:'0.18.0',options:{permissionMode}}).compatibility,'pending');
+    assert.equal(computerApproval('zcode',{permissionMode}),permissionMode==='yolo'?'auto':'ask');
+  }
+  for(const permissionMode of ['plan','auto'])
+    assert.match(computerSupport({provider:'zcode',version:'0.18.0',options:{permissionMode}}).reason,/权限模式/);
+  assert.equal(computerSupport({provider:'acp-fixture',version:'1.2.3'}).compatibility,'pending');
+  assert.match(computerSupport({provider:'acp-fixture',version:'1.2.3',options:{permissionMode:'auto'}}).reason,/权限模式/);
+  assert.equal(computerCapability('ollama').approveInspect,true);
+  assert.equal(computerApproval('ollama',{permissionMode:'yolo'}),'ask');
+  for(const version of ['0.40.24','0.40.25','0.41.0'])
+    assert.deepEqual(computerSupport({provider:'ollama',version}),{supported:false,reason:'Ollama 在星港中不能修改文件，因此不能操作电脑。'});
+  assert.equal(computerSupport({provider:'grok',version:'grok 1.0.92 (b06756fd6256)'}).compatibility,'verified');
+  assert.equal(computerSupport({provider:'grok',version:'1.0.92',options:{permissionMode:'auto'}}).supported,false);
+});
+
+test('Copilot and Grok permission matches require a native server-qualified tool',()=>{
+  const server='starport_redacted_0123456789abcdef',target={server,name:'computer_write_text'};
+  assert.deepEqual(exactComputerToolIdentity({title:server+'-computer_write_text'},'copilot'),target);
+  assert.equal(exactComputerToolIdentity({title:'computer_write_text'},'copilot'),null);
+  const input={variant:'UseTool',tool_name:server+'__computer_write_text',tool_input:privateInput};
+  const meta={'x.ai/tool':{name:'use_tool'}};
+  assert.deepEqual(exactComputerToolIdentity({rawInput:input,_meta:meta},'grok'),{...target,input:privateInput});
+  assert.equal(exactComputerToolIdentity({rawInput:input},'grok'),null);
+  assert.equal(exactComputerToolIdentity({rawInput:{...input,tool_name:'computer_write_text'},_meta:meta},'grok'),null);
+});
+
+test('ACP authorization resolves empty options from native state and honors text-only model metadata',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'starport-acp-defaults-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const log=join(dir,'methods.log'),runtime={command:process.execPath,prefixArgs:[acpFixture],env:{
+    STARPORT_COMPUTER_ACP_CASE:'standard-selection',STARPORT_COMPUTER_ACP_COMPAT_LOG:log,
+  }};
+  const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=> 'fixture-runtime',resolve:()=>runtime},()=>{});
+  const qwen=computerCapability('qwen');
+  runner.computerCapability=()=>({...qwen,verifiedVersions:['1.2.4'],acp:{...qwen.acp,args:['acp'],launchArgs:[]}});
+  const options={model:'',permissionMode:''},probe={version:'1.2.4',runtimeId:'fixture-runtime'};
+  const resolved=(await runner.computerAcpOptions('qwen',probe,options)).options;
+  assert.equal(resolved.model,'fixture-model');
+  assert.equal(resolved.computerNativeModel,'fixture-model');
+  assert.equal(resolved.permissionMode,'auto');
+  assert.equal(resolved.computerNativeMode,'auto');
+  assert.equal(resolved.computerObservation,'controls');
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+});
+
+test('ACP image transport alone leaves unknown models in controls mode',async()=>{
+  const provider='qwen',base=computerCapability(provider),options={model:'fixture-model',permissionMode:'default'};
+  for(const [scenario,visionModels,expected] of [['unknown',undefined,'controls'],['unknown',['fixture-model'],'image'],
+    ['vision',undefined,'image'],['text',['fixture-model'],'controls']]){
+    const runtime={command:process.execPath,prefixArgs:[acpFixture],env:{STARPORT_COMPUTER_ACP_CASE:'standard-selection-'+scenario}};
+    const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=> 'fixture',resolve:()=>runtime},()=>{});
+    runner.computerCapability=()=>({...base,verifiedVersions:['1.2.4'],visionModels,acp:{...base.acp,args:['acp'],launchArgs:[]}});
+    const result=await runner.computerAcpOptions(provider,{version:'1.2.4',runtimeId:'fixture'},options);
+    assert.equal(result.options.computerObservation,expected);
+  }
+});
+
+test('custom ACP can cache a read-only handshake but stays in behavior review',async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),'starport-custom-cua-'));
+  t.after(()=>rm(workspace,{recursive:true,force:true}));
+  const log=join(workspace,'methods.log'),provider='acp-fixture';
+  const runtime={command:process.execPath,prefixArgs:[acpFixture],acpArgs:['acp'],env:{
+    STARPORT_COMPUTER_ACP_CASE:'standard-selection',STARPORT_COMPUTER_ACP_COMPAT_LOG:log,
+  }};
+  let runtimeId='original';
+  const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=>runtimeId,resolve:()=>runtime},()=>{});
+  const options={permissionMode:'default',model:'fixture-model'};
+  const check=()=>runner.computerAcpOptions(provider,{version:'1.2.4',runtimeId},options);
+  await Promise.all([check(),check()]);
+  await check();
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+  runtimeId='updated';
+  await check();
+  options.model='alternate-fixture-model';
+  await check();
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n'.repeat(3));
+  assert.equal(runner.computerRuntimeSupport(provider,{version:'1.2.4',runtimeId},options).supported,false);
+});
+
+test('Copilot resolves an empty tool policy in the selected native work mode',async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),'starport-copilot-cua-'));
+  t.after(()=>rm(workspace,{recursive:true,force:true}));
+  const log=join(workspace,'methods.log'),provider='copilot',runtimeId='copilot-fixture';
+  const runtime={command:process.execPath,prefixArgs:[acpFixture],env:{
+    STARPORT_COMPUTER_ACP_CASE:'copilot-selection',STARPORT_COMPUTER_ACP_COMPAT_LOG:log,
+  }};
+  const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=>runtimeId,resolve:()=>runtime},()=>{});
+  const profile=computerCapability(provider);
+  runner.computerCapability=()=>({...profile,verifiedVersions:['1.0.121']});
+  const probe={runtimeId,version:'1.0.121'};
+  const resolved=(await runner.computerAcpOptions(provider,probe,{permissionMode:'autopilot',allowAll:''})).options;
+  assert.equal(resolved.computerToolPolicy,'on');
+  assert.equal(resolved.computerNativeModel,'auto');
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\nsession/set_config_option\n');
+  const explicit=(await runner.computerAcpOptions(provider,probe,{permissionMode:'autopilot',allowAll:'off'})).options;
+  assert.equal(explicit.computerToolPolicy,'off');
+});
+
+test('computer target detects compatible ACP builds in the background and invalidates the cache on update',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'starport-computer-compat-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const log=join(dir,'rpc.log');
+  const runtime={command:process.execPath,prefixArgs:[acpFixture],
+    env:{STARPORT_COMPUTER_ACP_COMPAT_LOG:log,STARPORT_COMPUTER_ACP_CASE:'compat-clean'}};
+  const chat={provider:'codebuddy',workspace:dir};
+  let fingerprint='first';
+  const registry={resolve:()=>runtime,identity:()=>fingerprint,
+    probe:async()=>({installed:true,version:'2.191.3',runtimeId:fingerprint})};
+  let completed=Promise.withResolvers();
+  const runner=new Runner({chat:()=>chat,setting:(_key,fallback)=>fallback},registry,event=>{
+    if(event==='plugin-event')completed.resolve();
+  });
+  runner.directChatTarget=source=>source;
+  runner.turnOptions=()=>({options:{permissionMode:'default',model:'hy4std'}});
+  const check=()=>runner.computerTarget('test',{});
+  for(const result of await Promise.all([check(),check()]))assert.equal(result.checking,true);
+  await completed.promise;
+  const target=await check();
+  assert.equal(target.supported,true);
+  assert.equal(target.compatibility,'compatible');
+  assert.equal(target.binding.compatibility,'compatible');
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+  fingerprint='updated';
+  runtime.env.STARPORT_COMPUTER_ACP_CASE='bad-protocol';
+  completed=Promise.withResolvers();
+  assert.equal((await check()).checking,true);
+  await completed.promise;
+  const updated=await check();
+  assert.equal(updated.supported,false);
+  assert.match(updated.reason,/ACP 协议或 HTTP MCP 能力不匹配/);
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\ninitialize\n');
+  fingerprint='isolation-changed';
+  runtime.env.STARPORT_COMPUTER_ACP_CASE='bad-isolation';
+  completed=Promise.withResolvers();
+  assert.equal((await check()).checking,true);
+  await completed.promise;
+  assert.match((await check()).reason,/原生隔离回报缺失或冲突/);
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\ninitialize\ninitialize\n');
+  for(const scenario of ['missing-isolation','conflicting-isolation']){
+    fingerprint=scenario;
+    runtime.env.STARPORT_COMPUTER_ACP_CASE=scenario;
+    completed=Promise.withResolvers();
+    assert.equal((await check()).checking,true);
+    await completed.promise;
+    const target=await check();
+    assert.equal(target.supported,false);
+    assert.equal(target.compatibility,'pending');
+    assert.match(target.reason,/原生隔离回报缺失或冲突/);
+  }
+});
+
+test('only interrupted Claude checks can be reset for the same runtime',()=>{
+  const settings=new Map();
+  const store={setting:(key,fallback)=>settings.get(key)??fallback,setSetting:(key,value)=>settings.set(key,value)};
+  const registry={identity:()=> 'runtime'};
+  const provider='claude',probe={runtimeId:'runtime',version:'2.1.337'},options={permissionMode:'default'};
+  let runner=new Runner(store,registry,()=>{});
+  const state=retry=>runner.computerRuntimeSupport(provider,probe,options,null,{retry});
+  const pending=runner.claudeComputerCheck(state().checkKey);
+  assert.equal(pending.begin(),true);
+  assert.equal(state(true).checking,true);
+  assert.throws(()=>pending.begin(),{code:'computer_authorization_changed'});
+  runner=new Runner(store,registry,()=>{});
+  assert.equal(state().retryable,true);
+  const check=runner.claudeComputerCheck(state(true).checkKey);
+  assert.equal(check.begin(),true);
+  check.finish('unknown');
+  assert.equal(state().retryable,true);
+  const repeat=runner.claudeComputerCheck(state(true).checkKey);
+  assert.equal(repeat.begin(),true);
+  repeat.finish('abnormal');
+  assert.equal(state(true).supported,false);
+  assert.equal(state(true).retryable,undefined);
+  assert.match(state(true).reason,/模型用量/);
+  assert.equal(runner.computerRuntimeSupport(provider,{...probe,version:'2.1.339'},options,null).compatibility,'pending');
 });
 
 test('host MCP publishes an HTTP header without an environment entry and supports a compact agy name',async t=>{
   const signal=new AbortController();
-  const server=await openTurnMcp('computer-use',{hostApproval:true,tools:[],approve(){},call(){throw Error('no execution');}},signal.signal);
+  const server=await openTurnMcp('computer-use',{transport:'headers',tools:[],call(){throw Error('no execution');}},signal.signal);
   t.after(()=>signal.abort());
   assert.equal(server.env,undefined);
   assert.equal(server.envKey,undefined);
   const headers=Object.fromEntries(server.http.headers.map(({name,value})=>[name,value]));
   assert.match(headers.Authorization,/^Bearer [a-f0-9]{64}$/);
   assert.equal((await fetch(server.url,{method:'POST'})).status,403);
-  const compact=await openTurnMcp('computer-use',{hostApproval:true,compactName:true,tools:[]},signal.signal);
+  const compact=await openTurnMcp('computer-use',{transport:'headers',compactName:true,tools:[]},signal.signal);
   const qualified='mcp__'+compact.name+'__computer_write_text';
-  assert.equal(qualified.length,64);
+  assert.ok(qualified.length<64);
+  assert.deepEqual(exactComputerToolIdentity({title:'{}',rawInput:privateInput,_meta:{toolName:qualified}},'qwen'),
+    {server:compact.name,name:'computer_write_text',input:privateInput});
+  assert.equal(exactComputerToolIdentity({title:qualified,rawInput:privateInput,_meta:{toolName:'other'}},'qwen'),null);
+  const wrapped={title:'Mcp',_meta:{qoder:{toolName:'mcp_call'}},rawInput:{toolName:qualified,params:privateInput}};
+  assert.deepEqual(exactComputerToolIdentity(wrapped,'qoder'),{server:compact.name,name:'computer_write_text',input:wrapped.rawInput});
+  assert.equal(exactComputerToolIdentity({...wrapped,_meta:{qoder:{toolName:'Agent'}}},'qoder'),null);
   assert.deepEqual(computerToolIdentity({name:qualified,args:privateInput}),{
     server:compact.name,name:'computer_write_text',input:privateInput,
   });
@@ -60,10 +322,27 @@ test('host MCP publishes an HTTP header without an environment entry and support
   assert.equal(exactComputerToolIdentity({rawInput:{ServerName:compact.name,ToolName:'prefix_computer_write_text',Arguments:privateInput}},'antigravity'),null);
 });
 
+test('ACP mount without tools/list revokes the endpoint and never sends a prompt or retries unmounted',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'starport-acp-mount-missing-'));
+  const log=join(cwd,'methods.log'),controller=new AbortController();
+  const mount=await openTurnMcp('computer-use',{transport:'headers',requireAcpDiscovery:true,
+    computer:true,tools:[],call(){assert.fail('Nothing can execute without discovery');}},controller.signal);
+  t.after(async()=>{controller.abort();await rm(cwd,{recursive:true,force:true});});
+  const capability={path:'acp',modes:['default'],verifiedVersions:['1.2.3'],acp:{args:['acp']}};
+  await assert.rejects(runAcp({provider:'fixture-acp',capability,cwd,
+    runtime:{command:process.execPath,prefixArgs:[acpFixture],env:{
+      STARPORT_COMPUTER_ACP_CASE:'standard-mount-missing',STARPORT_COMPUTER_ACP_COMPAT_LOG:log,
+    }},options:{model:'fixture-model',permissionMode:'default'},authorizedModel:'fixture-model',
+    prompt:'must not be sent',turnMcp:mount,signal:controller.signal,emit(){},setControl(){}}),
+  error=>error.code==='computer_authorization_changed'&&error.beforeLaunch&&/工具发现/.test(error.message));
+  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+  assert.equal(await mount.confirmAcpMount(),false);
+});
+
 test('ACP discovery requires both authenticated RPCs and gates calls before confirmation',async t=>{
   const abort=new AbortController();t.after(()=>abort.abort());
   let executed=0;
-  const endpoint=await openTurnMcp('computer-use',{hostApproval:true,requireAcpDiscovery:true,tools:[],call(){executed++;return {content:[]};}},abort.signal);
+  const endpoint=await openTurnMcp('computer-use',{transport:'headers',requireAcpDiscovery:true,tools:[],call(){executed++;return {content:[]};}},abort.signal);
   const headers={...Object.fromEntries(endpoint.http.headers.map(h=>[h.name,h.value])),Accept:'application/json, text/event-stream','Content-Type':'application/json'};
   const rpc=async (method,params)=>await (await fetch(endpoint.url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json();
   const checking=endpoint.confirmAcpMount();
@@ -81,7 +360,7 @@ test('driver readiness precedes endpoint delivery and stop revokes it during sta
   let begin,finish,closed=false;
   const waiting=new Promise(resolve=>begin=resolve);
   const startup=new Promise(resolve=>finish=resolve);
-  const opening=openTurnMcp('computer-use',{hostApproval:true,tools:[],ready(){begin();return startup;},close(){closed=true;}},abort.signal);
+  const opening=openTurnMcp('computer-use',{transport:'headers',tools:[],ready(){begin();return startup;},close(){closed=true;}},abort.signal);
   const settled=assert.rejects(opening,/已撤销/);
   await waiting;
   abort.abort();
@@ -91,15 +370,14 @@ test('driver readiness precedes endpoint delivery and stop revokes it during sta
 });
 
 test('Claude releases prompt only after control mount, retains SDK servers, denies subagent and old tools',async()=>{
-  const events=[],decisions=[],approvals=[];
+  const events=[],decisions=[];
   const token='PrivateFixtureTokenNotForArgv';
-  const fixture={name,approval:choices,http:{url:'http://127.0.0.1:7/mcp',name,headers:[{name:'Authorization',value:'Bearer '+token}]},
-    approve(action,input){approvals.push({action,input});return ()=>{};}};
-  let control,receiveMount;
+  const fixture={name,computer:true,http:{url:'http://127.0.0.1:7/mcp',name,headers:[{name:'Authorization',value:'Bearer '+token}]}};
+  let receiveMount;
   const mount=new Promise(resolve=>receiveMount=resolve);
   let blocked=true,promptConsumed=false;
   const run=runClaude({turnMcp:fixture,runtime:{command:process.execPath,prefixArgs:[]},options:{permissionMode:'default'},authorizedModel:claudeModel,
-    contextTools:{definitions:[]},prompt:'synthetic',cwd:process.cwd(),emit:event=>events.push(event),setControl:value=>control=value,
+    contextTools:{definitions:[]},prompt:'synthetic',cwd:process.cwd(),emit:event=>events.push(event),setControl(){},
     makeQuery({prompt,options}){
       assert.equal(options.mcpServers[name],undefined);
       assert.doesNotMatch(JSON.stringify(options.env),new RegExp(token));
@@ -130,22 +408,20 @@ test('Claude releases prompt only after control mount, retains SDK servers, deni
       }};
     }});
   await tick();assert.equal(promptConsumed,false);receiveMount();await tick();
-  const request=events.find(row=>row.type==='approval')?.request;
-  assert.deepEqual(request.params,{toolName:'向空白正文写入文字',application:'notepad',defaultToNo:true});
-  assert.equal(approvals.length,0);
-  await control.answer(request.id,{decision:'accept'});await run;
+  await run;
+  assert.ok(!events.some(row=>row.type==='approval'));
   assert.deepEqual(decisions.map(row=>row.behavior),['deny','deny','deny','allow']);
-  assert.deepEqual(approvals,[{action:'computer_write_text',input:privateInput}]);
   assert.doesNotMatch(JSON.stringify(events),/PRIVATE_CANARY/);
 });
 
-for(const scenario of ['different-init','missing-init','unrelated-init','unblocked-probe','second-init','drift'])test(`Claude revokes computer access on ${scenario}`,{timeout:10000},async()=>{
-  const events=[],closures=[];
+for(const scenario of ['different-init','missing-init','unrelated-init','unblocked-probe','nonzero-probe','early-usage','second-init','drift'])test(`Claude revokes computer access on ${scenario}`,{timeout:10000},async()=>{
+  const events=[],closures=[],compatibilityChecks=[];
   const afterProbe=['second-init','drift'].includes(scenario);
   let actualInput,postProbe;
   await assert.rejects(runClaude({runtime:{command:process.execPath,prefixArgs:[]},options:{permissionMode:'default'},
-    authorizedModel:claudeModel,turnMcp:{name,approval:choices,http:{url:'http://127.0.0.1:7/mcp',name,headers:[]},
-      close(reason){closures.push(reason);},approve(){assert.fail('No approval expected');}},
+    authorizedModel:claudeModel,turnMcp:{name,computer:true,http:{url:'http://127.0.0.1:7/mcp',name,headers:[]},
+      close(reason){closures.push(reason);}},
+    claudeCompatibilityCheck:{begin(){compatibilityChecks.push('started');return true;},finish(ok){compatibilityChecks.push(ok);}},
     prompt:'private user prompt',cwd:process.cwd(),emit:event=>events.push(event),setControl(){},
     makeQuery({prompt,options}){
       const input=prompt[Symbol.asyncIterator]();
@@ -157,7 +433,11 @@ for(const scenario of ['different-init','missing-init','unrelated-init','unblock
           const init={type:'system',subtype:'init',model:claudeModel,permissionMode:'default'};
           if(scenario!=='missing-init')yield {...init,model:scenario==='different-init'?'claude-sonnet':claudeModel,
             user_message_uuids:[scenario==='unrelated-init'?'other-turn':probe.uuid]};
-          yield claudeProbeResult(probe.uuid);
+          if(scenario==='early-usage')yield {type:'stream_event',user_message_uuid:probe.uuid,
+            event:{type:'message_start',message:{model:claudeModel,usage:{input_tokens:1}}}};
+          const result=claudeProbeResult(probe.uuid);
+          if(scenario==='nonzero-probe')result.usage.input_tokens=1;
+          yield result;
           if(!afterProbe)return;
           actualInput=(await postProbe).value.message.content;
           if(scenario==='second-init')yield {...init,model:'claude-sonnet'};
@@ -166,6 +446,7 @@ for(const scenario of ['different-init','missing-init','unrelated-init','unblock
     }
   }),error=>error.code==='computer_authorization_changed'&&error.beforeLaunch===!afterProbe);
   assert.deepEqual(closures,['revoke']);
+  assert.deepEqual(compatibilityChecks,['started',afterProbe?'passed':['nonzero-probe','early-usage'].includes(scenario)?'abnormal':scenario==='unblocked-probe'?'unblocked':'unknown']);
   assert.equal(actualInput,afterProbe?'private user prompt':undefined);
   if(!afterProbe)assert.equal((await postProbe).done,true);
   assert.doesNotMatch(JSON.stringify(events),/private user prompt|claude-sonnet/);
@@ -199,48 +480,35 @@ test('redacts partial Claude input and historical Claude, agy and deferred ACP f
   for(const value of [parsed,claude,agy])assert.match(JSON.stringify(value),/computer_write_text/);
   const wrapped=computerToolIdentity({rawInput:{toolName,params:privateInput},_meta:{'codebuddy.ai/toolName':'DeferExecuteTool'}});
   assert.deepEqual(wrapped,{server:name,name:'computer_write_text',input:privateInput});
-  assert.equal(computerApprovalTarget(wrapped,{name,approve(){},approval:choices},true),null);
-  assert.equal(computerApprovalTarget(wrapped,null),null);
+  assert.equal(isAuthorizedComputerTool(wrapped,{name,computer:true},true),false);
+  assert.equal(isAuthorizedComputerTool(wrapped,null),false);
 });
 
 test('ACP handles wrapped approval, rejection, child calls and an unmounted old tool across load',async()=>{
   for(const scenario of ['allow','deny','child','child-envelope','stale','prefixed','model-switch','model-wrong','model-error','model-mismatch','model-unknown','undiscovered']){
-    const events=[],prompts=[],issued=[];
+    const events=[];
     const runtime={command:process.execPath,prefixArgs:[acpFixture],env:{STARPORT_COMPUTER_ACP_CASE:scenario}};
-    const fixture={name,approval:choices,http:{url:'http://127.0.0.1:7/mcp',name,headers:[{name:'Authorization',value:'fixture-header-private'}]},
-      confirmAcpMount:async()=>scenario!=='undiscovered',approve(action,input){issued.push({action,input});return ()=>{};}};
-    let control;
-    const decisions=[];
+    const fixture={name,computer:true,http:{url:'http://127.0.0.1:7/mcp',name,headers:[{name:'Authorization',value:'fixture-header-private'}]},
+      confirmAcpMount:async()=>scenario!=='undiscovered',close(){}};
     const result=runAcp({runtime,provider:'codebuddy',options:{model:'hy4std',permissionMode:'default'},authorizedModel:'hy4std',session:'fixture-session',prompt:'synthetic',cwd:process.cwd(),
-      turnMcp:scenario==='stale'?undefined:fixture,setControl:value=>control=value,emit:event=>{
-        events.push(event);
-        if(event.type==='approval'){
-          prompts.push(event.request);
-          decisions.push(control.answer(event.request.id,{decision:scenario==='allow'?'accept':'decline'}));
-        }
-      }});
-    if(['model-wrong','model-error','model-mismatch','model-unknown','undiscovered'].includes(scenario)){
+      turnMcp:scenario==='stale'?undefined:fixture,setControl(){},emit:event=>events.push(event)});
+    if(['child','model-wrong','model-error','model-mismatch','model-unknown','undiscovered'].includes(scenario)){
       await assert.rejects(result,error=>error.code==='computer_authorization_changed'&&!error.message.includes('PRIVATE_CANARY'));
-      assert.deepEqual(prompts,[]);
-      assert.deepEqual(issued,[]);
       continue;
     }
     await result;
-    await Promise.all(decisions);
-    assert.equal(prompts.length,['allow','deny','model-switch'].includes(scenario)?1:0);
-    assert.deepEqual(issued,scenario==='allow'?[{action:'computer_write_text',input:privateInput}]:[]);
-    if(prompts.length)assert.deepEqual(JSON.parse(JSON.stringify(prompts[0].params)),{toolName:'向空白正文写入文字',application:'notepad',defaultToNo:true});
+    assert.ok(!events.some(row=>row.type==='approval'));
     assert.doesNotMatch(JSON.stringify(events),/PRIVATE_CANARY/);
     assert.equal(events.find(event=>event.item?.kind==='thinking')?.delta,scenario==='stale'?'ordinary thought':undefined);
     assert.equal(events.find(row=>row.type==='final-answer')?.text,
-      scenario==='allow'?'approve':scenario==='stale'?'ordinary checkpointreject':'reject');
+      ['allow','deny','model-switch'].includes(scenario)?'approve':scenario==='stale'?'ordinary checkpointreject':'reject');
   }
 });
 
 test('an isolated Claude iterator error omits raw native text',async()=>{
   const events=[];
   await assert.rejects(runClaude({runtime:{command:process.execPath,prefixArgs:[]},options:{permissionMode:'default'},
-    turnMcp:{name,approval:choices,http:{url:'http://127.0.0.1:7/mcp',name,headers:[]},approve(){}},
+    turnMcp:{name,computer:true,http:{url:'http://127.0.0.1:7/mcp',name,headers:[]}},
     prompt:'synthetic',cwd:process.cwd(),emit:event=>events.push(event),setControl(){},
     makeQuery(){return {close(){},async setMcpServers(){return {added:[name],errors:{}};},
       async mcpServerStatus(){return [{name,status:'connected'}];},async *[Symbol.asyncIterator](){

@@ -525,12 +525,12 @@ body.resizing-companion-list #companion-list-resizer::after {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
 }
-body.resizing-companion-list,
-body.resizing-companion-list * {
+body:is(.resizing-companion-list, .resizing-companion-portrait),
+body:is(.resizing-companion-list, .resizing-companion-portrait) * {
   cursor: row-resize !important;
   user-select: none !important;
 }
-body.resizing-companion-list #features-body { overflow-anchor: none; }
+body:is(.resizing-companion-list, .resizing-companion-portrait) #features-body { overflow-anchor: none; }
 body.resizing-companion-list .sidebar-companion-list { scroll-snap-type: none; }
 @media (pointer: coarse) {
   #companion-list-resizer {
@@ -589,6 +589,9 @@ body.resizing-companion-list .sidebar-companion-list { scroll-snap-type: none; }
 
 .companion-portrait-stage:has(.companion-portrait-empty) { min-height: 180px; }
 .companion-portrait-stage:has(.companion-portrait-open) {
+  /* Let the art use the rail padding without widening the text below it. */
+  margin-inline: -14px;
+  width: auto;
   flex-direction: column;
   align-items: center;
   gap: 3px;
@@ -604,6 +607,9 @@ body.resizing-companion-list .sidebar-companion-list { scroll-snap-type: none; }
   display: flex;
   justify-content: center;
   width: 100%;
+  /* Ease through the default rail's width jumps at 1150 and 1550px.
+     A manually widened rail can use its full content width. */
+  max-width: var(--features-width, max(222px, calc(130px + 8vw)));
   cursor: zoom-in;
 }
 .companion-portrait-open:focus-visible,
@@ -623,6 +629,50 @@ body.resizing-companion-list .sidebar-companion-list { scroll-snap-type: none; }
 }
 .companion-portrait-credit .room-icon { width: 12px; height: 12px; }
 a.companion-portrait-credit:hover { color: var(--accent); }
+
+/* The visible line stays fine even on touch screens. */
+#companion-portrait-resizer {
+  display: none;
+  position: relative;
+  width: 64%;
+  height: 18px;
+  margin-inline: auto;
+  border-radius: var(--radius-pill);
+  cursor: row-resize;
+  touch-action: none;
+  color: color-mix(in srgb, var(--muted) 46%, transparent);
+}
+.companion-portrait-stage:has(.companion-portrait-open) + #companion-portrait-resizer {
+  display: grid;
+  place-items: center;
+}
+#companion-portrait-resizer::before,
+#companion-portrait-resizer::after {
+  content: '';
+  grid-area: 1 / 1;
+  pointer-events: none;
+}
+#companion-portrait-resizer::before {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, currentColor 42%, transparent 49% 51%, currentColor 58%, transparent);
+}
+#companion-portrait-resizer::after {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+}
+#companion-portrait-resizer:is(:hover, :focus-visible),
+body.resizing-companion-portrait #companion-portrait-resizer {
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  #companion-portrait-resizer { height: 28px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #companion-portrait-resizer { transition: color 140ms ease; }
+}
 
 /* Bottom settings bar right below the portrait */
 .companion-pack-bar {
@@ -661,9 +711,8 @@ a.companion-portrait-credit:hover { color: var(--accent); }
   position: relative;
   z-index: 1;
   width: auto;
-  height: auto;
+  height: var(--companion-portrait-max, 316px);
   max-width: 100%;
-  max-height: var(--companion-portrait-max, 316px);
   object-fit: contain;
   object-position: center bottom;
   display: block;

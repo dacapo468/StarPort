@@ -174,8 +174,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const windowLauncher=customWindowLauncher||new GroupWindowLauncher({profile:windowProfile(dataDir),...release?{nativeApp:join(root,'StarPort.exe')}:{} });
   const history=new HistoryImporter(store,registry,root,historyConnect,claudeHistory,{...antigravityHistory?{antigravity:antigravityHistory}:{},...deepseekHistory?{deepseek:deepseekHistory}:{}});
   const token=randomBytes(32).toString('hex');const clients=new Set();
-  let intimacy, worldLightChat;
+  let intimacy, worldLightChat, runner;
   const broadcast=(event,data,notificationClient)=>{
+    if(event==='refresh'||event==='workflows')runner?.turnMcp.selectionChanged(data?.chatId);
     // Queue edits and run transitions already publish here, after their storage updates.
     if (intimacy && (event==='message'||event==='workflows'||event==='refresh')) {
       try {
@@ -215,7 +216,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       else client.write(payload);
     }
   });
-  const runner=new Runner(store,registry,broadcast,implementations,attachments,history);
+  runner=new Runner(store,registry,broadcast,implementations,attachments,history);
   const workflows=new Workflows({store,runner,broadcast,dataDir,registry,antigravitySettingsFile,defaultWorkspace:workspaceDefault,examRoot,recoverOnInit:false});
   intimacy=store.intimacy=workflows.intimacy=runner.intimacy=new Intimacy({store,broadcast,dataDir,...intimacyClock});
   intimacy.busyWorkflowCompanions = () => [...workflows.runs.values()].flatMap(run => [...run.companions]);
@@ -243,7 +244,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   worldLightChat=createWorldLightChat({store,workflows,intimacy,inference:createPluginTextAI({root,dataDir,registry})});
   const exportDownloads=chatExportDownloads();
   const plugins=new PluginHost({dir:pluginDir,dataDir,turnMcp:runner.turnMcp,onUiChange:manifest=>broadcast('plugins',manifest),
-    services:{store,attachments,root,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
+    services:{store,attachments,root,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),
+      computerApprovalDetail:(chatId,id,runId)=>runner.computerApprovalDetail(chatId,id,runId),
+      computerSelectionKey:(...args)=>runner.computerSelectionKey(...args),prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
   plugins.queue.then(({failed})=>{if(failed.length)console.warn('部分插件未能加载：',failed);});
   // Native popups only for the real desktop server; tests and fixtures pass their own notifier or none.
   // STARPORT_MUTE_ALERTS=1 suppresses native popups and alert audio for isolated runs.

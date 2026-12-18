@@ -1,10 +1,10 @@
-import {COMPUTER_MODE_UNSUPPORTED,COMPUTER_PARTNER_UNSUPPORTED} from '../computer-use/capabilities.mjs';
+import {COMPUTER_MODE_UNSUPPORTED,COMPUTER_READ_ONLY_UNSUPPORTED,COMPUTER_PARTNER_UNSUPPORTED} from '../computer-use/capabilities.mjs';
 import {fileURLToPath} from 'node:url';
 import {createComputerGateway} from '../computer-use/gateway.mjs';
 import {DRIVER_VERSION,driverFiles,windowsDriver,driverError} from '../computer-use/driver.mjs';
 
 export const name='computer-use';
-export const inject=['store','pluginDataDir','routes','ui','turnMcp','broadcast','computerTarget'];
+export const inject=['store','pluginDataDir','routes','ui','turnMcp','broadcast','computerTarget','computerSelectionKey','computerApprovalDetail'];
 export const meta={title:'电脑操作',description:'授权支持的伙伴在后台操作一扇 Windows 窗口。',optional:true,defaultEnabled:false};
 
 export function apply(ctx){
@@ -18,18 +18,32 @@ export function apply(ctx){
   function updateDriver(){return files.verified().then(()=>{installed=true;},()=>{installed=false;});}
   void updateDriver().then(changed);
   const response=(data,status=200)=>({data,status,headers:{'Cache-Control':'no-store'}});
-  async function target(args){
+  async function target(args,{retry=false}={}){
     if(typeof args.chatId!=='string'||args.chatId.length>128)throw driverError('invalid_chat');
     const {companionId,gearId}=args;
-    const resolved=await ctx.computerTarget(args.chatId,{
+    const metadata={
       ...(typeof companionId==='string'||companionId===null?{companionId}:{}),
       ...(typeof gearId==='string'?{gearId}:{}),
-    });
-    return {supported:resolved.supported,reason:resolved.reason,binding:resolved.binding};
+      ...(retry?{retryComputerCheck:true}:{}),
+    };
+    const selectionKey=ctx.computerSelectionKey(args.chatId,metadata);
+    const persistedKey=ctx.computerSelectionKey(args.chatId);
+    gateway.observeSelection(args.chatId,(_id,binding)=>binding.selectionKey===selectionKey&&binding.persistedKey===persistedKey);
+    const rawSelection=ctx.computerSelectionKey(args.chatId,metadata,false);
+    const rawPersisted=ctx.computerSelectionKey(args.chatId,undefined,false);
+    const resolved=await ctx.computerTarget(args.chatId,metadata);
+    if(rawSelection!==ctx.computerSelectionKey(args.chatId,metadata,false)||rawPersisted!==ctx.computerSelectionKey(args.chatId,undefined,false))
+      throw driverError('selection_expired');
+    const binding=resolved.binding&&{...resolved.binding,selectionKey:ctx.computerSelectionKey(args.chatId,metadata),
+      persistedKey:ctx.computerSelectionKey(args.chatId)};
+    return {supported:resolved.supported,reason:resolved.reason,compatibility:resolved.compatibility,approval:resolved.binding?.approval,
+      observation:resolved.binding?.observation,observationNotice:resolved.binding?.observationNotice,
+      modelRouter:resolved.binding?.modelRouter,approveInspect:resolved.binding?.approveInspect,
+      checking:resolved.checking,retryable:resolved.retryable,binding};
   }
   async function requireTarget(args){
     const resolved=await target(args);
-    if(!resolved.supported)throw driverError(resolved.reason===COMPUTER_MODE_UNSUPPORTED?'permission_mode_unsupported':'partner_unsupported');
+    if(!resolved.supported)throw driverError(resolved.reason===COMPUTER_MODE_UNSUPPORTED||resolved.reason===COMPUTER_READ_ONLY_UNSUPPORTED?'permission_mode_unsupported':'partner_unsupported');
     return resolved.binding;
   }
   function fail(caught){
@@ -42,18 +56,31 @@ export function apply(ctx){
     try{
       const args=await read(4096);
       switch(args.action){
+        case 'retry-compatibility':
         case 'state':{
-          const support=args.chatId?await target(args):{supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
-          return response({...state(),target:{supported:support.supported,reason:support.reason,
-            authorized:support.supported&&!!gateway.freeze({chatId:args.chatId,binding:support.binding})}});
+          const support=args.chatId?await target(args,{retry:args.action==='retry-compatibility'}):{supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
+          const authorized=support.supported&&!!gateway.freeze({chatId:args.chatId,binding:support.binding});
+          return response({...state(),target:{supported:support.supported,reason:support.reason,compatibility:support.compatibility,approval:support.approval,checking:support.checking,retryable:support.retryable,
+            observation:support.observation,observationNotice:support.observationNotice,modelRouter:support.modelRouter,
+            approveInspect:support.approveInspect,authorized}});
         }
-        case 'windows':
-          return response({...state(),target:{supported:true},windows:await gateway.list(args.chatId,await requireTarget(args))});
+        case 'windows':{
+          const support=await target(args);
+          if(!support.supported)throw driverError(support.reason===COMPUTER_MODE_UNSUPPORTED||support.reason===COMPUTER_READ_ONLY_UNSUPPORTED?'permission_mode_unsupported':'partner_unsupported');
+          const authorized=!!gateway.freeze({chatId:args.chatId,binding:support.binding});
+          const windows=await gateway.list(args.chatId,support.binding);
+          return response({...state(),target:{supported:true,compatibility:support.compatibility,approval:support.approval,
+            observation:support.observation,observationNotice:support.observationNotice,modelRouter:support.modelRouter,approveInspect:support.approveInspect,
+            authorized},windows});
+        }
         case 'authorize':
           const binding=await requireTarget(args);
           if(!installed||download||clearing||disabling)throw driverError('driver_unavailable');
           await gateway.authorize(args.chatId,args.selectionToken,args.version,binding);
           return response(state());
+        case 'approval-detail':
+          return response({detail:typeof args.chatId==='string'&&typeof args.id==='string'?
+            ctx.computerApprovalDetail?.(args.chatId,args.id,args.runId)??null:null});
         case 'revoke':
           gateway.versioned(args.version);
           await gateway.revoke({stopConversation:true});
@@ -102,6 +129,17 @@ export function apply(ctx){
   },{immediate:true}));
   ctx.effect(()=>ctx.turnMcp.add(name,context=>installed&&!clearing&&!disabling?gateway.prepare({...context,profileDir:root}):null,
     context=>gateway.capture(context)));
+  ctx.effect(()=>ctx.turnMcp.onSelectionChange(chatId=>{
+    const selections=new Map();
+    gateway.observeSelection(chatId,(id,binding)=>{
+      if(!selections.has(id))selections.set(id,ctx.computerSelectionKey(id));
+      const selected=selections.get(id);
+      if(binding.persistedKey===selected)return true;
+      if(binding.selectionKey!==selected)return false;
+      binding.persistedKey=selected;
+      return true;
+    });
+  }));
   ctx.effect(()=>ctx.beforeDisable(async()=>{
     disabling=true;
     try{

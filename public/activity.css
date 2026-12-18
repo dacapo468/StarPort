@@ -611,6 +611,19 @@
   overflow-wrap: anywhere;
 }
 
+.approval-local-detail p {
+  overflow-wrap: anywhere;
+}
+
+.approval-preview {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid color-mix(in srgb, var(--ink-secondary), transparent 55%);
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @keyframes native-pulse {
   50% {
     opacity: 0.35;

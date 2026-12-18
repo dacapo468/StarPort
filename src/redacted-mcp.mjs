@@ -56,10 +56,9 @@ export function redactedMcpTool(event){
   if(status==='denied')row.output='MCP_TOOL_DENIED';
   return row;
 }
-export const COMPUTER_APPROVAL_TIMEOUT=120000;
-const computerNames=new Set(['computer_inspect','computer_click','computer_write_text']);
-const nativeComputerName=/(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{20}))(?:__|[_:./ -]+)(computer_(?:inspect|click|write_text))\b/i;
-const exactComputerName=/^mcp__(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{20}))__(computer_(?:inspect|click|write_text))$/;
+export const computerNames=new Set(['computer_inspect','computer_click','computer_write_text']);
+const nativeComputerName=/(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{16}(?:[0-9a-f]{4})?))(?:__|[_:./ -]+)(computer_(?:inspect|click|write_text))\b/i;
+const exactComputerName=/^mcp__(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{16}(?:[0-9a-f]{4})?))__(computer_(?:inspect|click|write_text))$/;
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 
 export function deferredToolName({rawInput}={}){return toolArguments(rawInput)?.toolName;}
@@ -75,9 +74,20 @@ export function exactComputerToolIdentity(event,provider){
     return matched&&record(args)?{server:matched[1],name:matched[2],input:args}:null;
   };
   if(provider==='claude')return qualified(event.name,input);
+  if(provider==='qwen')return qualified(event._meta?.toolName,input);
+  if(provider==='copilot'){
+    const match=/^(starport_redacted_[a-f0-9]{16})-(computer_(?:inspect|click|write_text))$/.exec(event.title||'');
+    return match?{server:match[1],name:match[2]}:null;
+  }
+  if(provider==='grok'&&input?.variant==='UseTool'&&event._meta?.['x.ai/tool']?.name==='use_tool'){
+    return qualified('mcp__'+input.tool_name,input.tool_input);
+  }
+  if(provider==='qoder'&&event._meta?.qoder?.toolName==='mcp_call'&&record(input))
+    return qualified(input.toolName,input);
   if(provider==='codebuddy')return isDeferredTool(event)?qualified(input?.toolName,input?.params):null;
   if(provider==='antigravity'&&isRedactedMcpServer(input?.ServerName)&&computerNames.has(input.ToolName)&&record(input.Arguments))
     return {server:input.ServerName,name:input.ToolName,input:input.Arguments};
+  if(provider==='acp')return qualified(event.title,input);
   return null;
 }
 
@@ -85,7 +95,7 @@ export function computerToolIdentity({name,server,rawInput,args,title,_meta}={})
   const input=toolArguments(rawInput??args);
   const inputServer=input?.ServerName??input?.serverName;
   const candidate=isRedactedMcpServer(inputServer)?input?.ToolName??input?.toolName??name:
-    name??input?.toolName??input?.ToolName??_meta?.['codebuddy.ai/toolName']??title;
+    name??input?.toolName??input?.ToolName??_meta?.['codebuddy.ai/toolName']??_meta?.toolName??title;
   const qualified=typeof candidate==='string'?nativeComputerName.exec(candidate):null;
   if(qualified)return {server:qualified[1],name:qualified[2],input:input?.params??input?.Arguments??input};
   const fromTitle=typeof title==='string'&&/^MCP Tool (computer_(?:inspect|click|write_text))$/.exec(title)?.[1];
@@ -98,11 +108,8 @@ export function computerToolIdentity({name,server,rawInput,args,title,_meta}={})
   return null;
 }
 
-export function computerApprovalTarget(identity,turnMcp,child=false){
-  if(!identity||!turnMcp?.approve||child||identity.server!==turnMcp.name)return null;
-  if(identity.name==='computer_inspect')return {readOnly:true};
-  const action=turnMcp.approval?.actions?.[identity.name];
-  return action?{name:action,application:turnMcp.approval.application,approve:signal=>turnMcp.approve(identity.name,identity.input,signal)}:null;
+export function isAuthorizedComputerTool(identity,turnMcp,child=false){
+  return !!(identity&&turnMcp?.computer&&!child&&identity.server===turnMcp.name&&computerNames.has(identity.name));
 }
 
 export function computerResultSummary(value,depth=0){

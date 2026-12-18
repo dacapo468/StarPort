@@ -85,7 +85,7 @@ for(const step of ['model','thought_level','mode','discovery','drift'])test(`Ant
     turnMcp:{name:'starport_fixture_computer',
       http:{name:'starport_fixture_computer',type:'http',url:'http://127.0.0.1:7/mcp',headers:[]},
       async confirmAcpMount(){discoveryChecks++;if(step==='discovery')await closed.promise;return true;},
-      approve(){assert.fail('No approval may be issued for this model change');},
+      computer:true,
       close(reason){closures.push(reason);closed.resolve();}
     },
   },event=>events.push(event)),error=>error.code==='computer_authorization_changed'&&
@@ -94,6 +94,20 @@ for(const step of ['model','thought_level','mode','discovery','drift'])test(`Ant
   assert.equal(discoveryChecks,['discovery','drift'].includes(step)?1:0);
   assert.equal(events.some(event=>event.type==='session'),step==='drift');
   assert.ok(!events.some(event=>event.type==='approval'||event.type==='final-answer'));
+});
+
+test('Antigravity mounts computer tools when allow all tools is on and the native mode matches',{timeout:10000},async t=>{
+  const closures=[];
+  const events=await run(t,'computer-allow-all',{
+    authorizedModel:'gemini-4-neon',
+    options:{model:'gemini-4-neon',effort:'xhigh',mode:'accept-edits',permissionMode:'allow-all'},
+    turnMcp:{name:'starport_fixture_computer',
+      http:{name:'starport_fixture_computer',type:'http',url:'http://127.0.0.1:7/mcp',headers:[]},
+      async confirmAcpMount(){return true;},confirmIdentity(){},computer:true,
+      close(reason){closures.push(reason);}},
+  });
+  assert.equal(events.at(-1).type,'final-answer');
+  assert.ok(!closures.includes('revoke'));
 });
 
 test('Antigravity ACP acknowledges a queued prompt that completes without updates',async t=>{

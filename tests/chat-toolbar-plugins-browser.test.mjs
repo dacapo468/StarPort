@@ -86,13 +86,13 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
   await first.evaluate("StarportTheme.set('sea')");
 
   await t.test('computer approval cannot be implicitly submitted with Enter in any provider card',async()=>{
-    for(const provider of ['claude','antigravity','codebuddy']){
+    for(const provider of ['codex','claude','antigravity','codebuddy']){
       const card='[data-approval-id="audit-approval"]';
       try{
         await first.evaluate(`(() => {
           globalThis.computerDecisions=[];
           const card=StarportApprovals.render({id:'audit-approval',provider:${q(provider)},
-            params:{toolName:'写入',defaultToNo:true}},{el,t,answer:value=>computerDecisions.push(value.decision),onError(){}});
+            params:{toolName:'写入',defaultToNo:true,expiresAt:Date.now()+35000,availableDecisions:['accept','decline']}},{el,t,answer:value=>computerDecisions.push(value.decision),onError(){}});
           const probe=document.createElement('input');
           card.prepend(probe);
           card.style.position='fixed';
@@ -104,6 +104,8 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
         await key('Enter','Enter',13);
         assert.deepEqual(await first.evaluate('computerDecisions'),[]);
         assert.equal(await first.evaluate(`${node(card+' button')}.textContent`),'拒绝');
+        assert.equal(await first.evaluate(`${node(card)}.querySelectorAll('button').length`),2);
+        assert.match(await first.evaluate(`${node(card+' .approval-deadline')}.textContent`),/秒内批准/);
         await first.click(card+' .primary-button');
         assert.deepEqual(await first.evaluate('computerDecisions'),['accept']);
       }finally{await first.evaluate(`${node(card)}?.remove()`);}
@@ -173,7 +175,7 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
         assert.equal(attempt?.status,409);
         assert.match(attempt.error,/电脑操作授权已失效/);
       }finally{unregister();}
-      await peer.evaluate(`auditComputer.active=false;auditComputer.target={supported:false,reason:'当前权限模式不支持电脑操作，请切到询问审批。'};
+      await peer.evaluate(`auditComputer.active=false;auditComputer.target={supported:false,reason:'当前权限模式不支持电脑操作，请换一种权限模式。'};
         StarportPluginSlots.dispatchEvent({pluginId:'computer-use',type:'computer-use-changed'})`);
       await peer.wait(`document.querySelector('.sp-computer-bar')?.textContent.includes('当前权限模式不支持电脑操作')`);
       assert.equal(await peer.evaluate(`document.querySelector('.sp-computer-bar').dataset.computerAuthorization`),undefined);

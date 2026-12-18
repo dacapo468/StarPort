@@ -40,8 +40,9 @@ export function intersectCompanionPermissions(provider, chat, companion) {
 // Personal defaults contain only permissions. Goals, worktrees, models and
 // conversation-specific state must not leak into a fresh conversation.
 export class ProviderPreferences {
-  constructor(store) {
+  constructor(store, onChange) {
     this.store = store;
+    this.onChange = onChange;
     if (store.setting(KEY) !== null) return;
     const initial = {};
     const transfers = store.db.prepare("SELECT name FROM sqlite_master WHERE name='chat_transfers'").get();
@@ -85,6 +86,7 @@ export class ProviderPreferences {
         else delete selection.fastMode;
       }
       this.store.setSetting(KEY, { ...saved, [provider]: selection });
+      if (JSON.stringify(saved[provider]) !== JSON.stringify(selection)) this.onChange?.();
     }
     return selection;
   }

@@ -921,7 +921,7 @@ globalThis.StarportAgentsRoom = (() => {
     if (!list) return;
     const indicator = el('li', { class: 'sort-indicator', 'aria-hidden': 'true' });
     const rowOf = target => target instanceof Element && target.closest('[data-companion-id]');
-    const canMove = () => !companionDrag && !sidebarListDrag && !companionMoves.has(roomOrderKey());
+    const canMove = () => !companionDrag && !sidebarResizeDrag && !companionMoves.has(roomOrderKey());
     let scrollFrame = 0;
 
     function showSpot() {
@@ -1423,9 +1423,13 @@ globalThis.StarportAgentsRoom = (() => {
   let sidebarResizeObserver;
   let sidebarRevealPending = false;
   let sidebarGearChoice;
-  const sidebarListHeightKey = 'starport-sidebar-list-height';
-  let sidebarListHeight = null;
-  let sidebarListDrag = null;
+  const sidebarList = { key: 'starport-sidebar-list-height', height: null, kind: 'list' };
+  const sidebarPortrait = { key: 'starport-sidebar-portrait-height', height: null, kind: 'portrait' };
+  let sidebarResizeDrag = null;
+
+  function sidebarHeight(target) {
+    return sidebarResizeDrag?.target === target ? sidebarResizeDrag.height ?? target.height : target.height;
+  }
 
   function sidebarListBounds(panel, list) {
     const first = list.querySelector('.sidebar-companion-item');
@@ -1447,77 +1451,102 @@ globalThis.StarportAgentsRoom = (() => {
     handle?.setAttribute('aria-valuenow', Math.max(min, rendered));
   }
 
-  function installSidebarListResize(panel, list, handle) {
+  function portraitBounds(img) {
+    // Limit only the rendered size. A narrow rail must not overwrite the saved height.
+    const width = img?.parentElement?.clientWidth;
+    const fit = width && img.naturalWidth ? Math.floor(width * img.naturalHeight / img.naturalWidth) : 640;
+    const max = Math.max(1, Math.min(640, fit));
+    return { min: Math.min(96, max), max };
+  }
+
+  function setPortraitHeight(panel, handle, height, { min, max }) {
+    const value = Math.max(min, Math.min(max, height));
+    if (panel.style.getPropertyValue('--companion-portrait-max') !== value + 'px') {
+      panel.style.setProperty('--companion-portrait-max', value + 'px');
+    }
+    handle?.setAttribute('aria-valuemin', min);
+    handle?.setAttribute('aria-valuemax', max);
+    handle?.setAttribute('aria-valuenow', value);
+  }
+
+  function installSidebarResize(panel, list, handle, target) {
     if (!panel || !list || !handle) return;
+    const portrait = target === sidebarPortrait;
+    const dragClass = 'resizing-companion-' + target.kind;
+    const element = () => portrait ? document.getElementById('companion-portrait-img') : list;
+    const limits = () => portrait ? portraitBounds(element()) : sidebarListBounds(panel, list);
+    const apply = (value, bounds) => portrait
+      ? setPortraitHeight(panel, handle, value, bounds)
+      : setSidebarListHeight(panel, list, handle, value, bounds);
     try {
-      const stored = Number(localStorage.getItem(sidebarListHeightKey));
-      if (Number.isSafeInteger(stored) && stored > 0) sidebarListHeight = stored;
+      const stored = Number(localStorage.getItem(target.key));
+      if (Number.isSafeInteger(stored) && stored > 0) target.height = stored;
     } catch {}
 
     function save(height) {
-      sidebarListHeight = height;
+      target.height = height;
       try {
-        if (height === null) localStorage.removeItem(sidebarListHeightKey);
-        else localStorage.setItem(sidebarListHeightKey, String(height));
+        if (height === null) localStorage.removeItem(target.key);
+        else localStorage.setItem(target.key, String(height));
       } catch {}
     }
 
     function move() {
-      const drag = sidebarListDrag;
+      const drag = sidebarResizeDrag;
       const distance = drag.y - drag.startY;
       if (drag.height === null && Math.abs(distance) < 2) return;
-      const bounds = sidebarListBounds(panel, list);
-      const delta = distance + panel.scrollTop - drag.startScroll;
+      const bounds = limits();
+      const delta = distance + (portrait ? 0 : panel.scrollTop - drag.startScroll);
       drag.height = Math.round(drag.startHeight + delta);
-      setSidebarListHeight(panel, list, handle, Math.max(bounds.min, Math.min(bounds.max, drag.height)), bounds);
+      apply(Math.max(bounds.min, Math.min(bounds.max, drag.height)), bounds);
     }
 
     function finish(commit = false) {
-      const drag = sidebarListDrag;
-      if (!drag) return;
+      const drag = sidebarResizeDrag;
+      if (drag?.target !== target) return;
       if (commit && drag.height !== null) {
-        const rendered = Math.round(list.getBoundingClientRect().height);
+        const rendered = Math.round(element().getBoundingClientRect().height);
         if (rendered !== Math.round(drag.startHeight)) save(rendered);
       }
-      sidebarListDrag = null;
-      document.body.classList.remove('resizing-companion-list');
+      sidebarResizeDrag = null;
+      document.body.classList.remove(dragClass);
       if (handle.hasPointerCapture(drag.id)) handle.releasePointerCapture(drag.id);
       updateSidebarLayout();
     }
 
     handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || !event.isPrimary || companionDrag || sidebarListDrag) return;
+      if (event.button !== 0 || !event.isPrimary || companionDrag || sidebarResizeDrag || !element()) return;
       sidebarGearChoice?.close?.();
       handle.setPointerCapture(event.pointerId);
-      sidebarListDrag = {
-        id: event.pointerId, startY: event.clientY, y: event.clientY, startScroll: panel.scrollTop,
-        startHeight: list.getBoundingClientRect().height, height: null, cancel: () => finish()
+      sidebarResizeDrag = {
+        target, id: event.pointerId, startY: event.clientY, y: event.clientY, startScroll: panel.scrollTop,
+        startHeight: element().getBoundingClientRect().height, height: null, cancel: () => finish()
       };
-      document.body.classList.add('resizing-companion-list');
+      document.body.classList.add(dragClass);
       event.preventDefault();
     });
     handle.addEventListener('pointermove', event => {
-      if (sidebarListDrag?.id !== event.pointerId) return;
-      sidebarListDrag.y = event.clientY;
+      if (sidebarResizeDrag?.target !== target || sidebarResizeDrag.id !== event.pointerId) return;
+      sidebarResizeDrag.y = event.clientY;
       move();
     });
-    panel.addEventListener('scroll', () => {
-      if (sidebarListDrag) move();
+    if (!portrait) panel.addEventListener('scroll', () => {
+      if (sidebarResizeDrag?.target === target) move();
     }, { passive: true });
     handle.addEventListener('pointerup', event => {
-      if (sidebarListDrag?.id !== event.pointerId || event.button !== 0) return;
-      sidebarListDrag.y = event.clientY;
+      if (sidebarResizeDrag?.target !== target || sidebarResizeDrag.id !== event.pointerId || event.button !== 0) return;
+      sidebarResizeDrag.y = event.clientY;
       move();
       finish(true);
     });
     for (const type of ['pointercancel', 'lostpointercapture']) {
       handle.addEventListener(type, event => {
-        if (sidebarListDrag?.id === event.pointerId) finish();
+        if (sidebarResizeDrag?.id === event.pointerId) finish();
       });
     }
     window.addEventListener('blur', () => finish());
     window.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !sidebarListDrag) return;
+      if (event.key !== 'Escape' || sidebarResizeDrag?.target !== target) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       finish();
@@ -1528,22 +1557,22 @@ globalThis.StarportAgentsRoom = (() => {
       save(null);
       updateSidebarLayout();
     }
-    handle.addEventListener('dblclick', () => { if (!companionDrag) reset(); });
+    handle.addEventListener('dblclick', () => { if (!companionDrag && !sidebarResizeDrag) reset(); });
     handle.addEventListener('keydown', event => {
-      if (sidebarListDrag || companionDrag) return;
+      if (sidebarResizeDrag || companionDrag || !element()) return;
       if (event.key === 'Home' || event.key === '0') {
         event.preventDefault();
         reset();
       } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
-        const bounds = sidebarListBounds(panel, list);
-        const current = Math.round(list.getBoundingClientRect().height);
+        const bounds = limits();
+        const current = Math.round(element().getBoundingClientRect().height);
         const step = (event.shiftKey ? 36 : 16) * (event.key === 'ArrowUp' ? -1 : 1);
         const next = Math.max(bounds.min, Math.min(bounds.max, current + step));
         if (next === current) return;
         sidebarGearChoice?.close?.();
         save(next);
-        setSidebarListHeight(panel, list, handle, next, bounds);
+        apply(next, bounds);
       }
     });
   }
@@ -1556,8 +1585,8 @@ globalThis.StarportAgentsRoom = (() => {
       const list = document.getElementById('sidebar-companion-list');
       const handle = document.getElementById('companion-list-resizer');
       const bottom = document.getElementById('companion-bottom-group');
-      if (!panel?.clientHeight || prefs.activeTab === 'room') {
-        sidebarListDrag?.cancel();
+      if (!panel?.clientHeight || bottom?.hidden || prefs.activeTab === 'room') {
+        sidebarResizeDrag?.cancel();
         if (sidebarGearChoice?.trigger?.id !== 'composer-provider') sidebarGearChoice?.close?.();
         return;
       }
@@ -1570,22 +1599,17 @@ globalThis.StarportAgentsRoom = (() => {
       const rowEnds = rows.map(row => row.getBoundingClientRect().bottom - listTop);
       const fourRows = Math.ceil(rowEnds.at(-1) || 0);
       const autoListMax = Math.max(bounds.min, Math.min(bounds.max, fourRows));
-      const manual = sidebarListDrag?.height ?? sidebarListHeight;
+      const manual = sidebarHeight(sidebarList);
       const listMax = manual === null ? autoListMax : Math.max(bounds.min, Math.min(bounds.max, manual));
-      if (!sidebarListDrag) {
-        const stage = document.getElementById('companion-portrait-stage');
-        const padBottom = parseFloat(getComputedStyle(panel).paddingBottom) || 0;
-        const footerBottom = bottom.getBoundingClientRect().bottom - panel.getBoundingClientRect().top + panel.scrollTop;
-        const stageH = (stage?.querySelector('.companion-portrait-open') || stage)?.getBoundingClientRect().height || 0;
-        // Budget for the automatic list height so manually expanding the list can scroll the panel.
-        const fixedHeight = footerBottom + padBottom - stageH - listRect.height;
-        const portraitCap = Math.max(180, Math.min(316, Math.floor(panel.clientHeight - fixedHeight - autoListMax))) + 'px';
-        if (panel.style.getPropertyValue('--companion-portrait-max') !== portraitCap) {
-          panel.style.setProperty('--companion-portrait-max', portraitCap);
-        }
-      }
+      // Page zoom shrinks the CSS viewport. Choose the default from the physical
+      // window height, then let WebView scale the portrait like the rest of the UI.
+      const windowHeight = Math.round(window.innerHeight * window.devicePixelRatio);
+      const defaultHeight = Math.max(180, Math.min(316, Math.round(windowHeight * 0.35 / 4) * 4));
+      const img = document.getElementById('companion-portrait-img');
+      const portraitHandle = document.getElementById('companion-portrait-resizer');
+      setPortraitHeight(panel, portraitHandle, sidebarHeight(sidebarPortrait) ?? defaultHeight, portraitBounds(img));
       setSidebarListHeight(panel, list, handle, listMax, bounds);
-      if (sidebarRevealPending && !sidebarListDrag) {
+      if (sidebarRevealPending && !sidebarResizeDrag) {
         sidebarRevealPending = false;
         const active = list.querySelector('.active')?.getBoundingClientRect();
         if (active) {
@@ -1977,7 +2001,7 @@ globalThis.StarportAgentsRoom = (() => {
     const orderKey = roomOrderKey();
     if (companionDrag?.groupId === orderKey) return;
     companionDrag?.cancel();
-    if (listEl.dataset.roomOrderKey !== orderKey) sidebarListDrag?.cancel();
+    if (listEl.dataset.roomOrderKey !== orderKey) sidebarResizeDrag?.cancel();
     const focusedId = listEl.dataset.roomOrderKey === orderKey && listEl.contains(document.activeElement) &&
       document.activeElement.matches('.room-member-main') && sortableId(document.activeElement.closest('li'));
     listEl.dataset.roomOrderKey = orderKey;
@@ -2047,6 +2071,7 @@ globalThis.StarportAgentsRoom = (() => {
     const sig = JSON.stringify([activeId, active?.name, active?.provider || curProv?.id, pUrl, portrait?.credit,
       portrait?.source, globalThis.StarportI18n?.language]);
     if (stageEl.dataset.portraitSig === sig) return;
+    if (sidebarResizeDrag?.target === sidebarPortrait) sidebarResizeDrag.cancel();
     stageEl.dataset.portraitSig = sig;
 
     const displayName = active?.name || curProv?.name || tr('伙伴');
@@ -2094,6 +2119,7 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function renderPortraitFallback(stageEl, active) {
+    if (sidebarResizeDrag?.target === sidebarPortrait) sidebarResizeDrag.cancel();
     stageEl.replaceChildren(
       el('div', { class: 'companion-portrait-empty' }, [
         active ? avatar(active, 'room-avatar large') : null,
@@ -3039,7 +3065,10 @@ globalThis.StarportAgentsRoom = (() => {
     installed = true;
     const list = document.getElementById('sidebar-companion-list');
     installCompanionOrder(list);
-    installSidebarListResize(document.getElementById('features-body'), list, document.getElementById('companion-list-resizer'));
+    const panel = document.getElementById('features-body');
+    for (const target of [sidebarList, sidebarPortrait]) {
+      installSidebarResize(panel, list, document.getElementById('companion-' + target.kind + '-resizer'), target);
+    }
     W.subscribe(scheduleRender);
     window.addEventListener('resize', updateSidebarLayout);
     document.fonts?.ready.then(updateSidebarLayout);

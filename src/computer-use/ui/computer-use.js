@@ -1,3 +1,4 @@
+const compatibilityText={verified:'已验证',compatible:'兼容模式',native:'原生能力检查',pending:'未经实测'};
 const explanations={
   version_conflict:'窗口授权已更新，请刷新后重试。',
   selection_expired:'窗口选择已过期，请重选。',
@@ -6,21 +7,25 @@ const explanations={
   driver_unavailable:'请先下载驱动。',
   windows_x64_required:'电脑操作首版仅支持 Windows x64。',
   partner_unsupported:'当前伙伴暂不支持电脑操作。',
-  permission_mode_unsupported:'当前权限模式不支持电脑操作，请切到询问审批。',
+  permission_mode_unsupported:'当前权限模式不支持电脑操作，请换一种权限模式。',
 };
 
 export function mount(target,host){
   if(!host.getToken())return;
   const {api,el,t,toast,composer}=host;
-  let current,dialog,dialogBody,modalStop,alive=true,previousContext;
+  let current,dialog,dialogBody,modalStop,retryCheck,refreshDialog,alive=true,previousContext;
   const button=(label,onclick,className='secondary-button')=>el('button',{type:'button',class:className,text:t(label),onclick});
   const alert=error=>{if(alive)toast(t(explanations[error.message]||error.message));};
   function update(next){
     if(!alive||current&&current.version>next.version)return;
+    const wasChecking=current?.target?.checking;
     current=next;render();
+    if(wasChecking&&!next.target?.checking&&dialog?.open)void refreshDialog?.();
+    clearTimeout(retryCheck);
+    if(next.target?.checking)retryCheck=setTimeout(refresh,600);
   }
   const selected=()=>{const {chatId,companionId,gearId,provider}=host.getContext();return {chatId,companionId,gearId,provider};};
-  const contextKey=()=>{const c=host.getContext();return JSON.stringify([c.chatId,c.provider,c.companionId,c.gearId,c.model,c.permissionMode,c.mode,c.sandbox]);};
+  const contextKey=()=>{const c=host.getContext();return JSON.stringify([c.chatId,c.provider,c.companionId,c.gearId,c.model,c.permissionMode,c.mode,c.sandbox,c.allowAll]);};
   async function send(action,params={}){
     const key=contextKey();
     const result=await api('/computer-use','POST',{action,version:current?.version,...selected(),...params});
@@ -70,6 +75,14 @@ export function mount(target,host){
           }));
         }
       }
+      if(info.target?.retryable)controls.push(button('重新检测',()=>send('retry-compatibility').then(result=>{
+        if(result.target?.supported)toast(t('下次授权发送时重新检查 Claude 本机钩子。'));
+        if(result.target?.reason&&!result.target?.checking){
+          if(visible()&&contextKey()===openingKey)show(result,context,openingKey);
+          return;
+        }
+        return load();
+      }).catch(alert)));
       if(info.supported){
         controls.push(button('清理驱动文件',async()=>{
           try{await send('clear');await load();}catch(error){alert(error);}
@@ -81,11 +94,17 @@ export function mount(target,host){
         }));
       }
       statusLine.textContent='';
-      retry.hidden=!(info.installed&&info.target?.supported);
+      retry.hidden=!(info.installed&&(info.target?.supported||info.target?.checking));
       options.replaceChildren(el('p',{text:`Cua Driver ${info.driverVersion} · MIT`}),
         el('a',{text:t('许可声明'),href:'https://github.com/trycua/cua/blob/cua-driver-rs-v0.76.7/LICENSE.md',target:'_blank',rel:'noopener noreferrer'}),
         el('p',{text:t('伙伴的原生会话可能保留截图和操作参数。')}),
         el('p',{text:t('操作期间，部分伙伴的其他工具和后台任务将暂时停用。')}),
+        el('p',{text:t(info.target?.approval==='auto'?'当前权限模式会自动批准，伙伴将直接查看、点击和写入，不再逐次确认。':
+          info.target?.approveInspect?'查看、点击和写入均需在本机逐次批准。':'点击和写入均需在本机逐次批准。')}),
+        ...(info.target?.observation==='controls'?[el('p',{text:t('仅控件模式，不采集窗口截图。')})]:[]),
+        ...(info.target?.observationNotice?[el('p',{text:t(info.target.observationNotice)})]:[]),
+        ...(info.target?.modelRouter?[el('p',{text:t('模型由 {provider} 自动路由。').replace('{provider}',info.target.modelRouter)})]:[]),
+        ...(info.target?.compatibility?[el('p',{text:t(info.target.compatibility==='compatible'&&info.target.approval!=='auto'?'兼容模式 · 每次查看或操作均需批准':compatibilityText[info.target.compatibility])})]:[]),
         ...(info.target?.reason?[el('p',{text:t(info.target.reason)})]:[]),
         el('div',{class:'sp-computer-options'},controls));
     }
@@ -108,6 +127,7 @@ export function mount(target,host){
         if(visible()&&id===request)statusLine.textContent=t('无法加载窗口，请刷新重试。');
       }
     }
+    refreshDialog=load;
     void load();
   }
   let bar,label,switchWindow,revoke,emergency;
@@ -138,7 +158,7 @@ export function mount(target,host){
     emergency.hidden=!(current?.active||current?.stopError||belongs);
     label.textContent=current?.stopError?t('权限已撤销，恢复状态待确认。'):
       current?.stopping?t('正在停止电脑操作…'):
-      current?.active||belongs&&!reason?((auth?.partnerName?auth.partnerName+' · ':'')+t('已授权')+' '+(auth?.title||'')):
+      current?.active||belongs&&!reason?((auth?.partnerName?auth.partnerName+' · ':'')+t('已授权')+(auth?.compatibility?' · '+t(compatibilityText[auth.compatibility]):'')+(auth?.approval==='auto'?' · '+t('自动批准'):'')+' '+(auth?.title||'')):
       reason?t(reason):'';
   }
   previousContext=contextKey();
@@ -162,6 +182,7 @@ export function mount(target,host){
   void refresh();
   host.onDispose(()=>{
     alive=false;
+    clearTimeout(retryCheck);
     if(dialog?.contains(dialogBody)){
       if(dialog.open)dialog.close();
       dialog.replaceChildren();

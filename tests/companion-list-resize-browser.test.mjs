@@ -730,6 +730,79 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     await frame();
   });
 
+  await t.test('portrait follows zoom, resizes independently and remembers the chosen height', async () => {
+    const grip = '#companion-portrait-resizer';
+    const anchor = () => evaluate("localStorage.getItem('starport-sidebar-portrait-height')");
+    const height = async () => Math.round((await measurePortrait()).portrait);
+    const resizePortrait = async (delta, cancel = false) => {
+      const p = await point(grip);
+      await down(p);
+      await move(shifted(p, delta));
+      await frame();
+      if (cancel) await key('Escape');
+      await up(shifted(p, delta));
+      await frame();
+    };
+    // Model the same 1440 x 800 display at different WebView zoom factors.
+    const checkZoom = async () => {
+      const sizes = [];
+      for (const zoom of [0.8, 1, 1.25, 1]) {
+        await call('Emulation.setDeviceMetricsOverride', {
+          width: 1440 / zoom, height: 800 / zoom, deviceScaleFactor: zoom, mobile: false
+        });
+        await frame();
+        sizes.push(await height() * zoom);
+      }
+      assert.ok(sizes[0] < sizes[1] && sizes[1] < sizes[2], JSON.stringify(sizes));
+      assert.equal(sizes[1], sizes[3]);
+    };
+    await checkZoom();
+    const start = await height();
+    await resizePortrait(-60);
+    assert.equal(await height(), start - 60);
+    await resizePortrait(20);
+    assert.equal(await height(), start - 40);
+    await resizePortrait(30, true);
+    assert.equal(await height(), start - 40);
+    assert.equal(await anchor(), String(start - 40));
+    assert.equal(await saved(), null);
+    assert.equal((await measure()).height, initial.height);
+    await checkZoom();
+    await load();
+    await room(0);
+    await until(() => evaluate("$('#companion-portrait-img')?.naturalWidth > 0"), 'Portrait did not reload');
+    assert.equal(await height(), start - 40);
+    await evaluate("$('#companion-portrait-resizer').focus()");
+    await key('ArrowDown');
+    assert.equal(await height(), start - 24);
+    const p = await point(grip);
+    await down(p, 2);
+    await up(p, 2);
+    await frame();
+    assert.equal(await anchor(), null);
+    assert.equal(await height(), start);
+    // At maximum size, cross both responsive rail breakpoints (1550 and 1150).
+    await resizePortrait(640);
+    const largest = await height();
+    assert.ok(largest > start);
+    let previous = 0;
+    for (const zoom of [0.9, 0.95, 1.2, 1.25, 1.3]) {
+      await call('Emulation.setDeviceMetricsOverride', {
+        width: Math.round(1440 / zoom), height: Math.round(800 / zoom), deviceScaleFactor: zoom, mobile: false
+      });
+      await frame();
+      const scaled = await height() * zoom;
+      assert.ok(scaled > previous, `At ${zoom}× the portrait changed from ${previous} to ${scaled}`);
+      previous = scaled;
+    }
+    assert.equal(await anchor(), String(largest));
+    await evaluate("$('#companion-portrait-resizer').focus()");
+    await key('Home');
+    assert.equal(await anchor(), null);
+    await viewport(1280, 740);
+    await frame();
+  });
+
   await t.test('gear count, deferred portrait and bond loading keep the layout stable', async () => {
     await viewport(1280, 688);
     await frame();
@@ -754,6 +827,7 @@ test('companion divider resizes the list in an isolated Chromium workbench', {
     try {
       await room(0, companions[1]);
       assert.ok(await evaluate("!!$('#companion-portrait-stage .companion-portrait-empty')"));
+      assert.equal(await evaluate("$('#companion-portrait-resizer').offsetHeight"), 0);
       const empty = await measurePortrait();
       assert.equal(empty.portrait, 180);
       assert.equal(empty.cap, expected.cap);

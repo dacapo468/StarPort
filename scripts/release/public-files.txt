@@ -1444,6 +1444,7 @@ tests/fixtures/codex-writer-rpc.mjs
 tests/fixtures/collaboration-native.mjs
 tests/fixtures/composer-rpc.mjs
 tests/fixtures/computer-use-acp.mjs
+tests/fixtures/computer-use-activity.mjs
 tests/fixtures/context-native.mjs
 tests/fixtures/custom-acp-cli.mjs
 tests/fixtures/deepseek-activity-rpc.mjs

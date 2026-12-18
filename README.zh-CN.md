@@ -68,6 +68,7 @@
 - 基于 Cordis（`ctx.effect`）构建，支持热重载、加载失败自动回退旧版，停用后自动撤销注册不留残留。
 - 专注钟、LaTeX 等官方可选插件可在 **设置 → 插件** 随时开关；电脑端支持 **导入插件** 加载本地 `.mjs` 自制插件。
 - **电脑操作（Windows x64）** 默认关闭。在 **设置 → 插件** 开启后，进入本机对话，点 **＋ → 电脑操作**，按提示下载驱动并授权一扇窗口。可以先选空白记事本，让支持此功能的伙伴写一段话。窗口可被遮挡，请勿最小化。点 **紧急停止** 可中止任务并撤权。窗口内容可能发送给模型服务商，截图和操作参数也可能留在伙伴工具的原生历史中。
+  - 支持 Codex、Claude Code、Gemini（agy）、混元（CodeBuddy）、Qoder CN 和 Grok 的部分版本与模式。授权前请核对窗口、模型和审批方式。询问模式下，点击和写入需在本机逐次批准。自动批准模式下，伙伴可直接操作。更换伙伴、模型或权限后需重新授权。
 - 阅读 [插件指南](docs/zh-CN/plugins.md) 开始开发，欢迎到 [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB) 展示作品，并给插件仓库加上 [`starport-plugin`](https://github.com/topics/starport-plugin) 话题标签。
 - **安全提示**：插件以完整本机账号权限运行，无沙箱隔离。导入后默认停用，启用前请务必检查代码，只使用信得过的来源。
 

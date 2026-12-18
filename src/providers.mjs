@@ -92,7 +92,10 @@ export const PROVIDERS = {
     description:'OpenCode 本机 CLI',source:'https://opencode.ai/docs/acp/',fields:standardAcpFields,
     notes:'沿用本机 OpenCode 登录和 BYOK 配置。需要时在终端运行 opencode auth login。'},
   copilot:{id:'copilot',name:'GitHub Copilot CLI',color:'#646d9d',initials:'CP',transport:'Copilot ACP',
-    description:'GitHub Copilot 本机 CLI',source:'https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli',fields:standardAcpFields,
+    description:'GitHub Copilot 本机 CLI',source:'https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-copilot-cli',fields:[model,effort,
+      select('permissionMode','工作方式',['',['default','常规模式'],['agent','Agent'],['plan','计划模式'],['autopilot','Autopilot'],
+        ...['auto','acceptEdits','dontAsk','bypassPermissions'].map(id=>[id,mode[id]])]),
+      select('allowAll','工具批准方式',['',['off','询问'],['auto','辅助审核'],['on','允许所有工具']],'')],
     notes:'沿用本机 Copilot 登录或 BYOK 配置。需要时在终端运行 copilot，再输入 /login。'},
   zcode:{id:'zcode',name:'ZCode',color:'#45788f',initials:'ZC',transport:'ZCode Protocol',
     description:'ZCode 本机 CLI',source:'https://zcode.z.ai/cn/docs',fields:nativeFields(['build','edit','plan','guarded','auto','yolo']),notes:nativeNote}
@@ -741,7 +744,8 @@ export class ProviderRegistry {
             await sleep(retryDiscovery[attempt]);
           }
         }
-        value.version = redact(String(result.stdout)).trim().split('\n').at(-1).slice(0,150);
+        const versionLines=redact(String(result.stdout)).trim().split(/\r?\n/);
+        value.version=(id==='copilot'?versionLines.find(line=>/^GitHub Copilot CLI \S+\.$/.test(line))??versionLines.at(-1):versionLines.at(-1)).slice(0,150);
         // Never forward login output. Older versions may not have a status command.
         if(id==='codex'||id==='antigravity'){
           const auth=(...args)=>exec(found.command,[...found.prefixArgs,...args],

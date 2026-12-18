@@ -1,4 +1,5 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {computerCapability} from './capabilities.mjs';
+import {randomBytes} from 'node:crypto';
 import sharp from 'sharp';
 import {driverError} from './driver.mjs';
 
@@ -44,11 +45,34 @@ function clickFrame(state){
     Math.abs((frame.x-x)*scale-shot.x)<=2&&Math.abs((frame.y-y)*scale-shot.y)<=2);
   return nearby?{x,y,scale}:null;
 }
-const sameBinding=(a,b)=>a?.provider===b?.provider&&a?.companionId===b?.companionId&&a?.runtimeId===b?.runtimeId&&a?.modelId===b?.modelId;
-const approvalKey=(turn,name,args)=>{
-  const ordered=Object.entries(args).sort(([a],[b])=>a.localeCompare(b));
-  return createHash('sha256').update(JSON.stringify([turn.runId,turn.generation,name,ordered])).digest('hex');
+const sameBinding=(a,b)=>a?.provider===b?.provider&&a?.companionId===b?.companionId&&a?.runtimeId===b?.runtimeId&&
+  a?.modelId===b?.modelId&&a?.mode===b?.mode&&a?.approval===b?.approval&&a?.compatibility===b?.compatibility&&
+  a?.observation===b?.observation&&a?.toolPolicy===b?.toolPolicy&&a?.modelDigest===b?.modelDigest;
+const controlTypes={Button:'按钮',SplitButton:'按钮',Edit:'编辑框',Document:'文档',MenuItem:'菜单项',CheckBox:'复选框',
+  RadioButton:'单选按钮',ComboBox:'下拉框',Hyperlink:'链接',ListItem:'列表项',TabItem:'选项卡',TreeItem:'树节点',
+  DataItem:'数据项',HeaderItem:'表头',Text:'文本',Image:'图片',Slider:'滑块',Spinner:'数值框',Custom:'控件'};
+const cardText=(value,limit)=>{
+  const text=String(value??'').replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim();
+  return text.length>limit?text.slice(0,limit)+'...':text;
 };
+// Shown only on the local approval card: never in the approval event, SSE, history or the database.
+function approvalDetail(turn,name,args){
+  const entry=typeof args.token==='string'&&turn.snapshot?.until>Date.now()?turn.snapshot.controls.get(args.token):undefined;
+  const control=entry?.control&&{type:controlTypes[entry.control.role]??'控件',
+    name:entry.control.is_password===true?'':cardText(entry.control.label,60)};
+  if(name==='computer_write_text')return {control,characters:args.text.length,preview:cardText(args.text,80)};
+  return control?{control}:undefined;
+}
+const actions={
+  computer_inspect:'查看窗口截图和控件',computer_click:'后台点击',computer_write_text:'向空白正文写入文字',
+};
+// Modes that auto-approve the partner's own tools (full access, allow all, bypass, auto review)
+// also auto-approve these: the shell they already run without asking can reach far more.
+const requiresApproval=(turn,name)=>turn.binding?.approval!=='auto'&&
+  (name!=='computer_inspect'||turn.approveInspect||turn.binding?.compatibility==='compatible');
+const requestError=caught=>error(typeof caught?.code==='string'&&/^[a-z_]{1,40}$/.test(caught.code)?caught.code:'computer_failed');
+const executionTimeoutMs=12000;
+const gatewayApprovalTimeoutMs=35000;
 const normalize=value=>value.replace(/\r\n|\n/g,'\r');
 function assert(condition,code){if(!condition)throw driverError(code);}
 
@@ -59,8 +83,8 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
   let stopping=false,stoppingChatId,stopError;
   function publish(){version++;changed(publicState());}
   function publicState(){
-    return {version,stopping,stoppingChatId,stopError,active:!!active,
-      authorization:grant?{version:grant.version,chatId:grant.chatId,provider:grant.binding?.provider,companionId:grant.binding?.companionId,partnerName:grant.binding?.name,title:safeTitle(grant.target.title)}:null};
+    return {version,stopping,stoppingChatId,stopError,active:!!active,toolReady:!!active?.toolReady,
+      authorization:grant?{version:grant.version,chatId:grant.chatId,provider:grant.binding?.provider,companionId:grant.binding?.companionId,partnerName:grant.binding?.name,compatibility:grant.binding?.compatibility,approval:grant.binding?.approval,title:safeTitle(grant.target.title)}:null};
   }
   function versioned(value){assert(Number.isSafeInteger(value)&&value===version,'version_conflict');}
   async function list(chatId,binding){
@@ -80,9 +104,10 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
     versioned(expected);
     assert(!disposed&&!stopping&&!active&&!stopError,'computer_busy');
     const entry=choices.get(token);
-    choices.delete(token);
     assert(entry&&entry.chatId===chatId&&sameBinding(entry.binding,binding)&&entry.generation===generation&&entry.until>Date.now(),'selection_expired');
-    const current=await driver.native('read',{hwnd:entry.target.hwnd});
+    const current=await driver.native('read',{hwnd:entry.target.hwnd}).finally(()=>{
+      if(choices.get(token)===entry)choices.delete(token);
+    });
     versioned(expected);
     assert(!disposed&&!stopping&&!active&&sameWindow(entry.target,current)&&current.enabled&&!current.owned&&
       (current.name!=='notepad'||current.documentId),'window_changed');
@@ -96,7 +121,6 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
     const turning=active;
     stoppingChatId=turning?.chatId??grant?.chatId??stoppingChatId;
     grant=null;active=null;choices.clear();clearTimeout(timer);generation++;stopping=true;stopError=null;
-    for(const permit of turning?.approvals.values()||[])permit.revoke();
     turning?.closeTransport?.();
     const cleanup=driver.stop();
     if(stopConversation)Promise.resolve(turning?.stop()).catch(()=>{});
@@ -113,33 +137,58 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
   function pause(turn){
     if(active===turn)void revoke({stopConversation:false}).catch(()=>{});
   }
-  const freeze=({chatId,binding})=>!disposed&&!stopping&&!stopError&&grant?.chatId===chatId&&sameBinding(grant.binding,binding)?grant:null;
-  function capture({chatId,binding,computerAuthorizationVersion}){
-    if(!grant||grant.chatId!==chatId||grant.binding?.provider!==binding?.provider||grant.binding?.companionId!==binding?.companionId)return null;
+  function observeSelection(chatId,matches){
+    if(grant&&(!chatId||grant.chatId===chatId)&&!matches(grant.chatId,grant.binding)){
+      void revoke().catch(()=>{});
+      return;
+    }
+    let expired=false;
+    for(const [token,entry] of choices)if((!chatId||entry.chatId===chatId)&&!matches(entry.chatId,entry.binding)){
+      choices.delete(token);expired=true;
+    }
+    if(expired)publish();
+  }
+  function freeze({chatId,binding}){
+    if(disposed||stopping||stopError||grant?.chatId!==chatId)return null;
+    if(!sameBinding(grant.binding,binding)){
+      void revoke().catch(()=>{});
+      return null;
+    }
+    return grant;
+  }
+  function capture({chatId,binding,selectionKey,computerAuthorizationVersion}){
+    if(!grant||grant.chatId!==chatId)return null;
     if(computerAuthorizationVersion!==grant.version)return null;
+    observeSelection(chatId,(_id,previous)=>previous.provider===binding?.provider&&previous.companionId===binding?.companionId&&
+      (selectionKey===undefined||previous.selectionKey===undefined||previous.selectionKey===selectionKey));
     return grant;
   }
   function prepare(context){
     if(!grant||context.authorization!==grant||freeze(context)!==grant)return null;
     assert(!active,'computer_busy');
-    const turn={...context,generation,grant,count:0,images:0,snapshot:null,approvals:new Map()};
+    const capability=context.capability??computerCapability(context.binding?.provider);
+    const transport=capability?.transport??context.transport??'process-env';
+    const turn={...context,transport,generation,grant,count:0,images:0,snapshot:null,approveInspect:capability?.approveInspect,
+      identityReady:!context.requireNativeIdentity};
+    const approvalTimeoutMs=capability?.approvalTimeoutMs??gatewayApprovalTimeoutMs;
+    const requestTimeoutMs=approvalTimeoutMs+executionTimeoutMs+5000;
     active=turn;
     clearTimeout(timer);
     publish();
-    return {tools:computerTools,hostApproval:context.hostApproval,compactName:context.binding?.provider==='antigravity',
-      requireAcpDiscovery:context.binding?.provider==='antigravity'||context.binding?.provider==='codebuddy',
-      profileDir:context.profileDir,approve:context.hostApproval?approve:undefined,approval:{application:safeTitle(grant.target.name),actions:{
-      computer_click:'后台点击',computer_write_text:'向空白正文写入文字',
-    }},instructions:external+' 先检查窗口。所有电脑操作仅限已经授权的窗口并使用后台投递。',
+    return {tools:computerTools,transport,compactName:capability?.compactName,
+      requireAcpDiscovery:['acp','zcode'].includes(capability?.path),compatibility:turn.binding?.compatibility,observation:turn.binding?.observation,
+      profileDir:context.profileDir,computer:true,requestTimeoutMs,
+      confirmIdentity(){if(active===turn&&!context.signal.aborted)turn.identityReady=true;},
+      suspendIdentity(){turn.identityReady=false;},
+      instructions:external+' 先检查窗口。所有电脑操作仅限已经授权的窗口并使用后台投递。',
       bindTransport:close=>{turn.closeTransport=close;context.signal.throwIfAborted();if(active!==turn)close();},
-      ready:context.hostApproval?()=>driver.warmup?.(()=>{
+      ready:()=>driver.warmup?.(()=>{
         context.signal.throwIfAborted();
         assert(active===turn&&grant===turn.grant&&generation===turn.generation,'authorization_revoked');
-      }):undefined,
+      }),
       close(reason){
         if(active!==turn)return;
         if(reason==='revoke'){pause(turn);return;}
-        for(const permit of turn.approvals.values())permit.revoke();
         active=null;clearTimeout(timer);publish();
         timer=setTimeout(()=>{
           if(!active)void driver.stop().catch(()=>{
@@ -150,37 +199,52 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
         },25000);
         timer.unref();
       },
-      call(name,args,signal){
-        if(pending>=4)return Promise.resolve(error('computer_busy'));
+      async call(name,args,signal){
+        if(pending>=4)return error('computer_busy');
         pending++;
-        const result=queue.then(()=>handle(turn,name,args,signal));
-        queue=result.catch(()=>{});
-        return result.finally(()=>{pending--;});
+        try{
+          guardTurn(turn,signal);
+          assert(++turn.count<=24,'call_budget');
+          validateCall(name,args);
+          if(name==='computer_write_text')turn.recordWriteText?.(args.text);
+          // ACP and SDK approvals do not carry a trusted identifier into MCP.
+          // Await this HTTP request's own card before queuing any driver work.
+          if(requiresApproval(turn,name)){
+            const summary=name==='computer_write_text'?{characters:args.text.length}:
+              name==='computer_click'&&Number.isSafeInteger(args.x)&&Number.isSafeInteger(args.y)?{x:args.x,y:args.y}:undefined;
+            const detail=approvalDetail(turn,name,args);
+            const accepted=await turn.requestApproval?.({toolName:actions[name],application:safeTitle(turn.grant.target.name),
+              summary,compatibility:turn.binding?.compatibility,defaultToNo:true,...detail?{localDetail:true}:{}},signal,approvalTimeoutMs,detail);
+            guardTurn(turn,signal);
+            assert(accepted,'approval_required');
+          }
+          const result=queue.then(()=>handle(turn,name,args,AbortSignal.any([signal,AbortSignal.timeout(executionTimeoutMs)])));
+          queue=result.catch(()=>{});
+          const response=await result;
+          if(!response.isError&&active===turn&&!signal.aborted&&!turn.toolReady){
+            turn.toolReady=true;
+            publish();
+          }
+          return response;
+        }catch(caught){return requestError(caught);}
+        finally{pending--;}
       }};
-
-    function approve(name,args,signal){
-      if(active!==turn||grant!==turn.grant||generation!==turn.generation||context.signal.aborted||signal?.aborted||
-         !['computer_click','computer_write_text'].includes(name)||!args||typeof args!=='object'||Array.isArray(args))return null;
-      const key=approvalKey(turn,name,args);
-      turn.approvals.get(key)?.revoke();
-      if(turn.approvals.size>=24)return null;
-      const permit={expires:Date.now()+15000,revoked:false,revoke,finish};
-      const expiry=setTimeout(revoke,15000).unref();
-      function revoke(){permit.revoked=true;finish();}
-      function finish(){
-        if(turn.approvals.get(key)===permit)turn.approvals.delete(key);
-        clearTimeout(expiry);
-        signal?.removeEventListener('abort',revoke);
-      }
-      turn.approvals.set(key,permit);
-      signal?.addEventListener('abort',revoke,{once:true});
-      return revoke;
-    }
+  }
+  function guardTurn(turn,signal){
+    assert(!disposed&&!stopping&&turn.identityReady&&!signal.aborted&&!turn.signal.aborted&&active===turn&&
+      grant===turn.grant&&generation===turn.generation,'authorization_revoked');
+  }
+  function validateCall(name,args){
+    assert(args&&typeof args==='object'&&!Array.isArray(args),'invalid_parameters');
+    const definition=computerTools.find(tool=>tool.name===name);
+    assert(definition&&Object.keys(args).every(key=>Object.hasOwn(definition.inputSchema.properties,key)),'invalid_parameters');
+    if(name==='computer_write_text')assert(typeof args.token==='string'&&typeof args.text==='string'&&
+      args.text.length>0&&args.text.length<=1800,'invalid_write');
+    else if(name==='computer_click')assert(Object.hasOwn(args,'token')?typeof args.token==='string'&&Object.keys(args).length===1:
+      typeof args.snapshot==='string'&&Number.isSafeInteger(args.x)&&Number.isSafeInteger(args.y),'invalid_coordinates');
   }
   async function handle(turn,name,args,signal){
-    let permit;
-    const guard=()=>assert(!disposed&&!stopping&&!signal.aborted&&!turn.signal.aborted&&!permit?.revoked&&active===turn&&
-      grant===turn.grant&&generation===turn.generation,'authorization_revoked');
+    const guard=()=>guardTurn(turn,signal);
     const verify=async()=>{
       guard();
       let current;
@@ -222,19 +286,10 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
     };
     try{
       guard();
-      assert(++turn.count<=24,'call_budget');
-      assert(args&&typeof args==='object'&&!Array.isArray(args),'invalid_parameters');
-      const definition=computerTools.find(tool=>tool.name===name);
-      assert(definition&&Object.keys(args).every(key=>Object.hasOwn(definition.inputSchema.properties,key)),'invalid_parameters');
-      if(turn.hostApproval&&name!=='computer_inspect'){
-        const key=approvalKey(turn,name,args);
-        permit=turn.approvals.get(key);
-        turn.approvals.delete(key);
-        assert(!permit?.revoked&&permit?.expires>=Date.now(),'approval_required');
-      }
       if(name==='computer_inspect'){
         turn.snapshot=null;
-        const withImage=turn.images<6;
+        const controlsOnly=turn.binding?.observation==='controls';
+        const withImage=!controlsOnly&&turn.images<6;
         const {state,result}=await read(withImage);
         const controls=new Map();
         const target=await verify();
@@ -271,12 +326,13 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
         }
         guard();
         turn.snapshot=snapshot;
-        const observation={snapshot:snapshot.id,controls:shown,image:image?summary:null,
-          note:state.screenshot_composited?'截图包含合成桌面，已丢弃。':!image?'没有可安全使用的截图。':
+        const observation={...!controlsOnly?{snapshot:snapshot.id}:{},controls:shown,image:image?summary:null,
+          note:controlsOnly?'仅控件模式，请使用控件 token。':state.screenshot_composited?'截图包含合成桌面，已丢弃。':!image?'没有可安全使用的截图。':
             !snapshot.image?'无法可靠映射截图坐标，请使用控件 token。':undefined};
         const payload=reply(external+'\n'+JSON.stringify(observation),summary,image);
         // Some MCP clients forward structuredContent in place of the text block.
-        if(turn.hostApproval)payload.structuredContent.observation=observation;
+        if(turn.transport==='headers')
+          payload.structuredContent.observation=observation;
         return payload;
       }
       const snapshot=turn.snapshot;
@@ -343,12 +399,9 @@ export function createComputerGateway({driver,changed,initialVersion=0}){
       const confirmed=typeof actual==='string'&&(notepad?normalize(actual):actual)===expected;
       return confirmed?reply(external+'\n后台写入完成，独立回读与待写入文字一致。',{characters:expected.length}):
         error('write_unverified','文字已发送，回读未能确认全文一致。');
-    }catch(caught){
-      const code=typeof caught?.code==='string'&&/^[a-z_]{1,40}$/.test(caught.code)?caught.code:'computer_failed';
-      return error(code);
-    }finally{permit?.finish();}
+    }catch(caught){return requestError(caught);}
   }
-  return {publicState,versioned,publish,list,authorize,revoke,freeze,capture,prepare,async dispose(){
+  return {publicState,versioned,publish,list,authorize,revoke,observeSelection,freeze,capture,prepare,async dispose(){
     disposed=true;
     clearTimeout(timer);
     try{await revoke({stopConversation:true});}

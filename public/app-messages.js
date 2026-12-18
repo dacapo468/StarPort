@@ -1458,6 +1458,9 @@ function renderRun() {
           el,
           t,
           scope: chatId + ':' + state.run.id,
+          detail: request.method === 'computer/gateway'
+            ? () => api('/computer-use', 'POST', {action:'approval-detail',chatId,id:request.id,runId:approvalRunId})
+            : undefined,
           answer: answer => api('/chats/' + chatId + '/approval', 'POST', {...answer,runId:approvalRunId}),
           onError: error => toast(error.message)
         })

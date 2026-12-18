@@ -8,6 +8,7 @@ import { validateOptions } from '../src/providers.mjs';
 import { loadModels } from '../src/models.mjs';
 import { acpLaunchArgs, runAcp } from '../src/adapters/acp.mjs';
 import { runZCode } from '../src/adapters/zcode.mjs';
+import { computerCapability } from '../src/computer-use/capabilities.mjs';
 
 const fixture=String.raw`
 const {createInterface}=require('node:readline');
@@ -125,6 +126,27 @@ createInterface({input:process.stdin}).on('line',line=>{
       send({id:'permission',method:'session/request_permission',params:{toolCall:{toolCallId:'tool',title:'Read file',rawInput:{path:'sample.txt'}},options:[{kind:'allow_always',optionId:'permanent'},{kind:'allow_once',optionId:'once'},{kind:'reject_once',optionId:'reject'}]}});
       return;
     }
+    if(scenario?.startsWith('zcode-computer')){
+      const state={session:{sessionId:'s1'},settings:{mode:{current:'build'},model:{current:first,available:[{ref:first}]}},
+        projection:{config:{planEnabled:scenario==='zcode-computer-plan'}}};
+      if(['session/create','session/resume'].includes(r.method)){
+        verify(r.method===(scenario==='zcode-computer-resume'?'session/resume':'session/create'),'Wrong session entry point');
+        verify(p.mcpServers?.length===1&&p.mcpServers[0].type==='http'&&p.mcpServers[0].alwaysLoad&&p.mcpServers[0].isolation==='session','Missing protected MCP');
+        if(scenario==='zcode-computer-refused')return send({id:r.id,error:{code:-32602,message:'mcpServers refused'}});
+        return reply(state);
+      }
+      if(r.method==='session/setMode'||r.method==='session/setModel')return reply(state);
+      if(r.method==='session/subscribe')return reply({});
+      if(r.method==='session/close'){verify(p.sessionId==='s1','Close the scoped session');return reply({closed:true});}
+      if(r.method==='session/send'){
+        verify(['zcode-computer-new','zcode-computer-resume'].includes(scenario),'Protected turn was sent after setup failed');
+        reply({accepted:true});event('turn.started',{inputId:p.inputId});
+        event('part.delta',{field:'reasoning',delta:'PRIVATE_REASON'});
+        event('tool.updated',{kind:'result',toolCallId:'test-tool',toolName:'mcp__starport_redacted_0123456789abcdef__computer_inspect',input:'PRIVATE_INPUT',result:'PRIVATE_RESULT'});
+        event('turn.completed',{resultType:'success',response:'fixture completed'});
+        return;
+      }
+    }
     if(['session/create','session/resume'].includes(r.method)){
       load=r.method==='session/resume';
       if(!load)verify(p.persistence==='deferred','Unexpected catalog persistence');
@@ -158,6 +180,27 @@ createInterface({input:process.stdin}).on('line',line=>{
 const runtime=(wire,scenario)=>({command:process.execPath,prefixArgs:['-e',fixture,'--',wire,...scenario?[scenario]:[]]});
 const cwd=process.cwd();
 const image={mime:'image/png',data:'YQ=='};
+
+for(const name of ['new','resume','refused','missing-list','plan'])test(`ZCode protected session ${name}`,async()=>{
+  const events=[],closed=[];
+  const endpoint={computer:true,name:'starport_redacted_0123456789abcdef',
+    http:{name:'starport_redacted_0123456789abcdef',type:'http',url:'http://127.0.0.1:1/mcp',headers:[]},
+    requestTimeoutMs:35000,confirmIdentity(){},suspendIdentity(){},confirmAcpMount:async()=>name!=='missing-list',
+    close:reason=>closed.push(reason)};
+  const promise=runZCode({runtime:runtime('zcode','zcode-computer-'+name),runtimeVersion:'0.18.0',
+    capability:{...computerCapability('zcode'),verifiedVersions:['0.18.0']},options:{model:'local/alpha',permissionMode:'build'},
+    session:name==='resume'?'s1':undefined,prompt:'Fixture',cwd,turnMcp:endpoint,authorizedModel:'local/alpha',emit:e=>events.push(e),setControl(){}});
+  if(['new','resume'].includes(name)){
+    await promise;
+    assert.equal(events.find(event=>event.type==='final-answer')?.text,'fixture completed');
+    assert.equal(events.find(event=>event.type==='tool')?.name,'computer_inspect');
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE_/);
+  }else{
+    await assert.rejects(promise,{code:'computer_authorization_changed',beforeLaunch:true});
+    assert.deepEqual(closed,['revoke']);
+    assert.equal(events.length,0);
+  }
+});
 
 for(const [provider,wire,run] of [['qoder','acp',runAcp],['zcode','zcode',runZCode]]){
   test(`${provider} sends a companion reminder in the same session`,{timeout:10000},async()=>{

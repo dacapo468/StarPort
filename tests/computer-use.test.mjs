@@ -1,5 +1,7 @@
+import {computerCapability} from '../src/computer-use/capabilities.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
 import {mkdir,mkdtemp,readdir,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,14 +9,20 @@ import {fileURLToPath} from 'node:url';
 import sharp from 'sharp';
 import {mergeActivity,blockText} from '../src/activity.mjs';
 import {parseCodexActivity} from '../src/adapters/codex-events.mjs';
+import {parseClaudeEvent} from '../src/adapters/claude-events.mjs';
+import {parseAntigravityEvent} from '../src/adapters/antigravity-events.mjs';
 import {convertTurns} from '../src/history.mjs';
 import {createComputerGateway} from '../src/computer-use/gateway.mjs';
 import {openTurnMcp,TurnMcp} from '../src/turn-mcp.mjs';
 import {driverFiles,windowsDriver} from '../src/computer-use/driver.mjs';
 import {createHub} from '../src/server.mjs';
 import {runAcp} from '../src/adapters/acp.mjs';
+import {runCodex} from '../src/adapters/codex.mjs';
+import {runZCode} from '../src/adapters/zcode.mjs';
+import {runOllama} from '../src/adapters/ollama.mjs';
+import {Runner} from '../src/runner.mjs';
 import {antigravityModels} from '../src/models.mjs';
-import {computerModelId} from '../src/computer-use/capabilities.mjs';
+import {computerApproval,computerModelId} from '../src/computer-use/capabilities.mjs';
 
 test('reserved MCP results redact on live, merge, and history paths without a plugin instance',()=>{
   const raw={type:'mcpToolCall',id:'item-1',server:'starport_redacted_fixture_1234',tool:'inspect',
@@ -61,7 +69,7 @@ test('an MCP error without server metadata cannot leak to any SSE frame, SQLite 
     }
     return output;
   })();
-  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model'}}});
+  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model',permissionMode:'ask',sandbox:'workspace-write'}}});
   await hub.runner.start(chat.id,'test redaction');
   await hub.runner.active.get(chat.id)?.done;
   const emitted=await observed;
@@ -107,10 +115,45 @@ async function grant(gateway){
   const [choice]=await gateway.list('chat');
   await gateway.authorize('chat',choice.selectionToken,gateway.publicState().version);
   const controller=new AbortController();
-  const turn=gateway.prepare({chatId:'chat',authorization:gateway.freeze({chatId:'chat'}),runId:'turn',signal:controller.signal,stop(){}});
+  const turn=gateway.prepare({chatId:'chat',authorization:gateway.freeze({chatId:'chat'}),runId:'turn',signal:controller.signal,requestApproval:async()=>true,stop(){}});
   const call=(name,args={})=>turn.call(name,args,controller.signal);
   return {turn,call,controller};
 }
+
+test('approval detail names the control and previews the write only for the local card',async()=>{
+  const f=fixture();
+  f.tree.push({role:'Button',label:'保'+String.fromCharCode(0x202e)+'存\n按钮',enabled:true,element_token:'save',element_index:3},
+    {role:'Button',label:'SECRET_LABEL',enabled:true,element_token:'masked',element_index:4,is_password:true});
+  const [choice]=await f.gateway.list('chat');
+  await f.gateway.authorize('chat',choice.selectionToken,f.gateway.publicState().version);
+  const controller=new AbortController(),requests=[];
+  const turn=f.gateway.prepare({chatId:'chat',authorization:f.gateway.freeze({chatId:'chat'}),runId:'turn',signal:controller.signal,
+    requestApproval:async(params,_signal,_timeout,detail)=>{requests.push({params,detail});return true;},stop(){}});
+  const call=(name,args={})=>turn.call(name,args,controller.signal);
+  const inspect=async()=>JSON.parse((await call('computer_inspect')).content[0].text.split('\n')[1]);
+  let packet=await inspect();
+  const byRole=role=>packet.controls.find(control=>control.role===role).token;
+  assert.equal((await call('computer_click',{token:packet.controls.find(control=>control.label.startsWith('保')).token})).isError,undefined);
+  packet=await inspect();
+  await call('computer_click',{token:packet.controls.find(control=>control.role==='Button'&&!control.label.startsWith('保')).token});
+  packet=await inspect();
+  const longText='第一行\n'+String.fromCharCode(0x200b)+'字'.repeat(120);
+  assert.equal((await call('computer_write_text',{token:byRole('Document'),text:longText})).isError,undefined);
+  const [save,masked,write]=requests;
+  assert.deepEqual(save.detail,{control:{type:'按钮',name:'保 存 按钮'}});
+  assert.deepEqual(masked.detail,{control:{type:'按钮',name:''}});
+  assert.equal(write.detail.control.type,'文档');
+  assert.equal(write.detail.characters,longText.length);
+  assert.equal(write.detail.preview,('第一行 '+'字'.repeat(120)).slice(0,80)+'...');
+  // The approval event carries only counts and flags; names and text stay in the local detail.
+  for(const {params} of requests){
+    assert.equal(params.localDetail,true);
+    assert.doesNotMatch(JSON.stringify(params),/保|SECRET_LABEL|字字|第一行/);
+  }
+  assert.equal(write.params.summary.characters,longText.length);
+  controller.abort();
+  await f.gateway.dispose();
+});
 
 test('gateway binds the window, drops composited images, and refuses unsafe or nonempty writes',async()=>{
   const f=fixture(),{call}=await grant(f.gateway);
@@ -133,6 +176,24 @@ test('gateway binds the window, drops composited images, and refuses unsafe or n
   f.setWindow({owned:true});
   assert.match((await call('computer_inspect')).content[0].text,/owned_window/);
   assert.equal(f.gateway.publicState().authorization,null);
+  await f.gateway.dispose();
+});
+
+test('controls-only authorization never requests a screenshot and still accepts control tokens',async()=>{
+  const f=fixture(),binding={provider:'qwen',observation:'controls'};
+  const [choice]=await f.gateway.list('chat',binding);
+  await f.gateway.authorize('chat',choice.selectionToken,f.gateway.publicState().version,binding);
+  const signal=new AbortController().signal;
+  const turn=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),
+    runId:'turn',signal,requestApproval:async()=>true,stop(){}});
+  const result=await turn.call('computer_inspect',{},signal);
+  assert.equal(f.calls.find(call=>call.name==='get_window_state').args.include_screenshot,false);
+  assert.equal(result.content.length,1);
+  const snapshot=result.structuredContent.observation;
+  assert.match(snapshot.note,/仅控件模式/);
+  assert.equal(snapshot.snapshot,undefined);
+  assert.equal((await turn.call('computer_click',{snapshot:'forged',x:20,y:20},signal)).isError,true);
+  assert.equal((await turn.call('computer_write_text',{token:snapshot.controls[0].token,text:'fixture'},signal)).isError,undefined);
   await f.gateway.dispose();
 });
 
@@ -197,7 +258,7 @@ test('Runner ends a visible grant that expires during startup and runs a deliber
     emit({type:'replace',text:'ordinary chat'});
   }}});
   t.after(async()=>{await hub.close();await rm(root,{recursive:true,force:true});});
-  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model'}}});
+  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model',permissionMode:'ask',sandbox:'workspace-write'}}});
   const authorizeVersion=4;
   hub.runner.turnMcp.add('computer-fixture',()=>{preparations++;return null;},context=>
     context.computerAuthorizationVersion===authorizeVersion?{version:authorizeVersion}:null);
@@ -228,7 +289,7 @@ test('local HTTP sends mount only with the current grant version, and Goal start
   t.after(async()=>{await hub.close();await f.gateway.dispose();await rm(root,{recursive:true,force:true});});
   hub.runner.turnMcp.add('computer-fixture',f.gateway.prepare,f.gateway.capture);
   const origin='http://127.0.0.1:'+await hub.listen();
-  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model'}}});
+  const chat=hub.store.newChat({provider:'codex',workspace:root,options:{codex:{model:'fixture-model',permissionMode:'ask',sandbox:'workspace-write'}}});
   const {binding}=await hub.runner.computerTarget(chat.id,{});
   const authorize=async()=>{const [choice]=await f.gateway.list(chat.id,binding);
     return (await f.gateway.authorize(chat.id,choice.selectionToken,f.gateway.publicState().version,binding)).authorization.version;};
@@ -258,10 +319,152 @@ test('local HTTP sends mount only with the current grant version, and Goal start
   assert.deepEqual(launched.slice(-2).map(row=>row.mode),['goal','goal']);
 });
 
+function codexReply(parts){
+  const text=parts.join('');
+  return [...parts.flatMap(delta=>parseCodexActivity('item/agentMessage/delta',{itemId:'codex-text',delta})),
+    ...parts.flatMap(delta=>parseCodexActivity('item/plan/delta',{itemId:'codex-plan',delta})),
+    ...parseCodexActivity('turn/plan/updated',{turnId:'turn',explanation:text,plan:[{step:text,status:'pending'}]}),
+    ...parseCodexActivity('turn/diff/updated',{turnId:'turn',diff:text})];
+}
+
+function claudeReply(parts){
+  const state={};
+  const events=[{type:'message_start',message:{id:'claude-message'}},
+    {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+    ...parts.map(text=>({type:'content_block_delta',index:0,delta:{type:'text_delta',text}})),
+    {type:'content_block_stop',index:0}];
+  return events.flatMap(event=>parseClaudeEvent({type:'stream_event',event},state));
+}
+
+function agyReply(parts){
+  const state={};
+  return [...parts.map(text_delta=>({event:'step_update',step_update:{step_type:'agent_response',step_index:1,text_delta}})),
+    {event:'step_update',step_update:{step_type:'error_message',step_index:2,text:parts.join('')}}]
+    .flatMap(event=>parseAntigravityEvent(event,state));
+}
+
+async function verifyProtectedActivity(t,provider,scenario,activityEvents){
+  const root=await mkdtemp(join(tmpdir(),'starport-computer-echo-'));
+  const f=fixture(),cardReady=Promise.withResolvers();
+  const stream=new AbortController(),privateText='write-canary-9132';
+  const registry={identity:()=> 'fixture-runtime',probe:async()=>({installed:true,loggedIn:true,version:'2.1.337',runtimeId:'fixture-runtime'}),
+    models:async()=>({models:[{id:'fixture-model'}]}),resolve:()=>({command:process.execPath,prefixArgs:[]}),record(){}};
+  const implementation=async({turnMcp,emit,signal})=>{
+    turnMcp.confirmIdentity();
+    for(const event of await activityEvents(['Wrote write-canary-','9132.']))emit(event);
+    emit({type:'replace',text:'Wrote '+privateText+'.'});
+    emit({type:'session',id:'protected-fixture-native'});
+    const inspect=await turnMcp.call('computer_inspect',{},signal);
+    const {controls}=JSON.parse(inspect.content[0].text.split('\n')[1]);
+    emit({type:'tool',id:'live-window-write',server:turnMcp.name,name:'computer_write_text',status:'running'});
+    const result=await turnMcp.call('computer_write_text',{token:controls.find(row=>row.editable).token,text:privateText},signal);
+    signal.throwIfAborted();
+    assert.equal(!!result.isError,scenario==='reject');
+    if(scenario==='error')throw new Error('Tool failed after '+privateText);
+    emit({type:'final-answer',text:'Wrote '+privateText+'.'});
+  };
+  const hub=createHub({dataDir:root,registry,port:0,implementations:{[provider]:implementation}});
+  t.after(async()=>{stream.abort();await hub.close();await f.gateway.dispose();await rm(root,{recursive:true,force:true});});
+  hub.runner.turnMcp.add('computer-fixture',context=>{
+    const requestApproval=(...args)=>{
+      const response=context.requestApproval(...args);
+      cardReady.resolve();
+      return response;
+    };
+    return {...f.gateway.prepare({...context,requestApproval}),transport:'direct'};
+  },f.gateway.capture);
+  const origin='http://127.0.0.1:'+await hub.listen();
+  const headers={Origin:origin,'X-Hub-Token':hub.token,'Content-Type':'application/json'};
+  const response=await fetch(origin+'/api/events',{headers,signal:stream.signal});
+  const published=(async()=>{
+    const decoder=new TextDecoder();
+    let output='';
+    for await(const bytes of response.body){
+      output+=decoder.decode(bytes,{stream:true});
+      if(output.includes('protected-fixture-finished'))return output;
+    }
+  })().catch(error=>{if(!stream.signal.aborted)throw error;});
+  const chat=hub.store.newChat({provider,workspace:root,options:{[provider]:{model:'fixture-model',permissionMode:provider==='codex'?'ask':'default'}}});
+  const {binding}=await hub.runner.computerTarget(chat.id,{});
+  const [choice]=await f.gateway.list(chat.id,binding);
+  const {authorization}=await f.gateway.authorize(chat.id,choice.selectionToken,f.gateway.publicState().version,binding);
+  const sent=await hub.runner.start(chat.id,'write synthetic text',[],{localDirect:true,computerAuthorizationVersion:authorization.version});
+  await Promise.race([cardReady.promise,sent.done.then(()=>assert.fail('No live gateway approval'))]);
+  const run=hub.runner.active.get(chat.id),[card]=run.approvals.values();
+  assert.equal(run.message.content,'');
+  assert.equal(run.message.details.tools.find(row=>row.id==='live-window-write')?.status,'running');
+  const rows=()=>hub.store.db.prepare(`SELECT m.content,m.details,t.data AS trace FROM messages m
+    LEFT JOIN message_traces t ON t.message_id=m.id WHERE m.chat_id=?`).all(chat.id);
+  assert.doesNotMatch(JSON.stringify(rows()),/write-canary-/);
+  assert.doesNotMatch(JSON.stringify(hub.runner.live(chat.id)),/write-canary-/);
+  if(scenario==='cancel')await hub.runner.stop(chat.id);
+  else{
+    const decision=scenario==='reject'?'decline':'accept';
+    const approval=await fetch(origin+'/api/chats/'+chat.id+'/approval',{method:'POST',headers,body:JSON.stringify({id:card.id,runId:run.id,decision})});
+    assert.equal(approval.status,200,await approval.text());
+  }
+  await sent.done;
+  hub.runner.broadcast('refresh',{chatId:chat.id,checkpoint:'protected-fixture-finished'});
+  assert.equal(f.document,['approve','error'].includes(scenario)?privateText:'');
+  const answer=hub.store.messages(chat.id,{trace:true}).at(-1);
+  assert.equal(answer.status,scenario==='error'?'error':scenario==='cancel'?'interrupted':'complete');
+  assert.equal(answer.content,'Wrote [电脑操作文字已隐藏].');
+  const activity=JSON.stringify(answer.details.activity),sse=await published;
+  assert.match(activity,/电脑操作文字已隐藏/);
+  assert.ok(!answer.details.activity.some(row=>row.kind==='thinking'));
+  if(provider==='codex')assert.equal(answer.details.activity.find(row=>row.nativeType==='turnPlan').plan[0].step,answer.content);
+  assert.match(sse,/computer\/gateway/);
+  assert.match(sse,/live-window-write/);
+  assert.match(sse,/电脑操作文字已隐藏/);
+  assert.ok(rows().some(row=>row.trace?.includes('电脑操作文字已隐藏')));
+  for(const medium of [sse,JSON.stringify(rows()),JSON.stringify(answer)])assert.doesNotMatch(medium,/write-canary-/);
+  let reads=0;
+  hub.runner.activityHistory={read(){reads++;return {messages:[]};}};
+  const emptyActivity={...answer,details:{...answer.details,activity:[],tools:[]}};
+  await hub.runner.prepareMessages(chat.id,[emptyActivity]);
+  assert.equal(reads,0);
+  assert.deepEqual(emptyActivity.details.activity,[]);
+}
+
+for(const [provider,parse] of [['codex',codexReply],['claude',claudeReply]]){
+  for(const scenario of ['approve','reject','cancel','error']){
+    test(`${provider} native reply and activity stay private on ${scenario}`,{timeout:10000},t=>
+      verifyProtectedActivity(t,provider,scenario,parse));
+  }
+}
+
+test('protected activities use one filter for all provider event shapes',{timeout:10000},t=>{
+  const activityEvents=async parts=>{
+    const text=parts.join(''),model='activity-model';
+    const server=createServer((req,res)=>{
+      req.resume();
+      if(req.url==='/api/chat')return res.end(JSON.stringify({model,done:true,message:{content:text,thinking:text}})+'\n');
+      res.end(JSON.stringify(req.url==='/api/tags'?{models:[{name:model}]}:{capabilities:['completion','thinking']}));
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>{server.closeAllConnections();server.close();});
+    const fixturePath=fileURLToPath(new URL('./fixtures/computer-use-activity.mjs',import.meta.url));
+    const cliRuntime=wire=>({command:process.execPath,prefixArgs:[fixturePath,wire,text]});
+    const parsers=[...['qwen','codebuddy','antigravity'].map(provider=>[runAcp,{provider,runtime:cliRuntime('acp')}]),
+      [runZCode,{provider:'zcode',runtime:cliRuntime('zcode')}],
+      [runOllama,{provider:'ollama',runtime:{env:{OLLAMA_HOST:`http://127.0.0.1:${server.address().port}`}},options:{model}}]];
+    const decoded=await Promise.all(parsers.map(async([run,params])=>{
+      const events=[];
+      await run({cwd:process.cwd(),prompt:'Synthetic parser fixture',options:{},signal:t.signal,
+        emit:event=>events.push(event),setControl(){},...params});
+      assert.ok(events.some(event=>event.type==='final-answer'&&event.text===text),params.provider);
+      assert.ok(events.some(event=>event.type==='activity'&&event.item.kind==='thinking'),params.provider);
+      return events.filter(event=>['activity','delta','replace','final-answer'].includes(event.type));
+    }));
+    return [...[codexReply,claudeReply,agyReply].flatMap(parse=>parse(parts)),...decoded.flat()];
+  };
+  return verifyProtectedActivity(t,'codex','approve',activityEvents);
+});
+
 test('the same partner can use a native model alias or change effort, but switching models requires a fresh grant',async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-computer-model-'));
   const model='claude-opus-4-8',effort={source:'native',choices:[{value:'low'},{value:'high'}]};
-  const registry={probe:async()=>({installed:true,loggedIn:true,version:'2.1.337'}),resolve:()=>({command:process.execPath,prefixArgs:[]}),
+  const registry={identity:()=> 'claude-fixture',probe:async()=>({installed:true,loggedIn:true,version:'2.1.337',runtimeId:'claude-fixture'}),resolve:()=>({command:process.execPath,prefixArgs:[]}),
     models:async()=>({models:[{id:'opus',resolvedModel:model,effort},{id:'sonnet',resolvedModel:'claude-sonnet-4-6',effort}]}),record(){}};
   const hub=createHub({dataDir:root,registry,port:0,implementations:{claude:async({turnMcp,emit})=>{
     assert.ok(turnMcp);
@@ -280,11 +483,15 @@ test('the same partner can use a native model alias or change effort, but switch
     hub.store.updateChat(chat.id,{options:{claude:{...selected,permissionMode:'default'}}});
     const target=await hub.runner.computerTarget(chat.id,{});
     assert.equal(!!f.gateway.freeze({chatId:chat.id,binding:target.binding}),selected.model===model);
+    if(selected.model!==model){
+      await assert.rejects(hub.runner.start(chat.id,'fixture run',[],{localDirect:true,computerAuthorizationVersion:authorization.version}),
+        {code:'computer_authorization_changed'});
+      continue;
+    }
     await hub.runner.start(chat.id,'fixture run',[],{localDirect:true,computerAuthorizationVersion:authorization.version});
     await hub.runner.active.get(chat.id)?.done;
     const answer=hub.store.messages(chat.id).at(-1);
-    if(selected.model===model)assert.equal(answer.content,'mounted');
-    else assert.match(answer.details.error,/模型.*变更/);
+    assert.equal(answer.content,'mounted');
   }
 });
 
@@ -330,11 +537,15 @@ test('agy print-catalog tiers share one window grant across both model ID forms'
     hub.store.updateChat(chat.id,{options:{antigravity:{...defaults,...selected}}});
     const target=await hub.runner.computerTarget(chat.id,{});
     assert.equal(!!f.gateway.freeze({chatId:chat.id,binding:target.binding}),sameModel);
+    if(!sameModel){
+      await assert.rejects(hub.runner.start(chat.id,'fixture run',[],{localDirect:true,computerAuthorizationVersion:authorization.version}),
+        {code:'computer_authorization_changed'});
+      continue;
+    }
     await hub.runner.start(chat.id,'fixture run',[],{localDirect:true,computerAuthorizationVersion:authorization.version});
     await hub.runner.active.get(chat.id)?.done;
     const answer=hub.store.messages(chat.id).at(-1);
-    if(sameModel)assert.equal(answer.content,'mounted');
-    else assert.match(answer.details.error,/模型.*变更/);
+    assert.equal(answer.content,'mounted');
   }
 });
 
@@ -569,48 +780,91 @@ test('turn MCP requires loopback bearer and rejects requests after abort',async(
   }finally{server.close();}
 });
 
-test('a native receipt is one use, exact-argument, cancellable and isolated from Codex approval semantics',async()=>{
+test('three identical HTTP requests can only use the approval of the specific waiting request',{timeout:5000},async t=>{
   const f=fixture(),binding={provider:'claude',companionId:'claude-one',runtimeId:'local-v1'};
   const [choice]=await f.gateway.list('chat',binding);
   await assert.rejects(()=>f.gateway.authorize('chat',choice.selectionToken,f.gateway.publicState().version,{...binding,companionId:'claude-two'}),/selection_expired/);
   const [actual]=await f.gateway.list('chat',binding);
   await f.gateway.authorize('chat',actual.selectionToken,f.gateway.publicState().version,binding);
-  assert.equal(f.gateway.freeze({chatId:'chat',binding:{...binding,runtimeId:'other-cli'}}),null);
-  assert.equal(f.gateway.freeze({chatId:'chat',binding:{...binding,companionId:'claude-two'}}),null);
-  const controller=new AbortController();
+  const controller=new AbortController(),cards=[],arrivals=Array.from({length:3},()=>Promise.withResolvers());
   const turn=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),
-    runId:'native-run',hostApproval:true,signal:controller.signal,stop(){}});
-  const inspect=await turn.call('computer_inspect',{},controller.signal);
-  const token=inspect.structuredContent.observation.controls[0].token;
-  const args={token,text:'本次批准正文'};
-  const write=input=>turn.call('computer_write_text',input,controller.signal);
-  assert.equal((await write(args)).structuredContent.summary.errorCode,'approval_required');
-  const denied=new AbortController();
-  turn.approve('computer_write_text',args,denied.signal);
-  denied.abort();
-  assert.equal((await write(args)).structuredContent.summary.errorCode,'approval_required');
-  turn.approve('computer_write_text',args);
-  assert.equal((await write({...args,text:'一份不同的正文'})).structuredContent.summary.errorCode,'approval_required');
-  assert.equal((await write({text:args.text,token})).isError,undefined);
-  assert.equal((await write(args)).structuredContent.summary.errorCode,'approval_required');
+    runId:'gateway-run',capability:{transport:'headers'},signal:controller.signal,stop(){},
+    requestApproval(_params,signal){
+      const card=Promise.withResolvers();
+      signal.addEventListener('abort',()=>card.resolve(false),{once:true});
+      arrivals[cards.length]?.resolve(card);
+      cards.push(card);
+      return card.promise;
+    }});
+  const endpoint=await openTurnMcp('computer-use',turn,controller.signal);
+  t.after(async()=>{controller.abort();endpoint.close();await f.gateway.dispose();});
+  const headers={...Object.fromEntries(endpoint.http.headers.map(h=>[h.name,h.value])),Accept:'application/json, text/event-stream','Content-Type':'application/json'};
+  const tool=async(name,args)=> (await (await fetch(endpoint.url,{method:'POST',headers,
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})).json()).result;
+  const inspect=await tool('computer_inspect',{});
+  const args={token:inspect.structuredContent.observation.controls[0].token,text:'本次批准正文'};
+  const first=tool('computer_write_text',args);
+  const firstCard=await arrivals[0].promise;
+  const second=tool('computer_write_text',args);
+  const secondCard=await arrivals[1].promise;
+  const third=tool('computer_write_text',args);
+  const thirdCard=await arrivals[2].promise;
+  thirdCard.resolve(true);
+  assert.equal((await third).isError,undefined);
+  firstCard.resolve(false);
+  secondCard.resolve(false);
+  for(const unapproved of [first,second])
+    assert.equal((await unapproved).structuredContent.summary.errorCode,'approval_required');
+  assert.equal(cards.length,3);
   assert.equal(f.calls.filter(row=>row.name==='type_text').length,1);
-  turn.approve('computer_write_text',args);
-  await f.gateway.revoke();
-  assert.equal((await write(args)).structuredContent.summary.errorCode,'authorization_revoked');
-  assert.equal(f.calls.filter(row=>row.name==='type_text').length,1);
+  assert.equal(f.document,args.text);
 });
+
+for(const compatibility of ['verified','compatible'])test(
+  'auto-approving permission modes run inspect, click and write without host cards ('+compatibility+')',{timeout:5000},async t=>{
+    const f=fixture(),binding={provider:'antigravity',companionId:'gemini',runtimeId:'local',modelId:'gemini-4-neon',
+      mode:'auto',approval:'auto',compatibility};
+    const [choice]=await f.gateway.list('chat',binding);
+    await f.gateway.authorize('chat',choice.selectionToken,f.gateway.publicState().version,binding);
+    assert.equal(f.gateway.publicState().authorization.approval,'auto');
+    const controller=new AbortController();
+    let cards=0;
+    const turn=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),
+      runId:'auto-run',capability:{transport:'headers'},signal:controller.signal,stop(){},
+      requestApproval:async()=>{cards++;return false;}});
+    const endpoint=await openTurnMcp('computer-use',turn,controller.signal);
+    t.after(async()=>{controller.abort();endpoint.close();await f.gateway.dispose();});
+    const headers={...Object.fromEntries(endpoint.http.headers.map(h=>[h.name,h.value])),Accept:'application/json, text/event-stream','Content-Type':'application/json'};
+    const tool=async(name,args)=> (await (await fetch(endpoint.url,{method:'POST',headers,
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})).json()).result;
+    const inspect=await tool('computer_inspect',{});
+    assert.equal(inspect.isError,undefined,JSON.stringify(inspect.structuredContent));
+    const token=inspect.structuredContent.observation.controls[0].token;
+    const clicked=await tool('computer_click',{token});
+    assert.equal(clicked.isError,undefined,JSON.stringify(clicked.structuredContent));
+    // A click consumes the snapshot, so the partner inspects again before writing.
+    const fresh=(await tool('computer_inspect',{})).structuredContent.observation.controls[0].token;
+    const written=await tool('computer_write_text',{token:fresh,text:'自动批准正文'});
+    assert.equal(written.isError,undefined,JSON.stringify(written.structuredContent));
+    assert.equal(cards,0);
+    assert.equal(f.document,'自动批准正文');
+    // Authorization limits still apply without cards: a second write into the now non-empty editor is refused.
+    const again=(await tool('computer_inspect',{})).structuredContent.observation.controls[0].token;
+    assert.equal((await tool('computer_write_text',{token:again,text:'覆盖'})).isError,true);
+    assert.equal(f.document,'自动批准正文');
+  });
 
 for(const waitForDriver of [false,true])test(
   waitForDriver?'CodeBuddy loses an unconfirmed model while a write waits at the driver boundary':
     'CodeBuddy drift to DeepSeek closes MCP immediately after approval',
   {timeout:14000},async t=>{
     const root=await mkdtemp(join(tmpdir(),'starport-computer-drift-'));
-    const trigger=join(root,'send-model-update'),f=fixture(),controller=new AbortController();
+    const trigger=join(root,'send-model-update'),nativeReady=join(root,'native-ready'),f=fixture(),controller=new AbortController();
     const binding={provider:'codebuddy',companionId:'hunyuan',runtimeId:'local',modelId:'hy4std'};
     const [choice]=await f.gateway.list('chat',binding);
     await f.gateway.authorize('chat',choice.selectionToken,f.gateway.publicState().version,binding);
     const spec=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),
-      runId:'native-run',hostApproval:true,signal:controller.signal});
+      runId:'native-run',transport:'headers',signal:controller.signal,requestApproval:async()=>true});
     const text='PRIVATE_CANARY';
     const observation=(await spec.call('computer_inspect',{},controller.signal)).structuredContent.observation;
     const args={token:observation.controls[0].token,text};
@@ -626,21 +880,22 @@ for(const waitForDriver of [false,true])test(
     const rpc=(method,params)=>fetch(endpoint.url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
     await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}});
     await rpc('tools/list',{});
-    const requested=Promise.withResolvers();
-    let control,approved=0;
     const run=runAcp({provider:'codebuddy',runtime:{command:process.execPath,
       prefixArgs:[fileURLToPath(new URL('./fixtures/computer-use-acp.mjs',import.meta.url))],
       env:{STARPORT_COMPUTER_ACP_CASE:waitForDriver?'drift-unknown':'drift-deepseek',
-        STARPORT_COMPUTER_ACP_DRIFT_FILE:trigger,STARPORT_COMPUTER_ACP_ACTION_TOKEN:args.token}},
+        STARPORT_COMPUTER_ACP_DRIFT_FILE:trigger,STARPORT_COMPUTER_ACP_NATIVE_READY:nativeReady,STARPORT_COMPUTER_ACP_ACTION_TOKEN:args.token}},
       options:{model:'hy4std',permissionMode:'default'},authorizedModel:'hy4std',session:'fixture-session',cwd:root,prompt:'synthetic',
-      turnMcp:{...endpoint,approve(...parameters){const receipt=endpoint.approve(...parameters);if(receipt)approved++;return receipt;}},
-      signal:controller.signal,emit:event=>{if(event.type==='approval')requested.resolve(event.request.id);},
-      setControl:value=>control=value});
+      turnMcp:endpoint,signal:controller.signal,emit(){},setControl(){}});
     const failed=assert.rejects(run,error=>error.code==='computer_authorization_changed'&&error.beforeLaunch===false&&
       /实际模型已变更或无法确认/.test(error.message));
-    const approvalId=await Promise.race([requested.promise,run]);
-    await control.answer(approvalId,{decision:'accept'});
-    assert.equal(approved,1);
+    async function waitForNativePermission(){
+      for(let attempt=0;attempt<350;attempt++){
+        if(await readFile(nativeReady,'utf8').catch(()=>null)==='forwarded')return;
+        await new Promise(resolve=>setTimeout(resolve,10));
+      }
+      assert.fail('Native tool was never forwarded');
+    }
+    await Promise.race([waitForNativePermission(),run]);
     let write;
     if(waitForDriver){
       write=rpc('tools/call',{name:'computer_write_text',arguments:args}).catch(()=>undefined);
@@ -649,7 +904,6 @@ for(const waitForDriver of [false,true])test(
     await writeFile(trigger,'fixture update');
     await failed;
     assert.equal(f.gateway.publicState().authorization,null);
-    assert.equal(endpoint.approve('computer_write_text',args),null);
     await assert.rejects(rpc('tools/call',{name:'computer_inspect',arguments:{}}));
     await assert.rejects(rpc('tools/call',{name:'computer_write_text',arguments:args}));
     release.resolve();
@@ -659,3 +913,296 @@ for(const waitForDriver of [false,true])test(
     assert.equal(f.document,'');
     assert.equal(f.calls.filter(row=>row.name==='type_text').length,0);
   });
+
+
+// This profile uses the common ACP path, with no CodeBuddy or agy launch or event hooks.
+const standardAcp={path:'acp',transport:'headers',modes:['default','plan'],verifiedVersions:['1.2.3'],approvalTimeoutMs:500,
+  acp:{args:['acp'],freshSession:true,isolationEvidence:{capabilities:{subagents:false},config:{delegation:['disabled']}}}};
+for(const scenario of ['actions','unnamed','new-wrapper','unannounced','timeout','stop','drift','mode-drift','mode-unconfirmed','late-verified','late-compatible','late-verified-approved','late-compatible-approved'])test(
+  'standard ACP can use a descriptor alone: '+scenario,{timeout:20000},async t=>{
+    const f=fixture(),controller=new AbortController(),chatId='standard-chat',provider='fixture-acp';
+    const root=await mkdtemp(join(tmpdir(),'starport-standard-acp-'));
+    const log=join(root,'probe.log'),lateFile=join(root,'late-child');
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    const version=scenario.startsWith('late-verified')?'1.2.3':'1.2.4';
+    const registryId='standard',completed=Promise.withResolvers();
+    const runtimeFixture=fileURLToPath(new URL('./fixtures/computer-use-acp.mjs',import.meta.url));
+    const options={model:'fixture-model',permissionMode:scenario==='mode-unconfirmed'?'plan':'default'};
+    const registry={identity:()=>registryId,resolve:()=>({command:process.execPath,prefixArgs:[runtimeFixture],
+      env:{STARPORT_COMPUTER_ACP_CASE:'standard-probe',STARPORT_COMPUTER_ACP_COMPAT_LOG:log}}),
+      probe:async()=>({runtimeId:registryId,version})};
+    const runner=new Runner({setting:(_key,fallback)=>fallback,chat:()=>({provider,workspace:root})},registry,
+      event=>{if(event==='plugin-event')completed.resolve();});
+    const descriptors=new Map([[provider,standardAcp]]);
+    runner.computerCapability=id=>descriptors.get(id)??computerCapability(id);
+    runner.turnOptions=()=>({options});
+    const run={id:'standard-run',chatId,provider,controller,approvals:new Map(),inputChain:Promise.resolve()};
+    runner.active.set(chatId,run);
+    if(version==='1.2.4'){
+      assert.equal((await runner.computerTarget(chatId,{})).checking,true);
+      await completed.promise;
+      assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+    }
+    const target=await runner.computerTarget(chatId,{});
+    assert.equal(target.supported,true);
+    assert.equal(target.compatibility,version==='1.2.3'?'verified':'compatible');
+    const binding=target.binding;
+    const [selected]=await f.gateway.list(chatId,binding);
+    await f.gateway.authorize(chatId,selected.selectionToken,0,binding);
+    const events=[],cards=[],waiting=Promise.withResolvers();
+    const doesWrite=['actions','unnamed','new-wrapper','unannounced'].includes(scenario);
+    const entered=Promise.withResolvers(),release=Promise.withResolvers();
+    if(scenario.endsWith('-approved')){
+      const operation=version==='1.2.3'?'type_text':'get_window_state';
+      const driverCall=f.driver.call;
+      f.driver.call=async(name,input,identity,guard,verify)=>{
+        if(name===operation){await verify();entered.resolve();await release.promise;guard();}
+        return driverCall(name,input,identity,guard,verify);
+      };
+      t.after(()=>release.resolve());
+    }
+    const emit=event=>{
+      events.push(event);
+      if(event.type==='approval'){
+        cards.push(event.request);
+        run.approvals.set(event.request.id,event.request);
+        waiting.resolve(event.request);
+        if(doesWrite)queueMicrotask(async()=>{
+          const decision=[1,3].includes(cards.length)?'accept':'decline';
+          const args=[chatId,event.request.id,{decision,runId:run.id},null];
+          await assert.rejects(runner.answer(...args,{source:'remote'}),{status:403});
+          await runner.answer(...args,{source:'local'});
+        });
+      }
+      if(event.type==='approval-resolved')run.approvals.delete(event.id);
+    };
+    const spec=f.gateway.prepare({chatId,binding,capability:standardAcp,requireNativeIdentity:true,
+      authorization:f.gateway.freeze({chatId,binding}),runId:run.id,signal:controller.signal,
+      requestApproval:(params,signal,timeoutMs)=>runner.requestComputerApproval(run,emit,params,signal,timeoutMs),stop:()=>controller.abort()});
+    const endpoint=run.turnMcp=await openTurnMcp('computer-use',spec,controller.signal);
+    t.after(async()=>{controller.abort();endpoint.close();await f.gateway.dispose();});
+    const runtime={command:process.execPath,prefixArgs:[fileURLToPath(new URL('./fixtures/computer-use-acp.mjs',import.meta.url))],
+      env:{STARPORT_COMPUTER_ACP_CASE:'standard-'+scenario,STARPORT_COMPUTER_ACP_DRIFT_FILE:lateFile}};
+    const running=runAcp({provider:run.provider,capability:standardAcp,runtime,runtimeVersion:version,options,
+      authorizedModel:'fixture-model',cwd:process.cwd(),signal:controller.signal,prompt:'SYNTHETIC',turnMcp:endpoint,
+      emit,setControl:control=>run.control=control});
+    const count=()=>f.calls.filter(row=>row.name==='type_text').length;
+    if(doesWrite||scenario==='timeout')await running;
+    else if(scenario==='stop'){
+      const ended=assert.rejects(running,error=>error.canceled);
+      const card=await Promise.race([waiting.promise,running]);
+      await f.gateway.revoke({stopConversation:true});
+      await ended;
+      await assert.rejects(runner.answer(chatId,card.id,{decision:'accept',runId:run.id},null,{source:'local'}));
+    }else{
+      const ended=assert.rejects(running,error=>error.code==='computer_authorization_changed'&&
+        error.beforeLaunch===(scenario==='mode-unconfirmed'));
+      if(scenario.startsWith('late-')){
+        const card=await Promise.race([waiting.promise,running]);
+        if(scenario.endsWith('-approved')){
+          await runner.answer(chatId,card.id,{decision:'accept',runId:run.id},null,{source:'local'});
+          await Promise.race([entered.promise,running]);
+        }
+        await writeFile(lateFile,'attribution ready');
+        await ended;
+        release.resolve();
+        await assert.rejects(runner.answer(chatId,card.id,{decision:'accept',runId:run.id},null,{source:'local'}));
+      }else await ended;
+      assert.equal(f.gateway.publicState().authorization,null);
+    }
+    assert.equal(count(),doesWrite?1:0);
+    if(doesWrite){
+      assert.equal(events.find(event=>event.type==='session')?.ephemeral,true);
+      assert.deepEqual(cards.map(card=>card.params.toolName),['查看窗口截图和控件',...Array(3).fill('向空白正文写入文字')]);
+      assert.ok(cards.every(card=>card.params.defaultToNo&&card.params.compatibility==='compatible'));
+      assert.deepEqual(cards[2].params.summary,{characters:4});
+      assert.equal(f.document,'TEST');
+      endpoint.close();
+      await runAcp({provider:run.provider,capability:standardAcp,runtime:{...runtime,env:{STARPORT_COMPUTER_ACP_CASE:'standard-ordinary'}},
+        options,session:'fixture-session',prompt:'SYNTHETIC',cwd:process.cwd(),emit,setControl(){}});
+      assert.ok(events.some(event=>event.type==='final-answer'&&event.text==='unmounted'));
+    }
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE_CANARY/);
+    assert.equal(run.approvals.size,0);
+  });
+
+for(const scenario of ['ask','full-access','auto-review','model-mismatch','mode-mismatch','rerouted','native-computer-use'])test(
+  'Codex computer gateway and native identity: '+scenario,{timeout:12000},async t=>{
+    const f=fixture(),controller=new AbortController(),chatId='codex-computer';
+    const runner=new Runner({setting:(_key,fallback)=>fallback},{},()=>{});
+    const run={id:'codex-run',chatId,provider:'codex',controller,approvals:new Map(),inputChain:Promise.resolve()};
+    runner.active.set(chatId,run);
+    const permissionMode=scenario==='rerouted'?'ask':scenario==='ask'||scenario==='auto-review'?scenario:'full-access';
+    const binding={provider:'codex',runtimeId:'codex-fixture',modelId:'test-model',compatibility:'verified',
+      approval:computerApproval('codex',{permissionMode})};
+    const [selected]=await f.gateway.list(chatId,binding);
+    await f.gateway.authorize(chatId,selected.selectionToken,0,binding);
+    const cards=[],details=[];
+    const emit=event=>{
+      if(event.type==='approval'){
+        cards.push(event.request);
+        details.push(runner.computerApprovalDetail(chatId,event.request.id,run.id));
+        run.approvals.set(event.request.id,event.request);
+        if(scenario!=='rerouted')queueMicrotask(()=>{
+          const decision=cards.length===2?'accept':'decline';
+          void runner.answer(chatId,event.request.id,{decision,runId:run.id},null,{source:'local'});
+        });
+      }
+      if(event.type==='approval-resolved')run.approvals.delete(event.id);
+    };
+    const spec=f.gateway.prepare({chatId,binding,requireNativeIdentity:true,authorization:f.gateway.freeze({chatId,binding}),
+      runId:run.id,signal:controller.signal,requestApproval:(params,signal,timeoutMs,detail)=>runner.requestComputerApproval(run,emit,params,signal,timeoutMs,detail)});
+    const endpoint=run.turnMcp=await openTurnMcp('computer-use',spec,controller.signal);
+    t.after(async()=>{controller.abort();endpoint.close();await f.gateway.dispose();});
+    assert.equal(endpoint.http,undefined);
+    const running=runCodex({runtime:{command:process.execPath,prefixArgs:[fileURLToPath(new URL('./fixtures/codex-rpc.mjs',import.meta.url))],
+      env:{STARPORT_CODEX_COMPUTER_CASE:scenario}},options:{model:'test-model',permissionMode},
+      authorizedModel:'test-model',prompt:'SYNTHETIC',cwd:process.cwd(),turnMcp:endpoint,
+      signal:controller.signal,emit,setControl:control=>run.control=control});
+    const mountedState=runner.state(chatId,null,[]);
+    assert.equal(mountedState.inputReady,false);
+    assert.equal(mountedState.inputMode,null);
+    assert.deepEqual(mountedState.steerableQueueIds,[]);
+    const normal=['ask','full-access','auto-review'].includes(scenario);
+    if(normal){
+      await running;
+      assert.equal(f.document,'CODEX');
+      // Only ask mode shows host cards; full access and auto review follow the user's choice.
+      assert.equal(cards.length,scenario==='ask'?2:0);
+      assert.ok(cards.every(card=>card.method==='computer/gateway'&&card.params.defaultToNo&&card.params.summary.characters===5));
+      // The preview reaches only the local detail route; the approval event never carries it.
+      assert.doesNotMatch(JSON.stringify(cards),/CODEX/);
+      if(scenario==='ask'){
+        assert.ok(cards.every(card=>card.params.localDetail===true));
+        assert.ok(details.every(detail=>detail?.preview==='CODEX'&&detail.characters===5));
+        assert.equal(runner.computerApprovalDetail(chatId,cards[0].id,run.id),null);
+        assert.equal(run.computerApprovalDetails.size,0);
+      }
+    }else if(scenario==='native-computer-use'){
+      await assert.rejects(running,/无法确认电脑操作的隔离配置/);
+      assert.equal(f.document,'');
+    }else{
+      await assert.rejects(running,error=>error.code==='computer_authorization_changed'&&
+        error.beforeLaunch===(scenario!=='rerouted'));
+      assert.equal(f.document,'');
+      assert.equal(f.gateway.publicState().authorization,null);
+    }
+    assert.equal(f.calls.filter(call=>call.name==='type_text').length,normal?1:0);
+    assert.equal(run.approvals.size,0);
+  });
+
+test('computer availability follows the actual provider when switching companion gears',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'starport-cua-gears-'));
+  const catalog={models:[{id:'opus',resolvedModel:'claude-opus-fixture'},{id:'opus-latest',resolvedModel:'claude-opus-fixture'}]};
+  const registry={
+    identity:provider=>'fixture-'+provider,
+    probe:async provider=>({installed:true,version:'2.1.337',runtimeId:'fixture-'+provider}),
+    models:async()=>catalog,
+    knownModels:()=>catalog,
+  };
+  const hub=createHub({dataDir:root,registry,port:0});
+  const f=fixture();
+  t.after(async()=>{await hub.close();await f.gateway.dispose();await rm(root,{recursive:true,force:true});});
+  const project=hub.store.workbench.create({name:'电脑操作档位'});
+  const chat=hub.store.newChat({project_id:project.id,project_bound:1,world_visible:0,workspace:root});
+  hub.runner.preferences.remember('claude',{permissionMode:'default'});
+  const companion=hub.workflows.createCompanion({name:'档位夹具',provider:'codex',gearVersion:2,gears:[
+    {id:'codex',name:'Codex',provider:'codex',model:'test-model'},
+    {id:'claude',name:'Claude',provider:'claude',model:'opus'},
+    {id:'claude-alias',name:'Claude alias',provider:'claude',model:'opus-latest',effort:'high'},
+    {id:'qwen',name:'千问',provider:'qwen',model:'fixture-qwen'},
+  ]});
+  const target=gearId=>hub.runner.computerTarget(chat.id,{companionId:companion.id,gearId});
+  const codex=await target('codex');
+  assert.equal(codex.binding.provider,'codex');
+  const [selected]=await f.gateway.list(chat.id,codex.binding);
+  await f.gateway.authorize(chat.id,selected.selectionToken,0,codex.binding);
+  const claude=await target('claude');
+  assert.equal(claude.binding.modelId,'claude-opus-fixture');
+  assert.equal(claude.binding.provider,'claude');
+  const key=gearId=>hub.runner.computerSelectionKey(chat.id,{companionId:companion.id,gearId});
+  assert.equal(key('claude'),key('claude-alias'));
+  assert.equal(f.gateway.freeze({chatId:chat.id,binding:claude.binding}),null);
+  assert.equal((await target('qwen')).supported,false);
+  assert.equal(f.gateway.freeze({chatId:chat.id,binding:(await target('codex')).binding}),null);
+});
+
+test('persisted model, permission and partner round trips permanently expire the same grant',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'starport-cua-roundtrip-'));
+  const hub=createHub({dataDir:root,port:0});
+  const f=fixture();
+  t.after(async()=>{await hub.close();await f.gateway.dispose();await rm(root,{recursive:true,force:true});});
+  hub.runner.turnMcp.onSelectionChange(chatId=>f.gateway.observeSelection(chatId,(id,binding)=>
+    binding.persistedKey===hub.runner.computerSelectionKey(id)));
+  const origin='http://127.0.0.1:'+await hub.listen();
+  const send=async(path,method,body)=>{
+    const response=await fetch(origin+'/api'+path,{method,headers:{Origin:origin,'X-Hub-Token':hub.token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    assert.ok(response.ok,JSON.stringify(await response.json()));
+  };
+  const workspace=hub.store.workbench.create({name:'Grant fixture',workspace:root});
+  const chat=hub.store.newChat({workspace:root,provider:'qodercn',project_id:workspace.id,project_bound:1,world_visible:0,
+    options:{qodercn:{model:'qmodel_latest',permissionMode:'default'}}});
+  const partners=['Alpha','Beta'].map(name=>hub.workflows.createCompanion({name,provider:'qodercn',model:'qmodel_latest'}));
+  const patch=options=>send('/chats/'+chat.id,'PATCH',{options,rememberPermissions:false});
+  const bind=companion=>send('/workbench/chats/'+chat.id+'/companion','POST',{companionId:companion.id});
+  for(const [index,[change,restore]] of [[()=>patch({model:'fast'}),()=>patch({model:'qmodel_latest'})],
+    [()=>patch({permissionMode:'bypassPermissions'}),()=>patch({permissionMode:'default'})],
+    [()=>bind(partners[1]),()=>bind(partners[0])]].entries()){
+    if(index===2)await bind(partners[0]);
+    const binding={persistedKey:hub.runner.computerSelectionKey(chat.id)};
+    assert.ok(binding.persistedKey);
+    const [choice]=await f.gateway.list(chat.id,binding);
+    const old=await f.gateway.authorize(chat.id,choice.selectionToken,f.gateway.publicState().version,binding);
+    await change();
+    assert.equal(f.gateway.publicState().authorization,null);
+    assert.ok(f.gateway.publicState().version>old.authorization.version);
+    await restore();
+    assert.equal(hub.runner.computerSelectionKey(chat.id),binding.persistedKey);
+    assert.equal(f.gateway.freeze({chatId:chat.id,binding}),null);
+  }
+  const inherited=hub.store.newChat({workspace:root,provider:'antigravity',options:{antigravity:{model:'fixture-gemini'}}});
+  hub.runner.preferences.remember('antigravity',{sandbox:true});
+  const binding={persistedKey:hub.runner.computerSelectionKey(inherited.id)};
+  const [choice]=await f.gateway.list(inherited.id,binding);
+  await f.gateway.authorize(inherited.id,choice.selectionToken,f.gateway.publicState().version,binding);
+  hub.runner.preferences.remember('antigravity',{sandbox:false});
+  assert.equal(f.gateway.publicState().authorization,null);
+  hub.runner.preferences.remember('antigravity',{sandbox:true});
+  assert.equal(hub.runner.computerSelectionKey(inherited.id),binding.persistedKey);
+  assert.equal(f.gateway.freeze({chatId:inherited.id,binding}),null);
+});
+
+test('protected start reserves before the probe, stops during it, and releases only its own slot',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'starport-cua-reserve-'));
+  const runtime={command:process.execPath,prefixArgs:[]};
+  const entered=Promise.withResolvers(),pending=Promise.withResolvers();
+  let blocked=true, launches=0;
+  const registry={identity:()=> 'fixture',resolve:()=>runtime,probe:async()=>{
+    if(blocked){entered.resolve();return pending.promise;}
+    return {installed:true,version:'1.1.107',runtimeId:'fixture'};
+  },record(){}};
+  const hub=createHub({dataDir:root,registry,port:0,implementations:{qodercn:async({emit})=>{
+    launches++;emit({type:'final-answer',text:'complete'});
+  }}});
+  t.after(async()=>{pending.resolve();await hub.close();await rm(root,{recursive:true,force:true});});
+  hub.runner.turnMcp.add('race-fixture',()=>null,()=>({}));
+  const chat=hub.store.newChat({workspace:root,provider:'qodercn',options:{qodercn:{model:'qmodel_latest'}}});
+  const guarded={localDirect:true,computerAuthorizationVersion:1};
+  const first=hub.runner.start(chat.id,'first',[],guarded);
+  const stopped=assert.rejects(first,{name:'AbortError'});
+  await entered.promise;
+  const reservation=hub.runner.active.get(chat.id);
+  await assert.rejects(hub.runner.start(chat.id,'second',[],guarded),{status:409});
+  assert.equal(hub.runner.active.get(chat.id),reservation);
+  await hub.runner.stop(chat.id);
+  await stopped;
+  assert.equal(hub.runner.active.has(chat.id),false);
+  blocked=false;
+  hub.runner.computerOptions=async()=>({failure:{reason:'probe refused'}});
+  await assert.rejects(hub.runner.start(chat.id,'failed after stop',[],guarded),{code:'computer_authorization_changed'});
+  assert.equal(hub.runner.active.has(chat.id),false);
+  const sent=await hub.runner.start(chat.id,'ordinary retry');
+  pending.resolve();
+  await sent.done;
+  assert.equal(launches,1);
+});

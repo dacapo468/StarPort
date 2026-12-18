@@ -68,6 +68,7 @@ Companions you talk with move into **Little Planet** — a shared virtual space 
 - Built on Cordis (`ctx.effect`) for hot-reload, failure fallback, and clean uninstall.
 - Toggle optional official plugins (Focus Timer, LaTeX, etc.) or import local `.mjs` plugins on desktop via **Settings → Plugins → Import plugin**.
 - **Computer Use (电脑操作, Windows x64)** is off by default. Enable it in **Settings → Plugins**, then select **+ → 电脑操作** in a local chat. Download the driver and choose one window. Try asking a supported companion to write a short paragraph in a blank Notepad window. Keep the window open and unminimized. Use **紧急停止** to stop and revoke access. Window contents may reach your model provider and remain in the AI tool’s own history.
+  - Available with supported versions and modes of Codex, Claude Code, Gemini (agy), Hunyuan (CodeBuddy), Qoder CN and Grok. Check the window, model and approval policy before granting access. Ask mode prompts locally for each click and text entry. Auto-approval allows direct actions. Changing companions, models or permissions requires a new grant.
 - Start with the [Plugin Guide](docs/plugins.md), share yours in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB), and tag your repo with [`starport-plugin`](https://github.com/topics/starport-plugin).
 - **Security note**: Plugins run with your local account's full permissions without a sandbox. Imported plugins stay disabled by default — always review the code before enabling one.
 
