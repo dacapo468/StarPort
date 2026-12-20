@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { EdgeBridge } from '../edge.mjs';
 import { parseVideoReference, saveVideoAttachment } from '../videos.mjs';
@@ -19,7 +20,11 @@ export function apply(ctx) {
     ctx.effect(() => ctx.routes.add(path, async (verb, read) =>
       verb === method ? { status, data: await handler(read) } : null, { auth: 'hub' }));
   };
-  route('/api/edge/status', 'GET', () => ({ ...edge.status(), extensionPath: join(ctx.root, 'extensions', 'edge') }));
+  route('/api/edge/status', 'GET', () => {
+    const extensionPath = join(ctx.root, 'extensions', 'edge');
+    return { ...edge.status(), ...(existsSync(extensionPath + '/manifest.json') ?
+      { extensionPath } : { updateRequired: true }) };
+  });
   route('/api/edge/pair', 'POST', () => edge.createPair());
   route('/api/edge/tabs', 'GET', () => edge.tabs());
   route('/api/edge/attach', 'POST', async read => {

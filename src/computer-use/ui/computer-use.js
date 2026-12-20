@@ -1,11 +1,15 @@
-const compatibilityText={verified:'已验证',compatible:'兼容模式',native:'原生能力检查',pending:'未经实测'};
+const compatibilityText={verified:'已验证',compatible:'兼容模式',native:'原生能力检查',pending:'未经实测',host:'星港逐步确认'};
 const explanations={
   version_conflict:'窗口授权已更新，请刷新后重试。',
   selection_expired:'窗口选择已过期，请重选。',
   window_changed:'目标窗口状态已变更，请重新授权。',
   computer_busy:'当前已有电脑操作任务。',
   driver_unavailable:'请先下载驱动。',
-  windows_x64_required:'电脑操作首版仅支持 Windows x64。',
+  download_failed:'未能下载 MaaFramework，请检查网络并重试。',
+  archive_integrity:'压缩包校验失败，未安装驱动。',
+  driver_integrity:'驱动文件校验失败，请清理驱动后重新下载。',
+  maa_load_failed:'无法加载 MaaFramework，请检查运行库。',
+  windows_x64_required:'电脑操作仅支持 Windows x64。',
   partner_unsupported:'当前伙伴暂不支持电脑操作。',
   permission_mode_unsupported:'当前权限模式不支持电脑操作，请换一种权限模式。',
 };
@@ -51,10 +55,13 @@ export function mount(target,host){
     const visible=()=>alive&&body.isConnected&&panel.open;
     function show(info,context,openingKey){
       const controls=[];
-      if(!info.supported)controls.push(el('p',{text:t('电脑操作首版仅支持 Windows x64。')}));
+      const custom=context.provider?.startsWith('acp-');
+      const customPending=custom&&!info.target?.supported;
+      if(!info.supported)controls.push(el('p',{text:t('电脑操作仅支持 Windows x64。')}));
+      else if(info.customRuntime&&!info.installed)controls.push(el('p',{text:t('自定义 MaaFramework 目录不可用，请检查目录后重启星港。')}));
       else if(info.downloading){
         controls.push(button('取消下载',()=>send('cancel-install').then(load).catch(alert)));
-      }else if(!info.installed){
+      }else if(!info.installed&&!customPending){
         const install=button('下载驱动',async()=>{
           install.disabled=true;
           const cancel=button('取消下载',()=>send('cancel-install').catch(alert));
@@ -66,7 +73,7 @@ export function mount(target,host){
         controls.push(install);
       }else{
         for(const window of info.windows||[]){
-          controls.push(button(window.application+' · '+window.title,async()=>{
+          controls.push(button((window.minimized?t('已最小化')+' · ':'')+window.application+' · '+window.title,async()=>{
             try{
               if(contextKey()!==openingKey){await load();return;}
               await send('authorize',{...context,selectionToken:window.selectionToken});
@@ -75,15 +82,22 @@ export function mount(target,host){
           }));
         }
       }
-      if(info.target?.retryable)controls.push(button('重新检测',()=>send('retry-compatibility').then(result=>{
-        if(result.target?.supported)toast(t('下次授权发送时重新检查 Claude 本机钩子。'));
-        if(result.target?.reason&&!result.target?.checking){
-          if(visible()&&contextKey()===openingKey)show(result,context,openingKey);
-          return;
-        }
-        return load();
-      }).catch(alert)));
-      if(info.supported){
+      if(info.supported&&!info.active&&(info.target?.retryable||custom&&info.target?.supported&&!info.target.authorized)){
+        const runCheck=async imageCheckId=>{
+          if(contextKey()!==openingKey)return load();
+          for(const item of controls)item.disabled=true;
+          try{
+            const result=await send(imageCheckId?'check-image':'retry-compatibility',{...context,imageCheckId});
+            if(!visible()||contextKey()!==openingKey)return;
+            if(!custom&&result.target?.supported)toast(t('下次授权发送时重新检查 Claude 本机钩子。'));
+            if(result.target?.reason&&!result.target?.checking)return show(result,context,openingKey);
+            await load();
+          }catch(error){alert(error);if(visible())await load();}
+        };
+        if(info.target.imageCheckId)controls.push(button('检测识图能力（调用模型 1 次）',()=>runCheck(info.target.imageCheckId)));
+        controls.push(button(customPending?'检测自定义 ACP':'重新检测',()=>runCheck(),customPending?'primary-button':'secondary-button'));
+      }
+      if(info.supported&&!info.customRuntime){
         controls.push(button('清理驱动文件',async()=>{
           try{await send('clear');await load();}catch(error){alert(error);}
         }));
@@ -95,16 +109,31 @@ export function mount(target,host){
       }
       statusLine.textContent='';
       retry.hidden=!(info.installed&&(info.target?.supported||info.target?.checking));
-      options.replaceChildren(el('p',{text:`Cua Driver ${info.driverVersion} · MIT`}),
-        el('a',{text:t('许可声明'),href:'https://github.com/trycua/cua/blob/cua-driver-rs-v0.76.7/LICENSE.md',target:'_blank',rel:'noopener noreferrer'}),
-        el('p',{text:t('伙伴的原生会话可能保留截图和操作参数。')}),
-        el('p',{text:t('操作期间，部分伙伴的其他工具和后台任务将暂时停用。')}),
-        el('p',{text:t(info.target?.approval==='auto'?'当前权限模式会自动批准，伙伴将直接查看、点击和写入，不再逐次确认。':
-          info.target?.approveInspect?'查看、点击和写入均需在本机逐次批准。':'点击和写入均需在本机逐次批准。')}),
-        ...(info.target?.observation==='controls'?[el('p',{text:t('仅控件模式，不采集窗口截图。')})]:[]),
-        ...(info.target?.observationNotice?[el('p',{text:t(info.target.observationNotice)})]:[]),
+      const notices=[];
+      if(info.supported&&!customPending){
+        if(!info.installed&&!info.customRuntime)notices.push('首次下载约 85 MB，驱动仅保存在本机。');
+        if(info.installed)notices.push('可操作被遮挡的窗口。最小化窗口会短暂透明还原，操作后重新最小化。部分应用不支持后台操作。');
+      }
+      if(customPending){
+        if(info.target?.retryable)
+          notices.push('检测会启动所选 CLI 并创建临时会话，不发送消息，不读取窗口。');
+      }else{
+        if(!custom)notices.push('伙伴的原生会话可能保留截图和操作参数。','操作期间，部分伙伴的其他工具和后台任务将暂时停用。');
+        notices.push(info.target?.approval==='auto'?'当前模式自动批准查看和操作，不再逐次确认。':
+          info.target?.approveInspect?'查看和操作均需在本机逐次批准。':'点击、写入、滚动和拖动需在本机逐次批准。');
+      }
+      if(info.target?.observation==='controls')notices.push('仅控件模式，可点击、写入和滚动，不截图或拖动。');
+      if(info.target?.imageCheckId&&!info.target.authorized&&!info.active)
+        notices.push('可选的识图检测仅发送随机数字测试图，不读取窗口。');
+      if(info.target?.imageCheck==='failed')notices.push('识图检测未通过，仍可按控件操作。');
+      if(custom&&info.target?.observation==='image')notices.push('支持窗口截图、坐标点击、滚动和拖动。');
+      if(info.target?.observationNotice)notices.push(info.target.observationNotice);
+      options.replaceChildren(el('p',{text:`MaaFramework ${info.customRuntime?t('自定义运行库'):info.driverVersion} · LGPL-3.0`}),
+        el('a',{text:t('许可声明'),href:'https://github.com/MaaXYZ/MaaFramework/blob/v6.0.0/LICENSE.md',target:'_blank',rel:'noopener noreferrer'}),
+        ...(info.target?.customModel?[el('p',{class:'sp-computer-model',text:t('当前模型')+' · '+info.target.customModel})]:[]),
+        ...notices.map(notice=>el('p',{text:t(notice)})),
         ...(info.target?.modelRouter?[el('p',{text:t('模型由 {provider} 自动路由。').replace('{provider}',info.target.modelRouter)})]:[]),
-        ...(info.target?.compatibility?[el('p',{text:t(info.target.compatibility==='compatible'&&info.target.approval!=='auto'?'兼容模式 · 每次查看或操作均需批准':compatibilityText[info.target.compatibility])})]:[]),
+        ...(info.target?.compatibility&&!custom?[el('p',{text:t(info.target.compatibility==='compatible'&&info.target.approval!=='auto'?'兼容模式 · 每次查看或操作均需批准':compatibilityText[info.target.compatibility])})]:[]),
         ...(info.target?.reason?[el('p',{text:t(info.target.reason)})]:[]),
         el('div',{class:'sp-computer-options'},controls));
     }
@@ -169,6 +198,7 @@ export function mount(target,host){
       .sp-computer-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 4px}
       .sp-computer-bar[hidden],.sp-computer-stop[hidden]{display:none}
       .sp-computer-bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:36ch}
+      .sp-computer-model{overflow-wrap:anywhere}
       .sp-computer-stop{background:#a72131;color:#fff;border:1px solid #e17078;border-radius:8px;padding:5px 12px;cursor:pointer}
       .sp-computer-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;max-height:45vh;overflow:auto}
     `);

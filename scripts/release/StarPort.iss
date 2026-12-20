@@ -67,11 +67,17 @@ en.InstallingLabel=Version {#AppVersion}
 zh.InstallingLabel=版本 {#AppVersion}
 en.FinishedHeadingLabel=StarPort is ready
 zh.FinishedHeadingLabel=星港已就绪
-en.FinishedLabel=Open StarPort from the Start menu.
-zh.FinishedLabel=你可以从开始菜单打开星港。
 ClickFinish=
 
 [CustomMessages]
+en.InstalledWithDesktop=Installation is complete. You can open StarPort anytime from your desktop or the Start menu.
+zh.InstalledWithDesktop=安装已完成，之后可随时从桌面或开始菜单打开。
+en.InstalledStartMenu=Installation is complete. You can open StarPort anytime from the Start menu.
+zh.InstalledStartMenu=安装已完成，之后可随时从开始菜单打开。
+en.UpdatedWithDesktop=StarPort has been updated. You can open StarPort anytime from your desktop or the Start menu.
+zh.UpdatedWithDesktop=更新已完成，之后可随时从桌面或开始菜单打开。
+en.UpdatedStartMenu=StarPort has been updated. You can open StarPort anytime from the Start menu.
+zh.UpdatedStartMenu=更新已完成，之后可随时从开始菜单打开。
 en.PathTooLong=The installation path is too long. Choose a folder with a path of at most {#MaxDirLength} characters.
 zh.PathTooLong=安装路径过长。请选择更短的目录，完整路径不能超过 {#MaxDirLength} 个字符。
 en.Update=Update
@@ -92,14 +98,51 @@ en.Purge=Also delete Starport user data, including conversations, projects, and 
 zh.Purge=同时删除星港的用户数据（包括对话、项目和设置）？
 en.PurgeFailure=Starport could not delete user data. Uninstall has been canceled.
 zh.PurgeFailure=星港未能删除用户数据，已取消卸载。
+en.MigrationFailure=StarPort could not preserve your plugins and artwork. Your previous app is still installed. Check free space and repair the original installation before retrying.
+zh.MigrationFailure=未能完整保留插件和美术资源，旧版应用仍在。请检查可用空间，或用原版本安装包修复后重试。
 
 [Tasks]
 Name: desktop; Description: "{cm:Desktop}"
 
 [Files]
+Source: "..\workshop-migrate.mjs"; Flags: dontcopy
+Source: "..\..\src\workshop\legacy.json"; Flags: dontcopy
+; Pre-0.4 launchers cannot close the dedicated Edge fallback. Reuse the
+; incoming native host in Setup's private directory before any file changes.
+Source: "{#Payload}\StarPort.exe"; DestName: "StarPortUpgrade.exe"; Flags: dontcopy
+Source: "{#Payload}\starport-release.json"; Flags: dontcopy
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[UninstallDelete]
+Type: files; Name: "{app}\starport-workshop-local.txt"
+
 [InstallDelete]
+; Retire only the alternate portraits shipped as full-size WebP in 0.4.0.
+Type: files; Name: "{app}\first-view\portrait-chatgpt.webp"
+Type: files; Name: "{app}\first-view\portrait-chatgpt-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-chatgpt-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-gemini.webp"
+Type: files; Name: "{app}\first-view\portrait-gemini-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-gemini-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-claude-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-claude-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-deepseek.webp"
+Type: files; Name: "{app}\first-view\portrait-deepseek-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-deepseek-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-kimi-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-kimi-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-glm.webp"
+Type: files; Name: "{app}\first-view\portrait-glm-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-glm-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-glm-apprentice-fox-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-glm-apprentice-fox-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-qwen-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-qwen-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-grok-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-grok-apprentice-chibi.webp"
+Type: files; Name: "{app}\first-view\portrait-minimax.webp"
+Type: files; Name: "{app}\first-view\portrait-minimax-apprentice-girl.webp"
+Type: files; Name: "{app}\first-view\portrait-minimax-apprentice-chibi.webp"
 Type: files; Name: "{app}\public\assets\starport-desktop-classic.ico"
 Type: files; Name: "{app}\public\assets\starport-desktop-classic-preview.png"
 Type: files; Name: "{app}\public\assets\starport-desktop-v1.ico"
@@ -311,6 +354,24 @@ begin
   end;
 end;
 
+procedure SetFinishedMessage();
+var
+  Key: String;
+begin
+  // Leave Inno's restart instructions intact when a reboot is required.
+  if WizardForm.YesRadio.Visible then Exit;
+  if PreviousAppDir <> '' then Key := 'Updated' else Key := 'Installed';
+  if WizardIsTaskSelected('desktop') then Key := Key + 'WithDesktop'
+  else Key := Key + 'StartMenu';
+  with WizardForm.FinishedLabel do
+  begin
+    Width := WizardForm.FinishedPage.ClientWidth - 2 * Left;
+    WordWrap := True;
+    Caption := CustomMessage(Key);
+    AdjustHeight;
+  end;
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpSelectDir then
@@ -320,6 +381,7 @@ begin
   end;
   if CurPageID = wpFinished then
   begin
+    SetFinishedMessage();
     WizardForm.WizardSmallBitmapImage.Parent := WizardForm.FinishedPage;
     WizardForm.WizardSmallBitmapImage.Top := ScaleY(30);
     WizardForm.RunList.Visible := False;
@@ -355,13 +417,71 @@ begin
   Result := Control(AppDir, 'stop');
   AppFile := AppDir + '\StarPort.exe';
   if Result and FileExists(AppFile) then
-    Result := Exec(AppFile, '--close-windows', AppDir, SW_HIDE,
-      ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  begin
+    if not Exec(AppFile, '--close-windows', AppDir, SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) then Result := False
+    else if ExitCode <> 0 then
+    begin
+      { A launcher can still be attaching its tray when the service stops.
+        Retry only the graceful window close, never a refused service stop. }
+      Sleep(1200);
+      Result := Exec(AppFile, '--close-windows', AppDir, SW_HIDE,
+        ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+    end;
+  end;
+end;
+
+function ClosePriorBrowser(): Boolean;
+var
+  AppFile: String;
+  ExitCode: Integer;
+begin
+  Result := True;
+  if not DirExists(ExpandConstant('{localappdata}\StarPort\edge-window')) then Exit;
+  AppFile := ExpandConstant('{tmp}\StarPortUpgrade.exe');
+  if not FileExists(AppFile) then ExtractTemporaryFile('StarPortUpgrade.exe');
+  if not FileExists(ExpandConstant('{tmp}\starport-release.json')) then
+    ExtractTemporaryFile('starport-release.json');
+  Log('Checking for a dedicated StarPort browser left by the previous launcher.');
+  Result := Exec(AppFile, '--close-windows', ExpandConstant('{tmp}'), SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function CarryOver(AppDir, Action: String): Boolean;
+var
+  ExitCode: Integer;
+  Command: String;
+begin
+  Command := '"' + ExpandConstant('{tmp}\workshop-migrate.mjs') + '" ' + Action +
+    ' "' + AppDir + '" "' + ExpandConstant('{tmp}\legacy.json') +
+    '" "' + ExpandConstant('{tmp}\migrated.json') + '"';
+  Result := Exec(AppDir + '\runtime\node.exe', Command, AppDir, SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Lines: TArrayOfString;
+  LocalSource, Marker: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if (PreviousAppDir <> '') and FileExists(ExpandConstant('{tmp}\migrated.json')) then
+    if not CarryOver(PreviousAppDir, 'cleanup') then Log('Workshop cleanup will leave modified files untouched.');
+  { A separately downloaded, signed mirror can sit beside setup for offline use.
+    Never copy the mirror into the application or install anything on first run. }
+  LocalSource := ExpandConstant('{src}\StarPort-Workshop');
+  Marker := ExpandConstant('{app}\starport-workshop-local.txt');
+  if FileExists(LocalSource + '\catalog.json') then
+  begin
+    SetArrayLength(Lines, 1);
+    Lines[0] := LocalSource;
+    SaveStringsToUTF8File(Marker, Lines, False);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   RegisteredDir: String;
+  Details: AnsiString;
 begin
   Result := '';
   if Length(ExpandConstant('{app}')) > {#MaxDirLength} then
@@ -372,7 +492,26 @@ begin
   begin
     if not PathSame(ExpandConstant('{app}'), PreviousAppDir) then
       Result := CustomMessage('InvalidInstallation')
-    else if not CloseStarPort(PreviousAppDir) then Result := CustomMessage('WaitForStarPort');
+    else if not CloseStarPort(PreviousAppDir) then Result := CustomMessage('WaitForStarPort')
+    else if FileExists(PreviousAppDir + '\starport-release.json') then
+    begin
+      if not ClosePriorBrowser() then
+      begin
+        Result := CustomMessage('WaitForStarPort');
+        Exit;
+      end;
+      if not FileExists(ExpandConstant('{tmp}\workshop-migrate.mjs')) then
+      begin
+        ExtractTemporaryFile('workshop-migrate.mjs');
+        ExtractTemporaryFile('legacy.json');
+      end;
+      if not CarryOver(PreviousAppDir, 'prepare') then
+      begin
+        Result := CustomMessage('MigrationFailure');
+        if LoadStringFromFile(ExpandConstant('{tmp}\migrated.json.error'), Details) then
+          Result := Result + #13#10 + UTF8Decode(Details);
+      end;
+    end;
   end;
 end;
 

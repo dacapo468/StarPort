@@ -64,13 +64,16 @@ Companions you talk with move into **Little Planet** — a shared virtual space 
   </tr>
 </table>
 
-### Reversible Pluggable Plugins
+### Workshop
 - Built on Cordis (`ctx.effect`) for hot-reload, failure fallback, and clean uninstall.
-- Toggle optional official plugins (Focus Timer, LaTeX, etc.) or import local `.mjs` plugins on desktop via **Settings → Plugins → Import plugin**.
-- **Computer Use (电脑操作, Windows x64)** is off by default. Enable it in **Settings → Plugins**, then select **+ → 电脑操作** in a local chat. Download the driver and choose one window. Try asking a supported companion to write a short paragraph in a blank Notepad window. Keep the window open and unminimized. Use **紧急停止** to stop and revoke access. Window contents may reach your model provider and remain in the AI tool’s own history.
-  - Available with supported versions and modes of Codex, Claude Code, Gemini (agy), Hunyuan (CodeBuddy), Qoder CN and Grok. Check the window, model and approval policy before granting access. Ask mode prompts locally for each click and text entry. Auto-approval allows direct actions. Changing companions, models or permissions requires a new grant.
+- Open **Plugins** in the sidebar to toggle or uninstall installed plugins and import local `.mjs` files. **Browse plugins in Workshop** takes you straight to the plugin category. Open **Workshop** in the sidebar to search and filter all types of content.
+- Setup includes this release’s original default portraits and Little Planet scenes. Browse all 35 thumbnails and install five optional official plugins offline. Download any of the 25 optional portraits from Workshop to use it.
+- **Computer Use (电脑操作, Windows x64)** is enabled when you first install it in Workshop. Select **+ → 电脑操作** in a local chat. Download MaaFramework (about 85 MB) and authorize one window. Supported windows can receive clicks, text in empty fields, scrolling and drags even when completely covered. [Minimized windows](docs/plugins.md#computer-use-with-maaframework) are briefly restored while transparent and minimized again after each operation. Use **紧急停止** to stop and revoke access. Window contents may reach your model provider and remain in the AI tool’s own history.
+  - **Custom ACP** Select a CLI you trust and choose **+ → Computer Use → Check custom ACP**. Starport opens a temporary session to verify ACP v1, the active model and a writable mode such as Default or Accept Edits. This check sends no model prompt. Check again and authorize the window after changing the CLI, model or permissions.
+  - The model proposes one action at a time. You approve each inspection and action locally. No desktop MCP configuration is needed. Until vision support is confirmed, the CLI receives only window controls. For a CLI that accepts images, **Test vision (one model request)** sends a picture of random digits without reading the desktop. Passing the test enables screenshots, coordinate clicks, scrolling by position and dragging with your approval.
+  - Available with supported versions and modes of Codex, Claude Code, Gemini (agy), Hunyuan (CodeBuddy), Qoder CN and Grok. Check the window, model and approval policy before granting access. Ask mode prompts locally for each click, write, scroll and drag. Auto-approval allows direct actions. Changing companions, models or permissions requires a new grant.
 - Start with the [Plugin Guide](docs/plugins.md), share yours in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-%E6%8F%92%E4%BB%B6%E5%88%86%E4%BA%AB), and tag your repo with [`starport-plugin`](https://github.com/topics/starport-plugin).
-- **Security note**: Plugins run with your local account's full permissions without a sandbox. Imported plugins stay disabled by default — always review the code before enabling one.
+- Code plugins run with your local account's full privileges, without a sandbox. Confirm the exact version before installing or updating community code. Local `.mjs` imports stay disabled until you review and enable them.
 
 ### Mobile Companion & Features in Development
 - **Mobile direct connect**: Pair the Android companion APK or a compatible mobile browser PWA directly to your computer over LAN or your own private network (StarPort has no public relay).

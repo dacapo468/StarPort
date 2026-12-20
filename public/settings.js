@@ -29,8 +29,7 @@ globalThis.StarportSettings = (() => {
   const skinCards = globalThis.StarportWorldPlayerSkins.mountPlayerSkinCards(
     document.getElementById('settings-world-player-skins'), { channel: worldChannel, translate: label => t(label) });
   window.addEventListener('starport-language-changed', () => skinCards.render());
-  const latexKeys = globalThis.StarportLatexKeybinds;
-  const latexChannel = latexKeys && 'BroadcastChannel' in globalThis ? new BroadcastChannel('starport-latex') : null;
+  let latexKeys, latexChannel;
   let capturingLatexKey = false, latexKeyStatus = '';
 
   function loadWorldKeybinds() {
@@ -117,7 +116,10 @@ globalThis.StarportSettings = (() => {
   });
 
   dialog.addEventListener('close', () => {
+    // The browser queues this event. A sidebar shortcut can reopen the dialog first.
+    if (dialog.open) return;
     globalThis.StarportModelManager?.hide();
+    globalThis.StarportWorkshop?.setVisible(false);
     clearInterval(contextTimer);
     contextTimer = null;
     globalThis.StarportContextSettings?.reset();
@@ -142,6 +144,36 @@ globalThis.StarportSettings = (() => {
   let userPluginMessage = '';
   let userPluginFailures = [];
   const pluginPending = new Set();
+  const workshopBrowse = document.getElementById('workshop-browse');
+  const workshopManage = document.getElementById('workshop-manage');
+  const settingsHeading = document.querySelector?.('#settings-heading [data-i18n]');
+
+  function setPluginView(view, type = 'all') {
+    const browsing = view === 'browse';
+    if (browsing) cancelLatexCapture();
+    dialog.classList.toggle('browsing-workshop', browsing);
+    const management = document.getElementById('workshop-plugin-management');
+    if (management) management.hidden = browsing;
+    globalThis.StarportWorkshop?.setVisible(browsing, type);
+    setSettingsHeading(browsing ? '创意工坊' : '插件');
+    dialog.querySelector('.settings-panels').scrollTop = 0;
+    if (!browsing && pluginList) void refreshPlugins();
+  }
+
+  function setSettingsHeading(label) {
+    if (!settingsHeading) return;
+    settingsHeading.dataset.i18n = label;
+    settingsHeading.textContent = t(label);
+  }
+
+  workshopBrowse?.addEventListener('click', () => {
+    setPluginView('browse', 'plugin');
+    document.getElementById('workshop-search')?.focus();
+  });
+  workshopManage?.addEventListener('click', () => {
+    setPluginView('manage');
+    workshopBrowse?.focus();
+  });
 
   function updateLatexKeyControls() {
     if (!latexKeys) return;
@@ -211,9 +243,20 @@ globalThis.StarportSettings = (() => {
     latexKeyStatus = '';
     updateLatexKeyControls();
   }
-  latexChannel?.addEventListener('message', ({ data }) => {
-    if (data?.type === 'keybinds') refreshLatexKeyControls();
-  });
+  function connectLatexKeys() {
+    const keys = globalThis.StarportLatexKeybinds;
+    if (keys === latexKeys) return;
+    cancelLatexCapture();
+    latexChannel?.close();
+    latexKeys = keys;
+    latexChannel = latexKeys && 'BroadcastChannel' in globalThis ? new BroadcastChannel('starport-latex') : null;
+    latexChannel?.addEventListener('message', ({ data }) => {
+      if (data?.type === 'keybinds') refreshLatexKeyControls();
+    });
+    if (pluginCatalog && dialog.open && current === 'plugins') renderPlugins();
+  }
+  document.addEventListener?.('starport-latex-keys-ready', connectLatexKeys);
+  connectLatexKeys();
   globalThis.window?.addEventListener('storage', event => {
     if (latexKeys && (event.key === latexKeys.KEYBIND_STORAGE_KEY || event.key === null)) refreshLatexKeyControls();
   });
@@ -319,6 +362,7 @@ globalThis.StarportSettings = (() => {
     let nextFocus;
     pluginList.replaceChildren(...pluginCatalog.plugins.map(plugin => {
       const user = plugin.source === 'user';
+      const sourceLabel = user ? '自制插件' : plugin.source === 'community' ? '社区插件' : '官方插件';
       const status = plugin.error
         ? (user && plugin.active ? '更新失败，旧版仍在运行' : '加载失败')
         : (plugin.active ? '已启用' : '已停用');
@@ -336,7 +380,7 @@ globalThis.StarportSettings = (() => {
       const copy = el('div', { class: 'settings-text' }, [
         el('h3', { class: user && title === plugin.id ? 'sp-mono' : null, text: user && title === plugin.id ? filename : title }),
         user && title !== plugin.id ? el('p', { class: 'sp-mono', text: filename }) : null,
-        el('p', { class: 'settings-plugin-status', text: t(user ? '自制插件' : '官方插件') + ' · ' + t(status) }),
+        el('p', { class: 'settings-plugin-status', text: t(sourceLabel) + ' · ' + t(status) }),
         detail
       ]);
       if (plugin.error) copy.append(el('p', { class: 'settings-plugin-error', text: notice(plugin.error) }));
@@ -351,6 +395,20 @@ globalThis.StarportSettings = (() => {
         remove.onclick = () => confirmUserPlugin(t('移除「{name}」', { name: filename }),
           t('此操作将从用户插件文件夹删除此插件文件。'), '移除', () =>
             manageUserPlugin(() => api('/plugins/user/' + encodeURIComponent(plugin.id), 'DELETE'), '插件已移除。'));
+        if (focusedRemove === plugin.id) nextFocus = remove;
+        actions.prepend(remove);
+      } else if (!pluginRemote && ['official', 'community'].includes(plugin.source)) {
+        // Only Workshop packages are removable. Built-in switches have no source.
+        const name = t('卸载「{name}」', { name: title });
+        const remove = el('button', {
+          type: 'button', class: 'secondary-button sp-btn sp-btn-ghost', text: t('卸载'),
+          'aria-label': name, disabled: pluginPending.has(plugin.id)
+        });
+        remove.dataset.pluginRemove = plugin.id;
+        remove.onclick = () => confirmUserPlugin(name, t('卸载后可在创意工坊重新安装。'), '卸载', async () => {
+          await api('/workshop/' + encodeURIComponent(plugin.id), 'DELETE');
+          await refreshPlugins();
+        });
         if (focusedRemove === plugin.id) nextFocus = remove;
         actions.prepend(remove);
       }
@@ -430,7 +488,7 @@ globalThis.StarportSettings = (() => {
     });
   }
 
-  function select(name, focus = false) {
+  function select(name, focus = false, pluginView = 'manage') {
     if (name !== current) {
       if (current === 'plugins' && userPluginNote) userPluginStatus('');
       cancelLatexCapture();
@@ -454,7 +512,12 @@ globalThis.StarportSettings = (() => {
     if (current === 'world') { renderWorldKeybinds(); skinCards.render(); }
     workflowActions.hidden = current !== 'workflows';
     if (current === 'workflows' && !done.form?.hasPendingChanges()) void globalThis.StarportWorkflows?.renderSettings();
-    if (current === 'plugins' && pluginList) void refreshPlugins();
+    if (current === 'plugins') setPluginView(pluginView);
+    else {
+      dialog.classList.remove('browsing-workshop');
+      globalThis.StarportWorkshop?.setVisible(false);
+      setSettingsHeading('设置');
+    }
     globalThis.StarportContextSettings?.showActions(current === 'context');
     if (current === 'context') void globalThis.StarportContextSettings?.load();
     dialog.querySelector('.settings-panels').scrollTop = 0;
@@ -469,14 +532,16 @@ globalThis.StarportSettings = (() => {
       select(target.dataset.settingsTab, true);
     });
   }
-  function open(name = current, focus = false) {
+  function open(name = current, focus = false, pluginView = 'manage') {
+    if (!dialog.open) globalThis.StarportWorkshop?.setVisible(false);
     if (!dialog.open && done.form) {
       done.form.remove();
       workflowActions.replaceChildren();
     }
-    select(name);
+    select(name, false, pluginView);
     if (!dialog.open) dialog.showModal();
-    if (focus) tabs.find(tab => tab.dataset.settingsTab === current)?.focus();
+    if (focus && current === 'plugins' && pluginView === 'browse') document.getElementById('workshop-search')?.focus();
+    else if (focus) tabs.find(tab => tab.dataset.settingsTab === current)?.focus();
     globalThis.StarportRuntime?.refresh();
   }
   async function refreshContextStatus() {

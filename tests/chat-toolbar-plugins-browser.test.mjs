@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createHub } from '../src/server.mjs';
 import { edge, startEdge } from './edge-session.mjs';
@@ -79,6 +80,8 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
     assert.deepEqual(await first.evaluate("api('/plugins').then(manifest => manifest.toolbarOrder)"), expected);
     assert.deepEqual(hub.store.setting('plugins.chatToolbarOrder'), expected);
   };
+  const customCli=await hub.registry.createCustom({name:'Toolbar Test',command:process.execPath,
+    prefixArgs:[fileURLToPath(new URL('./fixtures/custom-acp-computer.mjs',import.meta.url)),'check'],args:[]});
   first = await startEdge(join(folder, 'edge'));
   await first.viewport(1440, 900);
   await first.call('Page.navigate', { url: origin });
@@ -121,7 +124,7 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
     await click('#add-context');
     await first.wait(visible(entry));
     await click(entry);
-    await first.wait(`${node(dialog)}.open && ${node(dialog)}.textContent.includes('Cua Driver 0.76.7')`);
+    await first.wait(`${node(dialog)}.open && ${node(dialog)}.textContent.includes('MaaFramework 6.0.0 · LGPL-3.0')`);
     assert.deepEqual(await first.evaluate(domOrder),defaultOrder);
     await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
     await first.wait(`!${node(composerBar)} && !${node(dialog)}.open`);
@@ -129,6 +132,42 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
     await click('#add-context');
     assert.equal(await first.evaluate(visible(entry)),false);
     await first.escape();
+  });
+
+  await t.test('custom ACP checks only on request and refreshes the open window dialog',
+    {skip:process.platform!=='win32'||process.arch!=='x64'},async()=>{
+    const provider=customCli.id;
+    const target=hub.store.newChat({provider,workspace:folder,world_visible:false,
+      options:{[provider]:{model:'demo-model',permissionMode:'default'}}});
+    const dialog='#action-dialog .sp-computer-dialog',check=dialog+' .sp-computer-options .primary-button';
+    try{
+      await first.evaluate(`openChat(${q(target.id)})`);
+      await first.wait(`state.chat?.id===${q(target.id)}`);
+      await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:true}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+      await first.wait(visible('[data-plugin-slot="composer-bar"] .sp-computer-bar'));
+      await click('#add-context');
+      await first.wait(visible('#add-computer-use'));
+      await click('#add-computer-use');
+      await first.wait(`${node(check)}?.textContent==='检测自定义 ACP'`);
+      assert.equal((await hub.runner.computerTarget(target.id,{})).supported,false);
+      await click(check);
+      await first.wait(`${node(check)}?.textContent==='下载驱动' && ${node(dialog)}.textContent.includes('只使用你信任的 CLI')`);
+      const text=await first.evaluate(`${node(dialog)}.textContent`);
+      assert.match(text,/当前模型 · demo-model/);
+      assert.match(text,/仅控件模式/);
+      assert.match(text,/查看和操作均需在本机逐次批准/);
+      assert.doesNotMatch(text,/自动批准|未经实测|正在检测/);
+      await shot('custom-acp-computer');
+      const imageButton=`[...${node(dialog)}.querySelectorAll('button')].find(b=>b.textContent.includes("调用模型 1 次"))`;
+      await first.evaluate(`${imageButton}.click()`);
+      await first.wait(`${node(dialog)}.textContent.includes("支持窗口截图、坐标点击、滚动和拖动。")`);
+      assert.equal(await first.evaluate(`!!${imageButton}`),false);
+      assert.doesNotMatch(await first.evaluate(`${node(dialog)}.textContent`),/仅控件模式|正在检测/);
+      await shot('custom-acp-vision');
+    }finally{
+      await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+      await arrive(first,defaultOrder);
+    }
   });
 
   await t.test('computer emergency stop survives switching conversations and opening the selector',async()=>{
@@ -140,7 +179,7 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
       await arrive(peer,defaultOrder);
       for(const browser of [first,peer])await browser.evaluate(`(() => {
         const original=globalThis.fetch;
-        globalThis.auditComputer={version:1,active:true,supported:true,installed:true,driverVersion:'0.76.7',
+        globalThis.auditComputer={version:1,active:true,supported:true,installed:true,driverVersion:'6.0.0',
           target:{supported:true},authorization:{chatId:${q(chat.id)},title:'Audit Window',version:1}};
         globalThis.fetch=async (path,options)=>{
           if(path==='/api/computer-use'||path==='/api/computer-use/stop')
@@ -208,7 +247,7 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
       try{
         await first.evaluate(`(() => {
           const original=globalThis.fetch;
-          const status={version:1,active:true,supported:true,installed:true,driverVersion:'0.76.7',target:{supported:true},
+          const status={version:1,active:true,supported:true,installed:true,driverVersion:'6.0.0',target:{supported:true},
             authorization:{chatId:${q(target.id)},title:'Audit Window'}};
           const pending=new Set();
           globalThis.auditEnumeration={calls:0,stops:0,retryOk:false,status};

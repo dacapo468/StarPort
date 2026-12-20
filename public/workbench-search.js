@@ -10,7 +10,8 @@
   const actions = [
     { name: '新对话', icon: 'plus', run: newChat },
     { name: '新建项目', icon: 'project', run: openCreateProject },
-    { name: '插件', icon: 'plug', run: openWorkbenchPlugins }
+    { name: '插件', aliases: ['管理插件'], icon: 'plug', run: openWorkbenchPlugins },
+    { name: '创意工坊', aliases: ['浏览工坊'], icon: 'workshop', run: openWorkbenchWorkshop }
   ];
 
   let category = 'all';
@@ -214,7 +215,7 @@
       })));
     }
     if (category === 'all') {
-      appendGroup('操作', actions.filter(action => includes(value, action.name, t(action.name))).map(action => ({
+      appendGroup('操作', actions.filter(action => includes(value, action.name, t(action.name), ...(action.aliases || []).flatMap(alias => [alias, t(alias)]))).map(action => ({
         ...action, key: 'action:' + action.name, kind: 'action', name: t(action.name)
       })));
     }

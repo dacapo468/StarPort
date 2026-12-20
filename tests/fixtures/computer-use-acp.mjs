@@ -63,7 +63,7 @@ for await(const line of createInterface({input:process.stdin})){
       if(mounted){
         await mcp(mounted,'initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}});
         if(scenario!=='standard-mount-missing')
-          assert.equal((await mcp(mounted,'tools/list',{})).result.tools.length,scenario==='standard-probe'?1:3);
+          assert.equal((await mcp(mounted,'tools/list',{})).result.tools.length,scenario==='standard-probe'?1:5);
       }
       const selected=scenario.startsWith('standard-selection');
       reply({sessionId,models:{currentModelId:'fixture-model',...selected?{availableModels:[

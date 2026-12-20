@@ -53,7 +53,7 @@ async function openSidebar(t, extraGears=[], implementations={}) {
   const origin = 'http://127.0.0.1:' + portNumber;
   const portrait = await readFile(new URL('../public/world/assets/gpt_idle.png', import.meta.url));
   const upload = await fetch(origin + '/api/world/portrait', {
-    method: 'POST', headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json', Origin: origin },
     body: JSON.stringify({
       companionId: companions[0], name: 'list-resize.png', data: 'data:image/png;base64,' + portrait.toString('base64')
     })

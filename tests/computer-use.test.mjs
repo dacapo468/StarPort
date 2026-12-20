@@ -1,4 +1,3 @@
-import {computerCapability} from '../src/computer-use/capabilities.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -14,15 +13,19 @@ import {parseAntigravityEvent} from '../src/adapters/antigravity-events.mjs';
 import {convertTurns} from '../src/history.mjs';
 import {createComputerGateway} from '../src/computer-use/gateway.mjs';
 import {openTurnMcp,TurnMcp} from '../src/turn-mcp.mjs';
-import {driverFiles,windowsDriver} from '../src/computer-use/driver.mjs';
+import {driverFiles,DRIVER_VERSION} from '../src/computer-use/maa-runtime.mjs';
+import {windowsDriver} from '../src/computer-use/maa-driver.mjs';
 import {createHub} from '../src/server.mjs';
 import {runAcp} from '../src/adapters/acp.mjs';
 import {runCodex} from '../src/adapters/codex.mjs';
 import {runZCode} from '../src/adapters/zcode.mjs';
 import {runOllama} from '../src/adapters/ollama.mjs';
+import {runDeepseek} from '../src/adapters/deepseek.mjs';
+import {deepseekComputerOptions,probeDeepseekComputer} from '../src/adapters/deepseek-computer.mjs';
+import {convertDeepseekEvents} from '../src/deepseek-history.mjs';
 import {Runner} from '../src/runner.mjs';
 import {antigravityModels} from '../src/models.mjs';
-import {computerApproval,computerModelId} from '../src/computer-use/capabilities.mjs';
+import {computerApproval,computerCapability,computerModelId,computerSupport} from '../src/computer-use/capabilities.mjs';
 
 test('reserved MCP results redact on live, merge, and history paths without a plugin instance',()=>{
   const raw={type:'mcpToolCall',id:'item-1',server:'starport_redacted_fixture_1234',tool:'inspect',
@@ -93,15 +96,13 @@ const fixture=()=>{
   const driver={
     async native(method,args){
       if(method==='list')return [{...window}];
-      if(method==='identify_controls')return args.selectors.map(()=> 'control-runtime-id');
-      if(method==='read_control')return document;
       return {...window};
     },
     async call(name,args,_identity,guard,verify){
       await verify();guard();calls.push({name,args});
       if(name==='type_text')document=args.text;
       if(name==='set_value')document=args.value;
-      if(name==='get_window_state')return {structuredContent:{pid:window.pid,window_id:window.hwnd,coordinate_frame:'window',
+      if(name==='get_window_state')return {readback:args.runtimeId?document:null,structuredContent:{pid:window.pid,window_id:window.hwnd,coordinate_frame:'window',
         screenshot_composited:true,elements:tree},content:[{type:'image',mimeType:'image/png',data:'unused'}]};
       return {structuredContent:{effect:'confirmed',delivery:{mode:'background'}}};
     },
@@ -110,6 +111,191 @@ const fixture=()=>{
   const gateway=createComputerGateway({driver,changed(){}});
   return {gateway,calls,tree,driver,setWindow:patch=>Object.assign(window,patch),get document(){return document;},get stops(){return stops;}};
 };
+
+const customFixture=fileURLToPath(new URL('./fixtures/custom-acp-computer.mjs',import.meta.url));
+function customWindow(){
+  const f=fixture();
+  f.tree.push({role:'Button',label:'PRIVATE_BUTTON',enabled:true,element_token:'PRIVATE_NATIVE_BUTTON',element_index:3});
+  return f;
+}
+
+async function customTurn(scenario){
+  const f=customWindow(),events=[],cards=[],controller=new AbortController();
+  const provider='acp-guest',runtime={command:process.execPath,prefixArgs:[customFixture,scenario],acpArgs:[]};
+  const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=> 'rt',resolve:()=>runtime},()=>{});
+  const raw=scenario==='edit-default'?{}:{permissionMode:'default',...scenario==='legacy-switch'?{model:'demo-model'}:{}};
+  const check=imageCheckId=>runner.computerAcpOptions(provider,{runtimeId:'rt'},raw,null,{retry:true,imageCheckId});
+  let {options,failure}=await check();
+  assert.ifError(failure);
+  const support=()=>runner.computerRuntimeSupport(provider,{runtimeId:'rt'},options);
+  if(['text-only','vision'].includes(scenario))assert.equal(support().imageCheckId,undefined);
+  if(scenario==='edit-default')assert.equal(options.computerNativeMode,'accept-edits');
+  if(['calibrated','wrong-image','verbose-image'].includes(scenario)){
+    const {imageCheckId}=support();
+    assert.ok(imageCheckId);
+    assert.equal(options.computerObservation,'controls');
+    const fresh=await check(imageCheckId);
+    assert.ifError(fresh.failure);
+    options=fresh.options;
+    assert.equal(support().imageCheck,scenario==='calibrated'?'passed':'failed');
+    assert.equal(support().imageCheckId,undefined);
+    assert.match((await check(imageCheckId)).failure.reason,/检测状态已变更/);
+  }
+  const binding=runner.computerBinding({provider},null,null,'rt',options.model,options,'host');
+  const [choice]=await f.gateway.list('chat',binding);
+  await f.gateway.authorize('chat',choice.selectionToken,0,binding);
+  const signal=controller.signal;
+  if(binding.observation==='image'&&scenario!=='no-image'){
+    const png=await sharp({create:{width:500,height:400,channels:3,background:'blue'}}).png().toBuffer();
+    const call=f.driver.call;
+    f.driver.call=async(...args)=>{
+      const result=await call(...args);
+      if(args[0]==='get_window_state'){
+        Object.assign(result.structuredContent,{screenshot_composited:false,screenshot_width:500,screenshot_height:400,
+          window_bounds:{x:10,y:10,width:500,height:400}});
+        result.content[0].data=png.toString('base64');
+      }
+      return result;
+    };
+  }
+  let current=true;
+  const spec=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),signal,
+    requireNativeIdentity:true,capability:computerCapability(provider),runtimeCurrent:()=>current,stop(){},
+    requestApproval:async(params,requestSignal,_timeout,detail)=>{
+      cards.push({params,detail});
+      if(scenario==='stop')controller.abort();
+      if(scenario==='replace-cli'&&cards.length===2)current=false;
+      if(['drift-during-approval','late-child','lost'].includes(scenario)){
+        await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(Error('card remained open')),4000);
+          requestSignal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});
+        });
+        return false;
+      }
+      return scenario!=='deny-view'&&(scenario!=='reject'||cards.length===1);
+    }});
+  const endpoint=await openTurnMcp('computer-use',spec,signal);
+  assert.equal(endpoint.http,undefined);
+  let error;
+  try{
+    await runAcp({provider,runtime,options,signal,turnMcp:endpoint,authorizedModel:options.model,cwd:tmpdir(),
+      prompt:'fixture request',setControl(){},emit:e=>events.push(e)});
+  }catch(caught){error=caught;}
+  finally{endpoint.close();}
+  const mutations=f.calls.filter(row=>row.name!=='get_window_state');
+  const snapshots=f.calls.filter(row=>row.name==='get_window_state');
+  const redacted=JSON.stringify([events,cards.map(row=>row.params),error?.message]);
+  assert.doesNotMatch(redacted,/PRIVATE_|private-fixture-session|image\/jpeg|agent_message_chunk/);
+  assert.ok(cards.every(({params})=>params.defaultToNo&&params.compatibility==='host'));
+  if(binding.observation==='controls')assert.ok(snapshots.every(({args})=>args.include_screenshot===false));
+  return {f,events,mutations,snapshots,cards,error};
+}
+
+for(const scenario of ['click','legacy','legacy-switch','edit-default','multi','write','vision','point','wheel','drag','scroll','no-image','reject','deny-view',
+  'calibrated','wrong-image','verbose-image','text-only','sandbox-off']){
+  test('custom ACP host confirms each step without exposing a server, '+scenario,{timeout:30000},async()=>{
+    const {f,mutations,snapshots,cards,error,events}=await customTurn(scenario);
+    assert.ifError(error);
+    const denied=['reject','deny-view'].includes(scenario);
+    assert.equal(cards.length,scenario==='multi'?4:scenario==='deny-view'?1:2);
+    assert.equal(mutations.length,denied?0:scenario==='multi'?2:1);
+    assert.equal(events.filter(item=>item.type==='tool'&&item.status==='denied').length,denied?1:0);
+    assert.ok(events.find(event=>event.type==='session')?.ephemeral);
+    const vision=['vision','point','wheel','drag','no-image','calibrated'].includes(scenario);
+    assert.equal(cards[0].params.toolName,vision?'查看窗口截图和控件':'查看窗口控件');
+    if(scenario==='deny-view')return assert.equal(snapshots.length,0);
+    assert.equal(snapshots[0].args.include_screenshot,vision);
+    if(scenario==='write'){
+      assert.equal(cards[1].detail.preview,'PRIVATE_WRITE');
+      assert.equal(f.document,'PRIVATE_WRITE');
+    }else if(scenario==='scroll'){
+      assert.equal(mutations[0].name,'scroll');
+      assert.equal(mutations[0].args.element_token,'PRIVATE_NATIVE_BUTTON');
+      assert.equal(mutations[0].args.steps,-3);
+      assert.equal(cards[1].detail.control.name,'PRIVATE_BUTTON');
+    }else if(scenario==='wheel'||scenario==='drag'){
+      const drag=scenario==='drag';
+      const params={x:30,y:45,...drag?{toX:30,toY:120,durationMs:420}:{steps:2}};
+      assert.deepEqual(cards[1].params.summary,params);
+      assert.equal(mutations[0].name,drag?'drag':'scroll');
+      assert.deepEqual(mutations[0].args,{pid:baseline.pid,window_id:baseline.hwnd,...params,delivery_mode:'background'});
+    }else if(scenario==='point'){
+      assert.deepEqual(cards[1].params.summary,{x:30,y:45});
+      assert.deepEqual(mutations[0].args,{pid:baseline.pid,window_id:baseline.hwnd,x:30,y:45,delivery_mode:'background'});
+    }else{
+      assert.equal(cards[1].detail.control.name,'PRIVATE_BUTTON');
+      for(const row of mutations)assert.equal(row.args.element_token,'PRIVATE_NATIVE_BUTTON');
+    }
+  });
+}
+
+for(const scenario of ['child','nested-child','foreign','native','request','model','mode','cancel','double','replay','bad-id',
+  'foreign-meta','readonly-meta','mixed-mode','mixed-model','sandbox-drift',
+  'reply-model','reply-mode','reply-child','reply-policy','reply-session',
+  'bad-write','bad-length','bad-point','drift-during-approval','late-child','lost','stop','replace-cli','drift-on-open']){
+  test('custom ACP cannot dispatch an unconfirmed action, '+scenario,{timeout:30000},async()=>{
+    const {mutations,cards,snapshots,error}=await customTurn(scenario);
+    assert.ok(error,scenario);
+    assert.equal(mutations.length,0);
+    const afterView=scenario.startsWith('reply-')||['replay','bad-id','bad-write','bad-length','bad-point','replace-cli'].includes(scenario);
+    assert.equal(snapshots.length,afterView?1:0);
+    assert.equal(cards.length,scenario==='replace-cli'?2:afterView||['drift-during-approval','late-child','lost','stop'].includes(scenario)?1:0);
+  });
+}
+
+test('registered custom ACP uses local approvals, a temporary session and the ordinary chat path after revocation',
+  {timeout:35000},async t=>{
+  const root=await mkdtemp(join(tmpdir(),'starport-custom-computer-'));
+  const hub=createHub({dataDir:root,port:0}),f=customWindow();
+  t.after(async()=>{await hub.close();await f.gateway.dispose();await rm(root,{recursive:true,force:true});});
+  hub.runner.turnMcp.add('computer-fixture',f.gateway.prepare,f.gateway.capture);
+  const {id:provider}=await hub.registry.createCustom({name:'Custom Trial',command:process.execPath,
+    prefixArgs:[customFixture,'write'],args:[]});
+  const chat=hub.store.newChat({provider,workspace:root,options:{[provider]:{model:'demo-model',permissionMode:'default'}}});
+  const target=metadata=>hub.runner.computerTarget(chat.id,metadata||{});
+  assert.equal((await target()).retryable,true);
+  let status=await target({retryComputerCheck:true});
+  for(let tries=0;status.checking&&tries<500;tries++){
+    await new Promise(resolve=>setTimeout(resolve,25));
+    status=await target();
+  }
+  assert.equal(status.supported,true,status.reason);
+  assert.equal(status.binding.name,'Custom Trial');
+  assert.equal(status.binding.approval,'ask');
+  assert.equal(status.binding.observation,'controls');
+  const binding={...status.binding,selectionKey:hub.runner.computerSelectionKey(chat.id)};
+  const [choice]=await f.gateway.list(chat.id,binding);
+  const {authorization}=await f.gateway.authorize(chat.id,choice.selectionToken,0,binding);
+  const metadata={localDirect:true,computerAuthorizationVersion:authorization.version};
+  const sent=await hub.runner.start(chat.id,'write the fixture',[],metadata);
+  const run=hub.runner.active.get(chat.id);
+  for(const name of ['查看窗口控件','向空白正文写入文字']){
+    for(let tries=0;!run.approvals.size&&hub.runner.active.has(chat.id)&&tries<500;tries++)
+      await new Promise(resolve=>setTimeout(resolve,20));
+    const [card]=run.approvals.values();
+    assert.equal(card?.params.toolName,name,hub.store.lastAssistant(chat.id)?.details?.error);
+    assert.equal(card.method,'computer/gateway');
+    const answer=source=>hub.runner.answer(chat.id,card.id,{runId:run.id,decision:'accept'},null,{source});
+    await assert.rejects(answer('remote'),{status:403});
+    assert.equal(f.document,'');
+    assert.doesNotMatch(JSON.stringify(hub.runner.live(chat.id)),/PRIVATE_/);
+    if(card.params.localDetail)assert.equal(hub.runner.computerApprovalDetail(chat.id,card.id,run.id).preview,'PRIVATE_WRITE');
+    await answer('local');
+    assert.equal(hub.runner.computerApprovalDetail(chat.id,card.id,run.id),null);
+  }
+  await sent.done;
+  assert.equal(f.document,'PRIVATE_WRITE');
+  assert.ok(!hub.store.session(chat.id,provider));
+  assert.match(hub.store.lastAssistant(chat.id).content,/已写入/);
+  const rows=hub.store.db.prepare('SELECT m.content,m.details,t.data FROM messages m LEFT JOIN message_traces t ON t.message_id=m.id WHERE m.chat_id=?').all(chat.id);
+  assert.doesNotMatch(JSON.stringify(rows),/PRIVATE_|private-fixture-session/);
+  assert.match(JSON.stringify(rows),/computer_write_text/);
+  await f.gateway.revoke();
+  await assert.rejects(hub.runner.start(chat.id,'stale',[],metadata),{status:409});
+  await (await hub.runner.start(chat.id,'ordinary question')).done;
+  assert.equal(hub.store.lastAssistant(chat.id).content,'normal reply');
+  assert.equal(f.calls.filter(r=>r.name==='type_text').length,1);
+});
 
 async function grant(gateway){
   const [choice]=await gateway.list('chat');
@@ -153,6 +339,29 @@ test('approval detail names the control and previews the write only for the loca
   assert.equal(write.params.summary.characters,longText.length);
   controller.abort();
   await f.gateway.dispose();
+});
+
+test('Windows Edit readback accepts CRLF conversion but verifies every other character',async t=>{
+  for(const changed of [false,true]){
+    const f=fixture();
+    t.after(()=>f.gateway.dispose());
+    f.setWindow({name:'editor',klass:'TestWindow'});
+    Object.assign(f.tree[0],{role:'Edit',automation_id:'101',is_password:false,actions:['set_value']});
+    const original=f.driver.call;
+    f.driver.call=async(...args)=>{
+      const result=await original(...args);
+      if(result.readback)result.readback=result.readback.replaceAll('\n','\r\n')+(changed?' ':'');
+      return result;
+    };
+    const {call}=await grant(f.gateway);
+    const inspect=await call('computer_inspect');
+    const {token}=JSON.parse(inspect.content[0].text.split('\n')[1]).controls[0];
+    const text='第一行\n\n第二行';
+    const written=await call('computer_write_text',{token,text});
+    assert.equal(f.document,text);
+    if(changed)assert.equal(written.structuredContent.summary.errorCode,'write_unverified');
+    else assert.equal(written.structuredContent.summary.characters,text.length);
+  }
 });
 
 test('gateway binds the window, drops composited images, and refuses unsafe or nonempty writes',async()=>{
@@ -210,16 +419,12 @@ test('mismatched snapshots and replaced or foreign controls never dispatch a mut
         return {structuredContent:{effect:'confirmed',delivery:{mode:'background'}}};
       }
       const result=await original(name,...args);
+      if(fault==='replacement')throw Error('UIA runtime id changed');
+      if(fault==='filled')result.readback='new user input';
       if(fault==='pid')result.structuredContent.pid++;
       if(fault==='hwnd')result.structuredContent.window_id++;
       if(fault==='foreign')result.structuredContent.elements=[{...f.tree[0],window_id:1234,element_token:'foreign'}];
       return result;
-    };
-    const native=f.driver.native;
-    f.driver.native=async(name,args)=>{
-      if(name==='read_control'&&fault==='replacement')throw Error('UIA runtime id changed');
-      if(name==='read_control'&&fault==='filled')return 'new user input';
-      return native(name,args);
     };
     assert.equal((await call('computer_write_text',{token:packet.controls[0].token,text:'test'})).isError,true);
     assert.equal(dispatched,0);
@@ -567,6 +772,56 @@ test('window selection rejects forged, stale, cross-conversation and same-PID re
   await f.gateway.dispose();
 });
 
+test('Maa rejects invalid, stale, blank or displaced coordinate gestures before input',async t=>{
+  t.mock.timers.enable({apis:['Date']});
+  const f=fixture(),{call}=await grant(f.gateway);
+  t.after(()=>f.gateway.dispose());
+  const empty=sharp({create:{width:500,height:400,channels:3,background:'black'}});
+  const blank=(await empty.clone().png().toBuffer()).toString('base64');
+  const box=await sharp({create:{width:48,height:48,channels:3,background:'white'}}).png().toBuffer();
+  const visible=(await empty.composite([{input:box}]).png().toBuffer()).toString('base64');
+  const original=f.driver.call;
+  let picture=blank,moved=false;
+  f.driver.call=async(name,...args)=>{
+    const result=await original(name,...args);
+    if(name==='get_window_state'){
+      Object.assign(result.structuredContent,{client_only:true,screenshot_composited:false,
+        screenshot_width:500,screenshot_height:400,window_bounds:{x:10,y:10,width:500,height:400}});
+      result.content[0].data=picture;
+      if(moved)f.setWindow({w:501});
+    }
+    return result;
+  };
+  const inspect=async()=>JSON.parse((await call('computer_inspect')).content[0].text.split('\n')[1]);
+  const point={x:77,y:127,toX:77,toY:287};
+  let view=await inspect();
+  const drag=(patch={})=>call('computer_drag',{snapshot:view.snapshot,...point,...patch});
+  const code=async action=>(await action).structuredContent.summary.errorCode;
+  assert.equal(view.image,null);
+  assert.equal(await code(drag()),'invalid_coordinates');
+  picture=visible;
+  view=await inspect();
+  assert.equal(view.image.width,500);
+  for(const patch of [{durationMs:99},{durationMs:1201},{durationMs:200.5},{x:0},{toY:400},{toX:500},{toY:127},{snapshot:'forged'}])
+    assert.equal(await code(drag(patch)),'invalid_coordinates');
+  for(const steps of [0,-11,1.5])assert.equal(await code(call('computer_scroll',{token:view.controls[0].token,steps})),'invalid_parameters');
+  assert.equal(await code(call('computer_scroll',{token:view.controls[0].token,steps:1,snapshot:view.snapshot,x:4,y:5})),'invalid_coordinates');
+  assert.equal(await code(call('computer_write_text',{token:view.controls[0].token,text:'a\0b'})),'invalid_write');
+  f.setWindow({minimized:true});
+  assert.equal(await code(drag()),'invalid_coordinates');
+  assert.ok(f.calls.every(({name})=>name==='get_window_state'));
+  view=await inspect();
+  assert.equal((await drag()).isError,undefined);
+  assert.deepEqual(f.calls.at(-1),{name:'drag',args:{pid:8,window_id:100,...point,width:500,height:400,durationMs:420,delivery_mode:'background'}});
+  assert.equal(await code(drag()),'snapshot_expired');
+  view=await inspect();
+  t.mock.timers.tick(45001);
+  assert.equal(await code(call('computer_scroll',{token:view.controls[0].token,steps:1})),'snapshot_expired');
+  moved=true;
+  assert.equal(await code(call('computer_inspect')),'window_changed');
+  assert.equal(f.gateway.publicState().authorization,null);
+});
+
 test('coordinate clicks use an unexpired unscaled client point and follow the selected document',async t=>{
   t.mock.timers.enable({apis:['Date']});
   const f=fixture(),{call}=await grant(f.gateway);
@@ -627,26 +882,26 @@ test('replays window-local frame mappings from the real Win32 and Electron drive
   }
 });
 
-test('driver rejects modified executables, cleans owned runtime files, and refuses directory links',async t=>{
+test('Maa runtime rejects modified DLLs, cleans owned runtime files, and refuses directory links',async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-driver-test-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  const install=join(root,'driver-0.76.7'),outside=join(root,'unrelated'),runtime=join(root,'runtime');
+  const install=join(root,'maa-'+DRIVER_VERSION),outside=join(root,'unrelated'),runtime=join(root,'maa-runtime');
   await mkdir(install);
-  await writeFile(join(install,'cua-driver.exe'),'changed');
-  await assert.rejects(driverFiles(root).verified(),/driver_integrity/);
+  await writeFile(join(install,'MaaFramework.dll'),'changed');
+  await assert.rejects(driverFiles(root,{custom:''}).verified(),/driver_integrity/);
   await mkdir(outside);
   await writeFile(join(outside,'sentinel'),'safe');
   await mkdir(runtime);
   await writeFile(join(runtime,'local'),'writable');
   await symlink(outside,join(runtime,'redirect'),process.platform==='win32'?'junction':'dir');
-  await assert.rejects(driverFiles(root).clear(),/unsafe_path/);
+  await assert.rejects(driverFiles(root,{custom:''}).clear(),/unsafe_path/);
   assert.equal(await readFile(join(runtime,'local'),'utf8'),'writable');
   assert.equal(await readFile(join(outside,'sentinel'),'utf8'),'safe');
   await rm(join(runtime,'redirect'));
-  const abandoned=join(root,'download-ab123Z');
+  const abandoned=join(root,'maa-download-ab123Z');
   await mkdir(abandoned);
   await writeFile(join(abandoned,'release.zip'),'discarded download');
-  await driverFiles(root).clear();
+  await driverFiles(root,{custom:''}).clear();
   await assert.rejects(readdir(abandoned),{code:'ENOENT'});
   await assert.rejects(readFile(join(runtime,'local')), {code:'ENOENT'});
   assert.equal(await readFile(join(outside,'sentinel'),'utf8'),'safe');
@@ -655,7 +910,7 @@ test('driver rejects modified executables, cleans owned runtime files, and refus
 test('invalid and cancelled driver downloads remove the staged files',{skip:process.platform!=='win32'||process.arch!=='x64'},async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-driver-download-test-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  const files=driverFiles(root);
+  const files=driverFiles(root,{custom:''});
   const mock=t.mock.method(globalThis,'fetch',async()=>new Response('corrupt archive'));
   await assert.rejects(files.install(new AbortController().signal),/archive_integrity/);
   assert.deepEqual(await readdir(root),[]);
@@ -720,10 +975,11 @@ test('a driver that exits after the forced stop deadline is restored on retry',a
   const identity={...baseline,extendedStyle:0x80};
   const operations=[];
   const driver=windowsDriver(root,{verified:async()=>process.execPath},{openPipe(_command,args){
-    if(args.includes('--direct'))return {
+    if(args.includes('-Worker'))return {
       child:{pid:42},exit:exited.promise,send(){},
       async request(message){
-        if(message.method==='tools/call'){
+        if(message.command==='load')return 'v6.0.0';
+        if(message.command==='execute'){
           running.resolve();
           return tool.promise;
         }
@@ -747,7 +1003,7 @@ test('a driver that exits after the forced stop deadline is restored on retry',a
   await running.promise;
   await assert.rejects(driver.stop(),/process_still_running/);
   await cancelled;
-  assert.deepEqual(operations,['attach','kill']);
+  assert.deepEqual(operations,['attach','arm','kill']);
 
   exited.resolve();
   let finished=false;
@@ -758,7 +1014,7 @@ test('a driver that exits after the forced stop deadline is restored on retry',a
   restored.resolve(true);
   await retried;
   await driver.stop();
-  assert.deepEqual(operations,['attach','kill','restore']);
+  assert.deepEqual(operations,['attach','arm','kill','restore']);
 });
 
 test('turn MCP requires loopback bearer and rejects requests after abort',async()=>{
@@ -1090,6 +1346,219 @@ for(const scenario of ['ask','full-access','auto-review','model-mismatch','mode-
     assert.equal(f.calls.filter(call=>call.name==='type_text').length,normal?1:0);
     assert.equal(run.approvals.size,0);
   });
+
+const dshSelection={provider:'test-service',model:'test-model'};
+async function dshFixture(t,scenario){
+  const root=await mkdtemp(join(tmpdir(),'starport-dsh-test-')),log=join(root,'trace');
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const runtime={command:process.execPath,prefixArgs:[fileURLToPath(new URL('./fixtures/deepseek-computer-rpc.mjs',import.meta.url))],
+    env:{STARPORT_DSH_CASE:scenario,STARPORT_DSH_LOG:log}};
+  return {root,runtime,log,trace:async()=>(await readFile(log,'utf8')).trim().split('\n').map(row=>JSON.parse(row))};
+}
+
+test('DSH capability is bound to the service, model and native rights, independent of release numbers',async t=>{
+  const {runtime,trace}=await dshFixture(t,'normal');
+  let id='runtime-A',version='unknown';
+  const registry={identity:()=>id,resolve:()=>runtime,probe:async()=>({installed:true,version,runtimeId:id})};
+  const options={...dshSelection},ready=Promise.withResolvers();
+  const chat={provider:'deepseek',options:{deepseek:options}};
+  const runner=new Runner({setting:(_k,v)=>v,chat:()=>chat},registry,()=>ready.resolve());
+  runner.turnOptions=()=>({options});
+  t.after(()=>runner.close());
+  const target=()=>runner.computerTarget('chat',{});
+  assert.ok((await Promise.all([target(),target()])).every(result=>result.checking));
+  await ready.promise;
+  const first=await target();
+  assert.equal(first.compatibility,'native');
+  assert.equal(first.binding.approval,'ask');
+  version='50.0.0-next.1';
+  assert.deepEqual((await target()).binding,first.binding);
+  const source=runner.computerSelectionKey('chat');
+  options.provider='another-service';
+  assert.notEqual(runner.computerSelectionKey('chat'),source);
+  const next=await runner.computerOptions('deepseek',await registry.probe(),options);
+  assert.equal(next.options.computerNativeMode,'workspace-write');
+  assert.notEqual((await target()).binding.toolPolicy,first.binding.toolPolicy);
+  id='replaced-program';
+  assert.equal((await target()).checking,true);
+  await runner.computerOptions('deepseek',await registry.probe(),options);
+  const entries=await trace();
+  assert.deepEqual(entries.filter(row=>row.method).map(row=>row.method),Array(3).fill(['initialize','shutdown']).flat());
+  for(const entry of entries.filter(row=>row.file))await assert.rejects(readFile(entry.file),{code:'ENOENT'});
+  const effective=first.binding;
+  assert.equal(effective.observation,'image');
+  const readOnly={...next.options,computerSandbox:'read-only'};
+  assert.match(computerSupport({provider:'deepseek',options:readOnly}).reason,/不能修改文件/);
+  assert.equal(computerSupport({provider:'deepseek',options:{...next.options,computerToolPolicy:'unknown'}}).supported,false);
+  assert.equal(computerApproval('deepseek',{...next.options,computerToolPolicy:'never'}),'ask');
+  assert.equal(computerApproval('deepseek',{...next.options,computerSandbox:'danger-full-access',computerNativeMode:'auto'}),'auto');
+});
+
+test('DSH native tool images can only be replayed inside the same window grant',async t=>{
+  const f=fixture(),rounds=[];
+  let hub;
+  t.after(async()=>{await hub?.close();await f.gateway.dispose();});
+  const {root,runtime}=await dshFixture(t,'ask');
+  const registry={identity:()=> 'fixture-runtime',resolve:()=>runtime,record(){},
+    probe:async()=>({installed:true,runtimeId:'fixture-runtime'}),
+    models:async()=>({models:[{id:dshSelection.model,provider:dshSelection.provider}]})};
+  const implementation=async({session,turnMcp,emit,prompt})=>{
+    const id=session||'hub-fresh-'+rounds.length;
+    rounds.push({session,id,prompt});
+    emit({type:'session',id});
+    turnMcp?.confirmIdentity();
+    emit({type:'delta',text:'safe answer '+rounds.length});
+  };
+  hub=createHub({dataDir:root,registry,port:0,implementations:{deepseek:implementation}});
+  hub.runner.turnMcp.add('computer-fixture',f.gateway.prepare,f.gateway.capture);
+  const chat=hub.store.newChat({provider:'deepseek',workspace:root,options:{deepseek:dshSelection}});
+  await hub.runner.computerOptions('deepseek',await registry.probe(),dshSelection);
+  const grant=async()=>{
+    const {binding}=await hub.runner.computerTarget(chat.id,{});
+    const [choice]=await f.gateway.list(chat.id,binding);
+    const state=await f.gateway.authorize(chat.id,choice.selectionToken,f.gateway.publicState().version,binding);
+    return state.authorization.version;
+  };
+  const send=async computerAuthorizationVersion=>{
+    const turn=await hub.runner.start(chat.id,'continue',[],{localDirect:true,computerAuthorizationVersion});
+    await turn.done;
+    const answer=hub.store.messages(chat.id).at(-1);
+    assert.equal(answer.status,'complete',answer.content);
+    return rounds.at(-1);
+  };
+  const first=await grant();
+  const initial=await send(first);
+  assert.equal((await send(first)).session,initial.id);
+  const second=await grant();
+  const changed=await send(second);
+  assert.equal(changed.session,undefined);
+  assert.match(changed.prompt,/safe answer 2/);
+  assert.equal((await send(second)).session,changed.id);
+  await f.gateway.revoke();
+  const normal=await send();
+  assert.equal(normal.session,undefined);
+  assert.match(normal.prompt,/safe answer 4/);
+  assert.equal((await send()).session,normal.id);
+  assert.equal((await send(await grant())).session,undefined);
+});
+
+test('DSH missing scoped tools cannot pass detection or change ordinary sends',async t=>{
+  const {root,runtime,trace}=await dshFixture(t,'no-scope');
+  await assert.rejects(probeDeepseekComputer(runtime,dshSelection,t.signal),{code:'computer_authorization_changed'});
+  const events=[];
+  await runDeepseek({runtime,options:dshSelection,deepseekModel:{id:dshSelection.model,provider:dshSelection.provider},
+    cwd:root,prompt:'ordinary',signal:t.signal,emit:e=>events.push(e),setControl(control){assert.equal(control.inputMode,'queue');}});
+  assert.equal(events.find(e=>e.type==='final-answer').text,'OK');
+  assert.equal((await trace()).filter(row=>row.file).length,1);
+  assert.deepEqual((await trace()).find(row=>row.prompt).main,[]);
+});
+
+for(const scenario of ['ask','deny','full','text','resume','legacy','plan','child-session','service-changed','model-changed',
+  'bad-header','unrestricted','broken-resume','child-call','nested','drift','permission','stop','cancel','native-error']){
+  test('DSH SDK with real scoped plugin and gateway: '+scenario,{timeout:17000},async t=>{
+    const {root,runtime,trace,log}=await dshFixture(t,scenario);
+    const f=fixture(),events=[],cards=[],waiting=Promise.withResolvers(),controller=new AbortController();
+    t.after(async()=>{controller.abort();await f.gateway.dispose();});
+    const includeImage=scenario!=='text';
+    const identity={...dshSelection,preset:scenario==='full'?'danger-full-access':'workspace-write',
+      sandbox:scenario==='full'?'danger-full-access':'workspace-write',approval:scenario==='full'?'never':'ask',
+      observation:includeImage?'image':'controls'};
+    const options=deepseekComputerOptions(dshSelection,identity);
+    const binding={provider:'deepseek',modelId:options.model,compatibility:'native',mode:identity.preset,
+      approval:computerApproval('deepseek',options),observation:identity.observation};
+    const [choice]=await f.gateway.list('chat',binding);
+    await f.gateway.authorize('chat',choice.selectionToken,0,binding);
+    if(scenario==='ask'){
+      const original=f.driver.call;
+      const png=await sharp({create:{width:10,height:10,channels:3,background:'blue'}}).png().toBuffer();
+      f.driver.call=async(...args)=>{
+        const result=await original(...args);
+        if(args[0]==='get_window_state'){
+          Object.assign(result.structuredContent,{screenshot_composited:false,screenshot_width:10,screenshot_height:10});
+          result.content[0].data=png.toString('base64');
+        }
+        return result;
+      };
+    }
+    const wait=['drift','permission','stop','cancel'].includes(scenario);
+    const requestApproval=(params,signal,_timeout,detail)=>{
+      cards.push(params);assert.equal(detail.preview,'private-dsh-body');
+      if(!wait)return scenario!=='deny';
+      waiting.resolve(signal);
+      return new Promise(resolve=>signal.addEventListener('abort',()=>resolve(false),{once:true}));
+    };
+    const spec=f.gateway.prepare({chatId:'chat',binding,authorization:f.gateway.freeze({chatId:'chat',binding}),
+      requireNativeIdentity:true,signal:controller.signal,requestApproval,stop(){controller.abort();}});
+    const turnMcp=await openTurnMcp('computer-use',spec,controller.signal);
+    assert.equal(turnMcp.token,undefined);
+    const resume=['resume','broken-resume','legacy'].includes(scenario);
+    const session=resume?'native-session':undefined;
+    const run=runDeepseek({runtime,options,turnMcp,authorizedModel:options.model,session,
+      deepseekModel:{id:options.model,provider:options.provider},freshPrompt:async()=>'safe handoff',
+      prompt:'use the fixture',cwd:root,signal:controller.signal,emit:e=>events.push(e),
+      setControl(control){assert.equal(control.steer,undefined);}});
+    const preflight=['plan','child-session','service-changed','model-changed','unrestricted','broken-resume'].includes(scenario);
+    const allowed=['ask','deny','full','text','resume','legacy'].includes(scenario);
+    if(allowed)await run;
+    else{
+      const rejected=assert.rejects(run,error=>!error.message.includes('private-native-result')&&
+        (scenario==='stop'?error.canceled:/DeepSeek Harness/.test(error.message)));
+      if(wait){
+        const signal=await Promise.race([waiting.promise,run]);
+        if(scenario==='stop')await f.gateway.revoke({stopConversation:true});
+        else await writeFile(log+'.go','1');
+        await rejected;
+        assert.ok(signal.aborted);
+      }else await rejected;
+    }
+    const rows=await trace();
+    const prompt=rows.find(row=>row.prompt);
+    assert.equal(!!prompt,!preflight);
+    if(prompt){
+      assert.deepEqual(prompt.main,['computer_click',...includeImage?['computer_drag']:[],
+        'computer_inspect','computer_scroll','computer_write_text']);
+      assert.equal(prompt.child,0);
+      assert.equal(prompt.delegation,false);
+    }
+    if(allowed){
+      assert.equal(events.find(e=>e.type==='final-answer').text,'OK');
+      assert.equal(f.calls[0].args.include_screenshot,includeImage);
+      assert.equal(rows.find(row=>row.gotToken).image,scenario==='ask');
+      if(scenario==='resume')assert.equal(events.find(e=>e.type==='session').id,session);
+      if(scenario==='legacy')assert.notEqual(events.find(e=>e.type==='session').id,session);
+    }
+    if(preflight||['bad-header','child-call','nested'].includes(scenario))assert.deepEqual(f.calls,[]);
+    const writes=allowed&&scenario!=='deny'||scenario==='native-error';
+    assert.equal(f.document,writes?'private-dsh-body':'');
+    assert.equal(f.calls.filter(row=>row.name==='type_text').length,Number(writes));
+    assert.equal(cards.length,Number((allowed||wait||scenario==='native-error')&&scenario!=='full'));
+    assert.ok(cards.every(card=>card.defaultToNo));
+    assert.doesNotMatch(JSON.stringify([events,cards]),/private-dsh-body|private-native-result|image-ref|文本编辑器/);
+    for(const row of rows.filter(row=>row.file))await assert.rejects(readFile(row.file),{code:'ENOENT'});
+    turnMcp.close();
+    assert.equal(f.gateway.publicState().active,false);
+  });
+}
+
+test('DSH tool arguments, result blocks and native metadata stay out of imported history',()=>{
+  const name='starport_redacted_123456789abcdef0__computer_write_text';
+  const rows=convertDeepseekEvents([
+    {type:'turn/start'},
+    {type:'assistant/message',data:{message:{content:[{type:'text',text:'Writing private-'},{type:'text',text:'arguments'}]}}},
+    {type:'tool/result',data:{message:{source:{callId:'t'},content:[{type:'text',text:'private-restored'}]}}},
+    {type:'tool/call',data:{callId:'t',name,arguments:'{"text":"private-arguments"}'}},
+    {type:'tool/result',data:{message:{source:{callId:'t'},content:[{type:'text',text:'private-result'}]},meta:{raw:'private-meta'}}},
+    {type:'assistant/message',data:{message:{content:[{type:'text',text:'OK'}]}}},
+    {type:'tool/call',data:{callId:'ordinary',name:'read',arguments:'{"path":"example"}'}},
+    {type:'tool/result',data:{message:{toolCallId:'ordinary',content:[{type:'text',text:'normal output'}]},meta:{info:'normal metadata'}}},
+    {type:'turn/end',data:{reason:{kind:'error',message:'Failed: private-arguments'}}},
+  ]);
+  assert.doesNotMatch(JSON.stringify(rows),/private-/);
+  assert.match(JSON.stringify(rows),/computer_write_text/);
+  assert.match(JSON.stringify(rows),/电脑操作文字已隐藏/);
+  assert.match(JSON.stringify(rows),/normal output/);
+  assert.match(JSON.stringify(rows),/normal metadata/);
+});
 
 test('computer availability follows the actual provider when switching companion gears',async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-cua-gears-'));

@@ -4,7 +4,44 @@
   const slot = document.querySelector('.topbar [data-plugin-slot="chat-toolbar"]');
   const bar = slot.closest('.topbar');
   const music = slot.querySelector('#music-player-top-btn');
+  const latex = slot.querySelector('#latex-toggle');
   let plugins = new Map(), order = [];
+  // The editor handles saved conversations. The workbench also owns an entry
+  // on an unsaved page, including when an older editor hides its toggle there.
+  let openingEditor = false;
+  function canOpenEditor() {
+    return !coverOpen && !projectsViewOpen && !globalThis.StarportWorldDock?.coversMainView &&
+      plugins.has('latex') && !!globalThis.StarportLatexDock;
+  }
+  function syncDraftEditor() {
+    if (state.chat) return;
+    const hidden = !canOpenEditor();
+    if (latex.hidden !== hidden) latex.hidden = hidden;
+  }
+  new MutationObserver(syncDraftEditor).observe(latex, { attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('starport-latex-keys-ready', syncDraftEditor);
+  document.addEventListener('starport-world-coverage', syncDraftEditor);
+  latex.addEventListener('click', async event => {
+    if (!openingEditor && (state.chat?.workspace || latex.getAttribute('aria-pressed') === 'true')) return;
+    event.stopImmediatePropagation();
+    if (openingEditor || !canOpenEditor()) return;
+    openingEditor = true;
+    const dock = globalThis.StarportLatexDock;
+    try {
+      if (!(state.chat ? state.chat.workspace : state.workspace)) {
+        const revision = viewRevision;
+        const chosen = await openChatFoldersManager({ choosePrimary: '为 LaTeX 编辑器选择工作文件夹' });
+        if (!chosen || viewRevision !== revision || !canOpenEditor() || globalThis.StarportLatexDock !== dock) return;
+      }
+      // The editor needs a workspace and a chat id, but never needs a model turn.
+      const chat = await StarportWorkflows.ensureChat({ requireModel: false });
+      if (chat.id === state.chat?.id && chat.workspace && canOpenEditor() && globalThis.StarportLatexDock === dock) dock.toggle();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      openingEditor = false;
+    }
+  }, true);
   function syncOrder() {
     const positions = new Map(order.map((id, index) => [id, index]));
     const groups = [...slot.children].sort((a, b) =>
@@ -19,6 +56,7 @@
     order = manifest.toolbarOrder || [];
     // Older backends still serve the current HTML while waiting for a restart.
     music.hidden = Array.isArray(manifest.toolbarOrder) && !plugins.has(music.dataset.pluginId);
+    syncDraftEditor();
     syncOrder();
   });
   if (document.querySelector('meta[name="starport-mobile-channel"]')?.content === '1') return;

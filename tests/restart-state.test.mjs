@@ -24,7 +24,7 @@ test('only one idle updater owns a data directory and an exited watcher is recov
 
 function settingsFixture({active=2,pending=true,updated=false}={}) {
   const nodes=new Map();
-  const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',addEventListener(){}});return nodes.get(id);};
+  const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:true,textContent:'',dataset:{},classList:{remove(){}},addEventListener(){}});return nodes.get(id);};
   const tabs=['general','context'].map(name=>({dataset:{settingsTab:name},setAttribute(){},getAttribute(){return 'settings-'+name;},addEventListener(){}}));
   const status=node('context-update-status');
   const dialog=node('settings-dialog');dialog.open=false;dialog.showModal=()=>{dialog.open=true;};dialog.querySelectorAll=()=>tabs;dialog.querySelector=()=>({scrollTop:0});

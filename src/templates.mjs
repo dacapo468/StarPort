@@ -811,7 +811,7 @@ export class TemplatesManager {
   }
 
   // --- HTTP Route Dispatcher ---------------------------------------------------------------
-  async handle(method, path, read) {
+  async handle(method, path, read, local = true) {
     const ok = (data, status = 200) => ({ data, status });
     let m;
     if (path === '/api/templates/companions' && method === 'GET') {
@@ -836,6 +836,17 @@ export class TemplatesManager {
       const payload=await read(120 * 1024 * 1024);
       const legacy=['starport-room-pack','starport-room-template'].includes(payload?.format)
         || Array.isArray(payload?.template?.members) || Array.isArray(payload?.members);
+      if (!local) {
+        const pack = legacy ? 'starport-room-pack' : 'starport-companion-pack';
+        const entries = payload?.format === pack && Array.isArray(payload.items) ? payload.items : [payload];
+        const hasPortrait = entry => {
+          const template = entry?.template && typeof entry.template === 'object' ? entry.template : entry;
+          return legacy ? Object.keys(entry?.assets?.portraits || {}).length ||
+            (Array.isArray(template?.members) && template.members.some(member => (member?.config || member)?.portrait)) :
+            template?.portrait || entry?.assets?.portrait?.dataBase64;
+        };
+        if (entries.some(hasPortrait)) throw fail('此操作仅限本机同源请求', 403);
+      }
       return ok(legacy?this.importLegacyTemplateBundle(payload):this.importCompanionTemplates(payload),201);
     }
     if(path==='/api/templates/layouts'&&method==='GET'){

@@ -12,6 +12,14 @@ globalThis.StarportWorldPlayerSkins ??= (() => {
   ].map(Object.freeze);
   const builtin = new Map(builtins.map(skin => [skin.id, skin]));
   const PLAYER_SKIN_CATALOG = new Map(builtin);
+  const workshopSkins = new Map();
+  const workshopSkinId = /^workshop-[a-z0-9][a-z0-9-]{0,40}$/;
+  const workshopImageUrl = /^\/api\/workshop\/files\/[a-z0-9][a-z0-9-]{0,40}\/[a-z0-9][a-z0-9_-]{0,39}\.(?:png|webp)\?v=[a-f0-9]{64}$/;
+  let workshopRequest = 0;
+
+  function workshopPlayerAssetUrl(entry) {
+    return typeof entry?.url === 'string' && workshopImageUrl.test(entry.url) ? entry.url : null;
+  }
 
   function registerPlayerSkin(skin) {
     if (typeof skin?.id !== 'string' || !skin.id.trim() || typeof skin.label !== 'string' || !skin.label.trim() ||
@@ -37,6 +45,39 @@ globalThis.StarportWorldPlayerSkins ??= (() => {
   function readPlayerSkinId() {
     try { return resolvePlayerSkin(localStorage.getItem(PLAYER_SKIN_STORAGE_KEY)).id; }
     catch { return DEFAULT_PLAYER_SKIN_ID; }
+  }
+
+  function receiveWorkshopPlayerSkins(skins) {
+    if (!Array.isArray(skins)) return false;
+    const next = new Map();
+    for (const skin of skins) {
+      if (!workshopSkinId.test(skin?.id || '') || typeof skin.label !== 'string' || !skin.label.trim() || skin.source !== 'workshop' ||
+          !workshopPlayerAssetUrl({ url: skin.avatar }) || !Array.isArray(skin.workshopAssets) ||
+          !skin.workshopAssets.every(entry => workshopPlayerAssetUrl(entry)) ||
+          !skin.workshopAssets.some(entry => entry.id === skin.idle) || !skin.workshopAssets.some(entry => entry.id === skin.sit)) return false;
+      next.set(skin.id, skin);
+    }
+    if (JSON.stringify([...next.values()]) === JSON.stringify([...workshopSkins.values()])) return false;
+    for (const [id, old] of workshopSkins) if (PLAYER_SKIN_CATALOG.get(id) === old) unregisterPlayerSkin(id);
+    workshopSkins.clear();
+    for (const [id, skin] of next) {
+      if (!PLAYER_SKIN_CATALOG.has(id)) workshopSkins.set(id, registerPlayerSkin(skin));
+    }
+    globalThis.window?.dispatchEvent(new Event('starport-player-skins-changed'));
+    return true;
+  }
+
+  async function reloadWorkshopPlayerSkins() {
+    const request = ++workshopRequest;
+    try {
+      const token = globalThis.document?.querySelector('meta[name="hub-token"]')?.content;
+      const response = await fetch('/api/workshop/player-skins', {
+        cache: 'no-store', credentials: 'same-origin', headers: token ? { 'X-Hub-Token': token } : {},
+      });
+      if (!response.ok) return false;
+      const { skins } = await response.json();
+      return request === workshopRequest && receiveWorkshopPlayerSkins(skins);
+    } catch { return false; }
   }
 
   function mountPlayerSkinCards(container, { channel, onChange, translate }) {
@@ -66,11 +107,12 @@ globalThis.StarportWorldPlayerSkins ??= (() => {
         const label = document.createElement('span');
         label.className = 'player-skin-card-label';
         const name = document.createElement('strong');
-        name.textContent = translate(skin.label);
+        const english = document.documentElement?.lang?.toLowerCase().startsWith('en');
+        name.textContent = english && skin.labelEn ? skin.labelEn : translate(skin.label);
         label.append(name);
-        if (skin.subtitle) {
+        if (skin.subtitle || english && skin.subtitleEn) {
           const subtitle = document.createElement('small');
-          subtitle.textContent = translate(skin.subtitle);
+          subtitle.textContent = english && skin.subtitleEn ? skin.subtitleEn : translate(skin.subtitle);
           label.append(subtitle);
         }
         button.append(label);
@@ -86,15 +128,20 @@ globalThis.StarportWorldPlayerSkins ??= (() => {
     }
     const receive = ({ data }) => { if (data?.type === 'player-skin') choose(data.skinId); };
     const storage = ({ key }) => { if (key === PLAYER_SKIN_STORAGE_KEY || key === null) choose(readPlayerSkinId()); };
+    const workshopChanged = () => { choose(readPlayerSkinId()); render(); };
     channel?.addEventListener('message', receive);
     window.addEventListener('storage', storage);
+    window.addEventListener('starport-player-skins-changed', workshopChanged);
     render();
+    void reloadWorkshopPlayerSkins();
     return { render, dispose() {
       channel?.removeEventListener('message', receive);
       window.removeEventListener('storage', storage);
+      window.removeEventListener('starport-player-skins-changed', workshopChanged);
     } };
   }
 
   return { PLAYER_SKIN_STORAGE_KEY, DEFAULT_PLAYER_SKIN_ID, FEMALE_PLAYER_SKIN_ID, PLAYER_SKIN_CATALOG,
-    registerPlayerSkin, unregisterPlayerSkin, getPlayerSkins, resolvePlayerSkin, readPlayerSkinId, mountPlayerSkinCards };
+    registerPlayerSkin, unregisterPlayerSkin, getPlayerSkins, resolvePlayerSkin, readPlayerSkinId, mountPlayerSkinCards,
+    reloadWorkshopPlayerSkins, workshopPlayerAssetUrl };
 })();

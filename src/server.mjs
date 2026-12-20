@@ -55,6 +55,8 @@ import { avatarBodyLimit, readAvatar, updateUserProfile, userProfile } from './u
 import { Intimacy, withTx } from './intimacy.mjs';
 import { MAX_CHART_BYTES } from '../public/world/rhythm/chart.js';
 import { PluginHost, coreChangedSince } from './plugins.mjs';
+import { Workshop } from './workshop/manager.mjs';
+import { disabledEditor, handleWorkshop, withoutLatex, workshopStatic } from './workshop/http.mjs';
 import { createPluginAI } from './plugin-ai.mjs';
 import { createPluginTextAI } from './plugin-text-ai.mjs';
 import { createWorldLightChat } from './world-light-chat.mjs';
@@ -147,7 +149,7 @@ function worldAttentionTargets(store, runner) {
   return targets;
 }
 
-export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(process.env.HARNESS_HUB_PORT||3210),mobilePort=port?port+1:0,mobileOptions,registry:customRegistry,antigravitySettingsFile=customRegistry?undefined:join(homedir(),'.gemini','antigravity-cli','settings.json'),implementations,historyConnect,claudeHistory,antigravityHistory,deepseekHistory,fileActions:customFileActions,clipboardActions:customClipboardActions,windowLauncher:customWindowLauncher,openUrl=openExternal,accountCenter=null,notifier:customNotifier=null,nativeNotifications=false,muteAlerts=process.env.STARPORT_MUTE_ALERTS==='1',examRoot=process.env.STARPORT_EXAM_ROOT||null,onShutdown,scheduleRestart=scheduleIdleRestart,hasCoreUpdate,intimacyClock={},pluginDir,pluginAi=null,modelManagerOptions,worldWeatherOptions={},seedBuiltinWorkbenchCompanions=!customRegistry,firstLanguage=false}={}) {
+export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(process.env.HARNESS_HUB_PORT||3210),mobilePort=port?port+1:0,mobileOptions,registry:customRegistry,antigravitySettingsFile=customRegistry?undefined:join(homedir(),'.gemini','antigravity-cli','settings.json'),implementations,historyConnect,claudeHistory,antigravityHistory,deepseekHistory,fileActions:customFileActions,clipboardActions:customClipboardActions,windowLauncher:customWindowLauncher,openUrl=openExternal,accountCenter=null,notifier:customNotifier=null,nativeNotifications=false,muteAlerts=process.env.STARPORT_MUTE_ALERTS==='1',examRoot=process.env.STARPORT_EXAM_ROOT||null,onShutdown,scheduleRestart=scheduleIdleRestart,hasCoreUpdate,intimacyClock={},pluginDir,pluginAi=null,modelManagerOptions,worldWeatherOptions={},seedBuiltinWorkbenchCompanions=!customRegistry,firstLanguage=false,workshopOptions}={}) {
   const release=installedRelease(root),workspaceDefault=release?homedir():dirname(root);
   mkdirSync(dataDir,{recursive:true});
   const desktopFullscreen=createDesktopFullscreen();
@@ -243,11 +245,14 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const aiService=pluginAi||createPluginAI({store,runner,workflows,registry,dataDir});
   worldLightChat=createWorldLightChat({store,workflows,intimacy,inference:createPluginTextAI({root,dataDir,registry})});
   const exportDownloads=chatExportDownloads();
+  const workshop=new Workshop({root,dataDir,store,release,...workshopOptions});
   const plugins=new PluginHost({dir:pluginDir,dataDir,turnMcp:runner.turnMcp,onUiChange:manifest=>broadcast('plugins',manifest),
-    services:{store,attachments,root,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),
+    services:{store,attachments,root,workshop,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),
       computerApprovalDetail:(chatId,id,runId)=>runner.computerApprovalDetail(chatId,id,runId),
       computerSelectionKey:(...args)=>runner.computerSelectionKey(...args),prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
   plugins.queue.then(({failed})=>{if(failed.length)console.warn('部分插件未能加载：',failed);});
+  workshop.onChange(event=>broadcast('workshop',event));
+  workshop.start({plugins,workflows,templates,broadcast});
   // Native popups only for the real desktop server; tests and fixtures pass their own notifier or none.
   // STARPORT_MUTE_ALERTS=1 suppresses native popups and alert audio for isolated runs.
   const notifier=customNotifier||(!muteAlerts&&nativeNotifications?new WindowsNotifier({root,dataDir,url:()=>`http://127.0.0.1:${server.address()?.port||port}/`}):null);
@@ -651,10 +656,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           const limit=action==='begin'?2*MAX_CHART_BYTES+4096:4096;
           json(res,intimacy.worldMinigame(action,await body(req,limit,'玩法开局参数无效')));return;
         }
+        const forwarded=Object.keys(req.headers).some(key=>key==='forwarded'||key==='x-real-ip'||key.startsWith('x-forwarded-'));
+        const localWorkshop=source==='local'&&!forwarded;
         const workflowPath=path==='/api/workflows/state'&&url.searchParams.get('surface')==='workbench'?'/api/workbench/workflows/state':path;
         let workflowInput;
         const workflowChatId=workflowPath==='/api/workbench/workflows/state'?url.searchParams.get('chatId'):null;
-        const workflowResult=await workflows.handle(req.method,workflowPath,async()=>workflowInput=await body(req,400000),workflowChatId);
+        const workflowResult=await workflows.handle(req.method,workflowPath,async()=>workflowInput=await body(req,400000),workflowChatId,localWorkshop);
         if(workflowResult){
           if(workflowResult.status===202&&workflowInput?.draftReceipt){
             const chatRun=/^\/api\/chats\/([\w-]+)\/(?:dispatch|collab\/run)$/.exec(path);
@@ -664,7 +671,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           }
           json(res,workflowResult.data,workflowResult.status);return;
         }
-        const templateResult=await templates.handle(req.method,path,limit=>body(req,limit||4*1024*1024));
+        const templateResult=await templates.handle(req.method,path,limit=>body(req,limit||4*1024*1024),localWorkshop);
         if(templateResult){
           if(templateResult.download)res.setHeader('Content-Disposition','attachment; filename="'+templateResult.download+'"');
           json(res,templateResult.data,templateResult.status);return;
@@ -673,10 +680,21 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(contextResult){json(res,contextResult.data,contextResult.status);return;}
         const maintenanceResult=await maintenance.handle(req.method,path,null,url);
         if(maintenanceResult){json(res,maintenanceResult.data,maintenanceResult.status);return;}
+        if(path==='/api/workshop'||path.startsWith('/api/workshop/')){
+          const {signal}=pluginRequest(req,res,url,source);
+          const result=await handleWorkshop({workshop,path,method:req.method,read:limit=>body(req,limit),local:localWorkshop,signal});
+          if(result.body)sendBytes(res,200,{'Content-Type':result.type,'Cache-Control':result.noStore?'no-store':'private, no-cache'},result.body);
+          else json(res,result.data);
+          return;
+        }
+        if(!localWorkshop&&((path==='/api/world/portrait'&&['POST','DELETE'].includes(req.method))||
+          (workshop.managed&&req.method==='POST'&&path==='/api/world/art'))){
+          json(res,{error:'此操作仅限本机同源请求'},403);return;
+        }
         if(path==='/api/plugins'&&req.method==='GET'){json(res,await plugins.manifest());return;}
         if(path==='/api/plugins/catalog'&&req.method==='GET'){await plugins.queue;json(res,plugins.listCatalog());return;}
         if(path.startsWith('/api/plugins/user/')){
-          if(isRemoteChannel){json(res,{error:'此操作仅限电脑端'},403);return;}
+          if(isRemoteChannel||forwarded){json(res,{error:'此操作仅限电脑端'},403);return;}
           if(path==='/api/plugins/user/import'&&req.method==='POST'){
             // A single UTF-8 byte may occupy six bytes in escaped JSON.
             const input=await body(req,6*1024*1024+4096,'插件请求内容过大');
@@ -704,7 +722,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         }
         const pluginToggle=path.match(/^\/api\/plugins\/([a-z0-9-]+)$/);
         if(pluginToggle&&req.method==='PATCH'){
-          if(isRemoteChannel){json(res,{error:'此操作仅限电脑端'},403);return;}
+          if(isRemoteChannel||forwarded||(!localWorkshop&&plugins.packages.has(pluginToggle[1]))){
+            json(res,{error:'此操作仅限电脑端'},403);return;
+          }
           const input=await body(req,4096);
           json(res,{ok:true,...await plugins.setEnabled(pluginToggle[1],input?.enabled,{confirmed:input?.confirmed})});return;
         }
@@ -1422,6 +1442,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         let html=(await readFile(join(root,'public','index.html'),'utf8')).replace('__HUB_TOKEN__',isRemoteChannel?'':token).replace('<!--HUB_STORAGE-->',()=>seed)
           .replace('<!--FIRST_LANGUAGE-->',languageMeta)
           .replace('<!--FIRST_THEME-->',!isRemoteChannel&&store.setting('workbench.firstTheme',false)?'<meta name="starport-first-theme">':'');
+        if(workshop.managed)html=withoutLatex(html);
         if(isRemoteChannel){
           // The inline loading view can paint without waiting for the desktop bootstrap scripts.
           html=html.replace(/<script src="\/(boot-guard|window-profile|theme)\.js"/g,'<script defer src="/$1.js"');
@@ -1449,8 +1470,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       if(path==='/latex'||path==='/latex/'||path==='/latex/index.html'){
         const manifest=await plugins.manifest();
         const active=manifest.plugins.some(plugin=>plugin.id==='latex');
-        const html=(await readFile(join(root,'public','latex','index.html'),'utf8'))
-          .replace('__HUB_TOKEN__',isRemoteChannel?'':token).replace('__LATEX_PAGE_STATE__',active?'':'plugin-disabled');
+        const editor=workshop.managed?active&&workshop.file('latex','public/latex/index.html'):join(root,'public','latex','index.html');
+        const html=editor?(await readFile(editor,'utf8'))
+          .replace('__HUB_TOKEN__',isRemoteChannel?'':token).replace('__LATEX_PAGE_STATE__',active?'':'plugin-disabled'):disabledEditor;
         res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'");
         sendBytes(res,200,{'Content-Type':mime['.html'],'Cache-Control':'no-store'},await stampAssets(html));return;
       }
@@ -1499,6 +1521,14 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(!file.startsWith(publicRoot+sep))throw Object.assign(new Error('非法路径'),{status:403});
         if(isRemoteChannel&&/^runtime-update-\d+\.json$/i.test(basename(file))){json(res,{error:'此操作仅限电脑端'},403);return;}
       }
+      const staticName='/'+file.slice(publicRoot.length+1).split(sep).join('/');
+      const icon=workshop.managed&&staticName.match(/^\/world\/companion-avatars\/([a-z]+\.png)$/);
+      if(icon&&!workshop.asset(staticName)){
+        const avatar=await workshop.avatar(icon[1]);
+        sendBytes(res,200,{'Content-Type':avatar.mime,'Cache-Control':'private, no-cache'},avatar.bytes);return;
+      }
+      const packaged=workshopStatic(workshop,plugins,staticName);
+      if(packaged)file=packaged;
       const info=await stat(file);if(!info.isFile())throw Object.assign(new Error('资源不存在'),{status:404});
       if(mobileFile==='/mobile/hub.html'||mobileFile==='/mobile/pair.html'){
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy').replace("img-src 'self' data: blob:","img-src 'self' http: https: data: blob:"));
@@ -1507,7 +1537,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       const asset=await staticFile(file,info);
       // Planet imports use unversioned URLs so each dependency revalidates its own ETag.
       const headers={'Content-Type':type||'application/octet-stream',
-        'Cache-Control':staticCacheControl(path,asset,url.searchParams.get('v'))};
+        'Cache-Control':packaged?'private, no-cache':staticCacheControl(path,asset,url.searchParams.get('v'))};
       sendBytes(res,200,headers,asset.bytes,asset);
     }catch(e){
       if(res.headersSent){res.end();return;}
@@ -1543,8 +1573,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const server=createServer((req,res)=>dispatch(req,res,false));
   const mobileServer=createServer((req,res)=>dispatch(req,res,true));
   const mobileLink=new MobileLink({...mobileOptions,root,openUrl,store,server:mobileServer,port:mobilePort,clients,onChange:data=>broadcast('mobile-devices',data||{})});
-  const hub={server,mobileServer,mobileLink,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,modelManager,
+  const hub={server,mobileServer,mobileLink,workshop,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,modelManager,
     async listen(){
+      await workshop.ready;
       await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok);});
       await mobileLink.resume().catch(error=>console.warn(error.message));
       memorySync.start();workflows.start();maintenance.start();await hosting.resume();await desktopLink.resume();await profiles.resume();
@@ -1572,7 +1603,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       const maintenanceDone=Promise.allSettled([maintenance.close(),memoryScan.close()]);
       const results=await Promise.allSettled([workflows.close(),runner.close(),modelManager.close()]);
       await mobileLink.close();notifications.close();await profiles.close();await desktopLink.close();await hosting.close();
-      await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();
+      await workshop.close();await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();
       await new Promise(ok=>server.close(ok));
       await registry.menu?.writing;
       exportDownloads.clear();

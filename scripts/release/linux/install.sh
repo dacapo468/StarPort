@@ -77,6 +77,7 @@ if [ -e "$target" ]; then
         seed_legacy_entry icon "$icons/starport.png" "$target/app/public/mobile/icon-512.png"
     fi
     "$target/app/runtime/node" "$target/app/scripts/package-control.mjs" stop
+    "$stage/app/runtime/node" "$stage/app/scripts/workshop-migrate.mjs" prepare "$target/app" "$stage/app/src/workshop/legacy.json"
     if [ ! -L "$target" ]; then mv "$target" "$lock/previous"; fi
 fi
 ln -s "$stage" "$lock/next"

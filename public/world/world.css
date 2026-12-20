@@ -389,6 +389,26 @@ body.immersive-mode .non-immersive-only {
 .world-first-entry-hint button { min-height: 34px; pointer-events: auto; cursor: pointer; }
 .world-first-entry-hint button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.world-art-status {
+  position: absolute;
+  z-index: 5;
+  inset-inline-start: max(12px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface-popover);
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+}
+.world-art-status[hidden] { display: none; }
+.world-first-entry-hint:not([hidden]) + .world-art-status {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 6.5rem);
+}
+
 #entry-curtain { align-content: center; gap: 1rem; }
 #entry-curtain[hidden] { display: none; }
 

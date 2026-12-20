@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { dirname, join, parse, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { appRoot, dataDirectory, installedRelease } from '../src/install-layout.mjs';
 import { acquireRestartLock, canRestart, readHubSnapshot, stopServer } from './restart-when-idle.mjs';
 import { replaceData } from './package-data.mjs';
@@ -45,7 +46,13 @@ async function main() {
   }
   const lockDir = dirname(data);
   mkdirSync(lockDir, { recursive: true });
-  const release = await acquireRestartLock(lockDir, { lockName: `.${parse(data).base}.starport-maintenance.lock` });
+  const lockName = `.${parse(data).base}.starport-maintenance.lock`;
+  const deadline = Date.now() + (operation === 'stop' && process.platform === 'win32' ? 18000 : 0);
+  let release = await acquireRestartLock(lockDir, { lockName });
+  while (!release && Date.now() < deadline) {
+    await delay(200);
+    release = await acquireRestartLock(lockDir, { lockName });
+  }
   if (!release) throw Error('Starport startup or maintenance is already in progress. Try again in a moment.');
   try {
     await stopInstalled(data, appRoot);

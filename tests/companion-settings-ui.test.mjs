@@ -95,10 +95,12 @@ function companionDialogEnv({ gearSupport = true, apiImpl, BroadcastChannel, onW
     createTextNode: text => ({ tag: '#text', textContent: text }),
     addEventListener() {},
     dispatchEvent() {},
+    querySelector: selector => body.querySelector(selector),
     getElementById: id => all(body).find(node => node.attrs?.id === id)
   };
   const context = vm.createContext({
     document,
+    location: { hostname: '127.0.0.1' },
     window: { addEventListener() {} },
     state: {
       providers: [{ id: 'antigravity', installed: true }, { id: 'codex', installed: true }],
@@ -123,7 +125,7 @@ function companionDialogEnv({ gearSupport = true, apiImpl, BroadcastChannel, onW
     workbenchRosterPath: id => !id || id === 'default' ? '/workbench/roster' : '/workbench/projects/' + encodeURIComponent(id),
     api: apiImpl
   });
-  for (const file of ['i18n','workbench-translations']) vm.runInContext(readFileSync(new URL('../public/'+file+'.js', import.meta.url), 'utf8'), context);
+  for (const file of ['i18n','workbench-translations','workshop-portrait']) vm.runInContext(readFileSync(new URL('../public/'+file+'.js', import.meta.url), 'utf8'), context);
   context.StarportI18n.setLanguage('zh');
   vm.runInContext(readFileSync(new URL('../public/provider-catalog.js', import.meta.url), 'utf8'), context);
   vm.runInContext(readFileSync(new URL('../public/ui-kit.js', import.meta.url), 'utf8'), context);

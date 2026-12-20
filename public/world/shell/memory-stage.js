@@ -2,6 +2,8 @@ import { SEAT_PAT_DURATION, drawSeatPatRipple, seatedReachTransform } from '../e
 import { drawTietie, tietieFrame, splitHugArm } from '../engine/tietie.js';
 ﻿import { resolvePlayerSkin, readPlayerSkinId, resolveCompanionSpriteSet, companionPortrait, companionRigBase, resolveCharacterRig, resolveTietiePair } from '../catalog.js';
 import { loadAssetImage } from '../engine/asset-images.js';
+import { drawRoomPlaceholder } from '../engine/room-placeholder.js';
+import { worldAssetPack } from '../art-packages.js';
 import { rigTransform, stepRig, gesturePose } from '../engine/rig.js';
 import { companionInteractionPose, memoryInteractionPose } from '../engine/interaction-pose.js';
 import { createEntity, drawSprite, drawRigLayers, spriteTransform, transformedSpriteBounds, sortByDepth } from '../engine/entities.js';
@@ -14,6 +16,7 @@ import {showForMemory, shows, playPose} from '../engine/play-shows.js';
 import {drawPlayProps,happyTail} from '../engine/play-props.js';
 import { pocketMemoryItems } from '../engine/pocket-items.js';
 const floorId = 'living_room_floor_topdown';
+const actorPlaceholder = { width: 90, height: 100, recommendedHeightPx: 100, anchorX: .5, anchorY: 1, standee: true };
 const cycle = 4.2;
 const clamp = x => Math.min(1, Math.max(0, x));
 const smooth = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
@@ -107,16 +110,19 @@ async function resources(key, options, items, signal) {
   const ids = new Set([pairArt?.c1, pairArt?.c2, floorId, playerSkin.idle, playerRig?.happyHead, partnerRig?.happyHead, sprites?.idle, key === 'sofaInvite' && sprites?.sit,
     (key === 'pat' || memoryScripts[key]?.play) && sprites?.happy, ...items.map(i => FURNITURE_2D[i.kind].assetId),
     ...[playerRig, partnerRig].flatMap(r => r?.parts.flatMap(p => [p.assetId,p.bentAssetId]) || [])].filter(id => entries.has(id)));
-  const missing = [...ids].filter(id => !assets.has(id));
+  const available = id => entries.get(id)?.url || !Array.isArray(options.catalog?.worldArt) ||
+    options.catalog.worldArt.includes(worldAssetPack(id));
+  const missing = [...ids].filter(id => !assets.has(id) && available(id));
   if (options.load && missing.length) await options.load(missing.map(id => entries.get(id)));
   signal.throwIfAborted();
   const local = new Map((await Promise.all([...ids].map(async id => {
     const entry = entries.get(id);
+    if (!available(id)) return null;
     try {
       return [id, assets.get(id) || await shared(id, signal, async abort =>
         ({ ...entry, image: await loadAssetImage(entry, abort), mask, maskWidth: 1, maskHeight: 1 }))];
     } catch (error) {
-      if (id !== pairArt?.c1 && id !== pairArt?.c2) throw error;
+      if (signal.aborted) throw signal.reason;
       return null;
     }
   }))).filter(Boolean));
@@ -137,7 +143,7 @@ async function resources(key, options, items, signal) {
       recommendedHeightPx: standee ? 100 : 132, anchorX: .5, anchorY: 1, standee };
   }
   const standee = !sprites && (await portraitAsset(options.portrait || companionPortrait(resident, options.catalog?.portraitBindings, options.catalog), true).catch(() => null) ||
-    { width: 90, height: 100, recommendedHeightPx: 100, anchorX: .5, anchorY: 1, standee: true });
+    actorPlaceholder);
   const happyPath = resident.bondPack?.expressions?.happy;
   const happy = key === 'pat' && happyPath && await portraitAsset(bondAssetUrl(happyPath), false).catch(() => null);
   signal.throwIfAborted();
@@ -238,15 +244,21 @@ export async function prepareMemoryScene(key, options, signal) {
     const previousFrame = memoryFrame(key, Math.max(0, t - 1 / 60), options);
     ctx.setTransform(ctx.canvas.width/400, 0, 0, ctx.canvas.height/300, 0, 0);
     ctx.translate(-cameraLeft, -cameraTop);
-    ctx.drawImage(assets.get(floorId).image, 0, 0, ROOM_WIDTH, ROOM_HEIGHT);
-    drawWallLight(ctx, light);
-    drawWindow(ctx, light, seconds, true);
+    if (assets.has(floorId)) {
+      ctx.drawImage(assets.get(floorId).image, 0, 0, ROOM_WIDTH, ROOM_HEIGHT);
+      drawWallLight(ctx, light);
+      drawWindow(ctx, light, seconds, true);
+      drawFloorLight(ctx, items, light, lamps);
+    } else {
+      drawRoomPlaceholder(ctx, options.colors);
+    }
     const furniture = item => {
-      const asset = litFurniture(assets.get(FURNITURE_2D[item.kind].assetId), item, light, lamps);
+      const image = assets.get(FURNITURE_2D[item.kind].assetId);
+      if (!image) return;
+      const asset = litFurniture(image, item, light, lamps);
       drawSprite(ctx, asset, item, t, {motion:false});
       drawLampCore(ctx, item, light);
     };
-    drawFloorLight(ctx, items, light, lamps);
     items.forEach(furniture);
     if(spec.play){
       const n=replayCast.length, side=1;
@@ -260,7 +272,7 @@ export async function prepareMemoryScene(key, options, signal) {
         const art=replayArt[i], rig=i?art.partnerRig:playerRig;
         const pose=playPose(h,a,rig?.nativeFacing??-1);Object.assign(a,{x:a.x+pose.x,y:a.y+pose.y,z:pose.z,
           facing:pose.facing??a.facing,visualFacing:pose.facing??a.visualFacing,bonePose:pose,intimacyLean:pose.lean,intimacySquash:pose.squash});
-        const base=i?art.standee||art.assets.get(art.sprites?.idle):assets.get(playerSkin.idle);
+        const base=(i?art.standee||art.assets.get(art.sprites?.idle):assets.get(playerSkin.idle)) || actorPlaceholder;
         const smile=i&&!pose.holding&&pose.happy&&art.assets.get(art.sprites?.happy);
         const alt=smile && happyTail(smile,pose.tail);
         const transform=(!alt&&rigTransform(rig,art.assets,a))||spriteTransform(alt||base,a,t);
@@ -290,7 +302,7 @@ export async function prepareMemoryScene(key, options, signal) {
       }
       if (rig && dt) stepRig(actor, dt, rig, Math.max(-300, Math.min(300, velocity)));
       else actor.rigMotion = undefined;
-      const asset = alt || base;
+      const asset = alt || base || actorPlaceholder;
       const transform = slots && isPartner
         ? seatedReachTransform(asset, spriteTransform(asset, actor, t), actor.gesture)
         : (!alt && rigTransform(rig, assets, actor)) || spriteTransform(asset, actor, t);

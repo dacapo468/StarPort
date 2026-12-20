@@ -100,10 +100,10 @@ export function redact(text) {
     .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token)\s*[=:]\s*)[^\s,;]+/gi, '$1[已隐藏]');
 }
 export class JsonRpc {
-  constructor(command, args, { cwd, env, rpcVersion = '2.0', onEvent = () => {}, onRequest = () => {} } = {}) {
+  constructor(command, args, { cwd, env, ipc = false, rpcVersion = '2.0', onEvent = () => {}, onRequest = () => {} } = {}) {
     this.nextId = 1; this.pending = new Map(); this.log = ''; this.onEvent = onEvent; this.onRequest = onRequest;
     this.rpcVersion=rpcVersion;
-    this.child = startProcess(command, args, { cwd, env });
+    this.child = startProcess(command, args, { cwd, env, ...(ipc?{stdio:['pipe','pipe','pipe','ipc']}:{}) });
     this.closed = new Promise(resolve => { this.resolveClosed = resolve; });
     const lines = createInterface({ input: this.child.stdout });
     lines.on('line', line => {

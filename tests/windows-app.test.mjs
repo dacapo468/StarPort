@@ -225,6 +225,16 @@ $assembly = [Reflection.Assembly]::LoadFrom($Exe)
 $static = [Reflection.BindingFlags]'Static, NonPublic'
 $instance = [Reflection.BindingFlags]'Instance, NonPublic'
 $taskbar = $assembly.GetType('TaskbarPin')
+$match = $assembly.GetType('DesktopSession').GetMethod('IsLocalFallback', $static)
+$profilePath = [IO.Path]::Combine($Root, 'Data folder\\edge-window')
+$example = 'msedge.exe "--user-data-dir=' + $profilePath + '" --no-first-run --no-default-browser-check --disable-sync --new-window --app=http://127.0.0.1:40123'
+if (!$match.Invoke($null,@($example,$profilePath,40123))) { throw 'Dedicated app profile was not recognized' }
+foreach ($other in @($example.Replace('Data folder','Personal'), $example.Replace('40123','40124'),
+  $example.Replace('127.0.0.1','example.org'), ($example + '/group-windows/test'),
+  ($example + ' --type=renderer'), ($example + ' --user-data-dir=other'),
+  ($example + ' --app=https://example.org'), $example.Replace('--disable-sync',''))) {
+  if ($match.Invoke($null,@($other,$profilePath,40123))) { throw 'Unrelated browser misidentified as an app fallback' }
+}
 $identity = $taskbar.GetField('AppId', $static).GetRawConstantValue()
 if ($identity -cne 'StarPort.Desktop') { throw "Unexpected taskbar AppID: $identity" }
 $isInstalled = $taskbar.GetMethod('IsRegisteredInstall', $static)

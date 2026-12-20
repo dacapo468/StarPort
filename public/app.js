@@ -157,7 +157,9 @@ function mobileAuthRequired(code) {
   }
 }
 
-async function api(path, method = 'GET', data, retried = false) {
+async function api(path, method = 'GET', data, retried = false, options = {}) {
+  const { binary, signal } = options;
+  signal?.throwIfAborted();
   const sentToken = token;
   const mobile = globalThis.StarportMobileOffline;
   if (mobile?.revoked) throw Object.assign(new Error(t('连接已撤销，请重新配对')), { code: 'DEVICE_REVOKED' });
@@ -182,8 +184,9 @@ async function api(path, method = 'GET', data, retried = false) {
       ...(data !== undefined ? { 'Content-Type': 'application/json' } : {})
     },
       body: data !== undefined ? JSON.stringify(data) : undefined,
-      ...(controller ? { signal: controller.signal } : {})
+      signal: controller && signal ? AbortSignal.any([controller.signal, signal]) : controller?.signal || signal
     });
+    if (binary && response.ok) return await response.blob();
     try { payload = await response.json(); }
     catch (error) { if (response.ok) throw error; }
   } catch (error) {
@@ -206,7 +209,7 @@ async function api(path, method = 'GET', data, retried = false) {
     }
     const rejected = !retried && [401, 403].includes(response.status) && TOKEN_REJECTED.test(error?.error || '');
     // Another request may already have fetched the new token; otherwise fetch it now.
-    if (rejected && (sentToken !== token || (await refreshLocalToken().catch(() => false)))) return api(path, method, data, true);
+    if (rejected && (sentToken !== token || (await refreshLocalToken().catch(() => false)))) return api(path, method, data, true, options);
     const message = error?.error || `请求失败 (${response.status})`;
     throw Object.assign(new Error(path.startsWith('/workbench/') && globalThis.StarportWorkbenchNotice
       ? StarportWorkbenchNotice(message) : message), { status: response.status, code: error?.code });

@@ -60,7 +60,11 @@ export function runtimeIdentity(runtime, extra = [], watchFiles) {
   if (!runtime) return 'missing';
   const command = runtime.command ? realFile(runtime.command) : '';
   const files = new Set([runtime.command, ...(runtime.identityFiles || [])].filter(Boolean));
-  for (const entry of [command, ...(runtime.prefixArgs || [])]) {
+  // A custom ACP launch may pass the actual CLI script after the interpreter.
+  const scripts = Array.isArray(runtime.acpArgs)
+    ? runtime.acpArgs.filter(entry => typeof entry === 'string' && isAbsolute(entry) && executableFile(entry))
+    : [];
+  for (const entry of [command, ...(runtime.prefixArgs || []), ...scripts]) {
     if (!isAbsolute(entry)) continue;
     const asar = /^(.+?\.asar)[\\/]/i.exec(entry)?.[1];
     files.add(asar || entry);

@@ -154,6 +154,7 @@
   <link rel="stylesheet" href="/provider-setup.css">
   <script defer src="/provider-setup.js"></script>
   <script defer src="/codex-session.js"></script>
+  <script defer src="/mention-turns.js"></script>
   <script defer src="/app-messages.js"></script>
   <script defer src="/work-request.js"></script>
   <script defer src="/app-send.js"></script>
@@ -164,6 +165,8 @@
   <script defer src="/world-keybinds.js"></script>
   <script defer src="/world-player-skins.js"></script>
   <script defer src="/latex-keybinds.js"></script>
+  <script defer src="/workshop-portrait.js"></script>
+  <script defer src="/workshop.js"></script>
   <script defer src="/settings.js"></script>
   <script defer src="/model-manager.js"></script>
   <script defer src="/external-tools.js"></script>
@@ -194,7 +197,6 @@
   <script defer src="/knowledge.js"></script>
   <script defer src="/mention-syntax.js"></script>
   <script defer src="/workflows.js"></script>
-  <script defer src="/mention-turns.js"></script>
   <script defer src="/mention-picker.js"></script>
   <link rel="stylesheet" href="/mention-picker.css">
   <script defer src="/workflow-cards.js"></script>
@@ -317,7 +319,8 @@
         <button id="sidebar-projects-btn" class="sidebar-nav-link" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8M6 7h12M4 11h16l-1.4 8.6a1.5 1.5 0 0 1-1.5 1.4H6.9a1.5 1.5 0 0 1-1.5-1.4Z"/></svg><span data-i18n="项目">项目</span></button>
         <button id="add-group" class="sidebar-nav-action" type="button" aria-label="新建项目" data-i18n-aria-label="新建项目" title="新建项目" data-i18n-title="新建项目" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
       </div>
-      <button id="sidebar-plugins-btn" class="sidebar-nav-link" type="button" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 7 6 6m-6-6-4 4a4.25 4.25 0 0 0 6 6l4-4m-4-4 4-4m-1 7 4-4M8 16l-4 4"/></svg><span data-i18n="插件">插件</span></button>
+      <button id="sidebar-plugins-btn" class="sidebar-nav-link" type="button" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#search-icon-plug"/></svg><span data-i18n="插件">插件</span></button>
+      <button id="sidebar-workshop-btn" class="sidebar-nav-link" type="button" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#search-icon-workshop"/></svg><span data-i18n="创意工坊">创意工坊</span></button>
     </nav>
     <nav id="groups" class="groups"></nav>
 
@@ -785,6 +788,7 @@
     <symbol id="search-icon-message" viewBox="0 0 24 24"><path d="M4 5h16v12H9l-5 4Zm4 5h8m-8 3h5"/></symbol>
     <symbol id="search-icon-project" viewBox="0 0 24 24"><path d="M8 3h8M6 7h12M4 11h16l-1.4 8.6a1.5 1.5 0 0 1-1.5 1.4H6.9a1.5 1.5 0 0 1-1.5-1.4Z"/></symbol>
     <symbol id="search-icon-plug" viewBox="0 0 24 24"><path d="m11 7 6 6m-6-6-4 4a4.25 4.25 0 0 0 6 6l4-4m-4-4 4-4m-1 7 4-4M8 16l-4 4"/></symbol>
+    <symbol id="search-icon-workshop" viewBox="0 0 24 24"><path d="M4 11v8a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-8M4 4h16l2 5a3.34 3.34 0 0 1-6.67 0 3.34 3.34 0 0 1-6.66 0A3.34 3.34 0 0 1 2 9l2-5Zm5.5 16.5V15h5v5.5"/></symbol>
     <symbol id="search-icon-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
   </defs>
 </svg>
@@ -996,15 +1000,41 @@
         </div>
       </section>
       <section id="settings-plugins" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
-        <div id="settings-user-plugin-actions" class="settings-plugin-actions" hidden>
-          <button id="settings-user-plugin-import" type="button" class="primary-button sp-btn" data-i18n="导入插件">导入插件</button>
-          <button id="settings-user-plugin-open" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="打开插件文件夹">打开插件文件夹</button>
-          <button id="settings-user-plugin-reload" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="重新加载插件">重新加载插件</button>
-          <input id="settings-user-plugin-file" type="file" accept=".mjs" hidden>
+        <div id="workshop-browser" hidden>
+          <div class="workshop-toolbar">
+            <input id="workshop-search" type="search" autocomplete="off" placeholder="搜索工坊" aria-label="搜索工坊" data-i18n-placeholder="搜索工坊" data-i18n-aria-label="搜索工坊">
+            <button id="workshop-manage" type="button" class="sp-btn sp-btn-ghost" aria-controls="workshop-plugin-management" data-i18n="管理插件">管理插件</button>
+          </div>
+          <div id="workshop-tools">
+            <div class="workshop-filters">
+              <select id="workshop-origin" aria-label="来源" data-i18n-aria-label="来源"></select>
+              <select id="workshop-type" aria-label="类型" data-i18n-aria-label="类型"></select>
+            </div>
+            <div class="workshop-source-row">
+              <label for="workshop-source" data-i18n="下载源">下载源</label>
+              <select id="workshop-source"></select>
+              <span id="workshop-source-active" hidden></span>
+              <button id="workshop-refresh" type="button" class="sp-btn sp-btn-ghost" data-i18n="刷新目录">刷新目录</button>
+            </div>
+          </div>
+          <p id="workshop-note" class="workshop-note" role="status" hidden></p>
+          <div id="workshop-results"></div>
         </div>
-        <p id="settings-plugins-status" class="settings-note" role="status" hidden></p>
-        <p id="settings-user-plugin-status" class="settings-note" role="status" hidden></p>
-        <div id="settings-plugins-list"></div>
+        <div id="workshop-plugin-management">
+          <div class="workshop-toolbar">
+            <strong data-i18n="已安装插件">已安装插件</strong>
+            <button id="workshop-browse" type="button" class="sp-btn primary-button" aria-controls="workshop-browser" data-i18n="去创意工坊寻找插件">去创意工坊寻找插件</button>
+          </div>
+          <div id="settings-user-plugin-actions" class="settings-plugin-actions" hidden>
+            <button id="settings-user-plugin-import" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="导入插件">导入插件</button>
+            <button id="settings-user-plugin-open" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="打开插件文件夹">打开插件文件夹</button>
+            <button id="settings-user-plugin-reload" type="button" class="secondary-button sp-btn sp-btn-ghost" data-i18n="重新加载插件">重新加载插件</button>
+            <input id="settings-user-plugin-file" type="file" accept=".mjs" hidden>
+          </div>
+          <p id="settings-plugins-status" class="settings-note" role="status" hidden></p>
+          <p id="settings-user-plugin-status" class="settings-note" role="status" hidden></p>
+          <div id="settings-plugins-list"></div>
+        </div>
       </section>
       <section id="settings-model-manager" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-model-manager" hidden></section>
       <section id="settings-connections" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-connections" hidden>

@@ -10,6 +10,10 @@ globalThis.StarportLatexDock = (() => {
   const DOCK_SIDE = 'starport-latex-dock-side';
   const hostId = globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random();
   let docking = false, enabled = false;
+  const lifetime = globalThis.AbortController && new AbortController();
+  function watch(target, type, handler, options) {
+    target?.addEventListener(type, handler, { ...options, signal: lifetime?.signal });
+  }
   const MAX_KEPT = 12, MAX_KEPT_CHARS = 60000;
   const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('starport-latex') : null;
   const quotes = new Map();
@@ -134,14 +138,14 @@ globalThis.StarportLatexDock = (() => {
   function setupResizer() {
     const handle = $('#latex-resizer'), dock = $('#latex-dock');
     if (!handle || !dock) return;
-    handle.addEventListener('dblclick', () => { $('#workarea').style.removeProperty('--latex-width'); localStorage.removeItem(WIDTH); });
-    handle.addEventListener('keydown', e => {
+    watch(handle, 'dblclick', () => { $('#workarea').style.removeProperty('--latex-width'); localStorage.removeItem(WIDTH); });
+    watch(handle, 'keydown', e => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       const grow = (e.key === 'ArrowLeft') === $('#workarea').classList.contains('latex-right');
       setWidth(dock.getBoundingClientRect().width + (grow ? 24 : -24));
     });
-    handle.addEventListener('pointerdown', e => {
+    watch(handle, 'pointerdown', e => {
       if (e.button !== 0 || innerWidth <= 650) return;
       e.preventDefault();
       handle.setPointerCapture?.(e.pointerId);
@@ -155,11 +159,11 @@ globalThis.StarportLatexDock = (() => {
         document.body.classList.remove('resizing-panels', 'latex-resizing');
         handle.removeEventListener('pointermove', move);
       };
-      handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', up, { once: true });
-      handle.addEventListener('pointercancel', up, { once: true });
+      watch(handle, 'pointermove', move);
+      watch(handle, 'pointerup', up, { once: true });
+      watch(handle, 'pointercancel', up, { once: true });
     });
-    addEventListener('resize', () => { if (!$('#latex-dock').hidden) fit(); });
+    watch(globalThis, 'resize', () => { if (!$('#latex-dock').hidden) fit(); });
   }
 
   // --- the quote card --------------------------------------------------------------------------
@@ -340,7 +344,7 @@ globalThis.StarportLatexDock = (() => {
   });
 
   // Ctrl L from the input box keeps what is selected; inside the editor its page handles the key.
-  document.addEventListener('keydown', event => {
+  watch(document, 'keydown', event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === 'Process' ||
         !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.getModifierState?.('AltGraph')) return;
     const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
@@ -356,13 +360,15 @@ globalThis.StarportLatexDock = (() => {
     event.preventDefault();
     keep(id, live);
   });
-  document.addEventListener('DOMContentLoaded', () => {
-    $('#latex-toggle')?.addEventListener('click', toggle);
+  function mount() {
+    watch($('#latex-toggle'), 'click', toggle);
     setupResizer();
     sync();
-  });
-  document.addEventListener('starport-world-coverage', sync);
-  globalThis.StarportPluginSlots?.onChange(manifest => {
+  }
+  if (!document.readyState || document.readyState === 'loading') watch(document, 'DOMContentLoaded', mount, { once: true });
+  else queueMicrotask(() => { if (!lifetime?.signal.aborted) mount(); });
+  watch(document, 'starport-world-coverage', sync);
+  const detach = globalThis.StarportPluginSlots?.onChange(manifest => {
     const active = manifest.plugins.some(plugin => plugin.id === 'latex');
     if (active === enabled) return;
     enabled = active;
@@ -370,5 +376,17 @@ globalThis.StarportLatexDock = (() => {
     sync();
     renderComposerAction();
   });
-  return { sync, toggle, withQuote, quoteParts, has, sent, quoteText };
+  function dispose() {
+    enabled = false;
+    lifetime?.abort();
+    detach?.();
+    channel?.close();
+    if ($('#latex-resizer')?.classList.contains('dragging')) {
+      $('#latex-resizer').classList.remove('dragging');
+      document.body.classList.remove('resizing-panels', 'latex-resizing');
+    }
+    sync();
+    if ($('#latex-frame')) $('#latex-frame').src = 'about:blank';
+  }
+  return { sync, toggle, withQuote, quoteParts, has, sent, quoteText, dispose };
 })();

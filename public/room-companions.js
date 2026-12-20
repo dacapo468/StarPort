@@ -758,7 +758,7 @@
   }
 
   function gearManager(companion, onFirstChanged) {
-    const expectedGears = companion.gears;
+    let expectedGears = companion.gears;
     const rows = [];
     const list = el('div', { class: 'companion-gear-manager-list' });
     const effectiveTuning = row => row.picker?.edited
@@ -864,6 +864,7 @@
     refresh();
     return {
       node: el('section', { class: 'companion-gear-manager' }, [list, add]),
+      saved(gears) { expectedGears = gears; },
       changes() {
         const values = rows.map(row => {
           const next = effectiveTuning(row);
@@ -1054,6 +1055,11 @@
     let portraitDecoding = false;
     let portraitDraft;
     let portraitClosed = false;
+    const portraitDownloads = globalThis.StarportWorkshopPortrait;
+    const canSavePortrait = portraitDownloads.local();
+    const largePortrait = portraitDownloads.viewer();
+    let reviewedDownload;
+    let downloadNotice;
     let thumbnails;
     const portraitChoices = el('div', { class: 'companion-settings-portrait-choices' });
     const portraitInfo = el('div', { class: 'companion-settings-portrait-info' });
@@ -1062,6 +1068,8 @@
     });
     const portraitPreviewBox = el('div', { class: 'companion-preview-box portrait-preview-box' });
     const previewItem = () => selected === 'draft' ? portraitDraft : gallery.items.find(item => item.id === selected);
+    const downloadKey = item => item?.packageId && item.downloadable && !item.src && item.sha256
+      ? item.packageId + ':' + item.sha256 : undefined;
     const clearPortraitDraft = () => {
       if (portraitDraft) URL.revokeObjectURL(portraitDraft.src);
       portraitDraft = null;
@@ -1075,44 +1083,51 @@
     });
     const renderPortraitPreview = () => {
       const item = previewItem();
-      const src = item?.src || (gallery === emptyGallery && Room.builtinPortraitUrl?.(activeTarget));
-      if (!src) {
+      const src = item?.src || item?.preview;
+      if (!src && !(item?.packageId && item.downloadable && portraitDownloads.local())) {
+        largePortrait.reset();
         portraitPreviewBox.classList?.remove('clickable-preview');
         portraitPreviewBox.onclick = null;
         portraitPreviewBox.replaceChildren(
-          el('span', { class: 'companion-preview-placeholder', text: tr('未选立绘，右栏显示头像或名称。') })
+          el('span', { class: 'companion-preview-placeholder',
+            text: tr(item?.downloadable ? '立绘待下载' : '未选立绘，右栏显示头像或名称。') })
         );
         return;
       }
       const compTitle = (name.value || activeTarget?.name || tr('伙伴')).trim();
       const label = tr('点击查看大图立绘预览');
       const expand = () => {
+        if (item?.packageId) portraitDownloads.restorePreview(item.packageId);
         const details = { src, title: compTitle + ' · ' + tr('立绘预览'), companionName: compTitle, portrait: item };
         if (globalThis.StarportMediaPreview?.openPortrait) globalThis.StarportMediaPreview.openPortrait(details);
         else import('/portrait-preview.js').then(mod => mod.openLargePortraitPreviewModal(details)).catch(error => toast(error.message));
       };
       portraitPreviewBox.classList?.add('clickable-preview');
       portraitPreviewBox.onclick = expand;
-      const img = el('img', { class: 'companion-modal-portrait-img', src,
+      const img = el('img', { class: 'companion-modal-portrait-img', ...(src ? { src } : { hidden: true }),
         alt: item ? Room.portraitName(item) : compTitle, draggable: 'false' });
+      const previewStatus = el('span', { class: 'companion-gallery-status companion-preview-status', role: 'status', hidden: true });
+      const placeholder = el('span', { class: 'companion-preview-placeholder', hidden: true, text: tr('立绘预览读取失败') });
       img.onerror = () => {
         if (!img.isConnected) return;
-        portraitPreviewBox.classList?.remove('clickable-preview');
-        portraitPreviewBox.onclick = null;
-        portraitPreviewBox.replaceChildren(
-          el('span', { class: 'companion-preview-placeholder', text: tr('立绘预览读取失败') })
-        );
+        img.hidden = true;
+        placeholder.hidden = false;
       };
       const expandBtn = el('button', { type: 'button', class: 'companion-preview-mode-btn expand-btn',
         text: tr('大图'), title: label, onclick: e => { e.stopPropagation(); expand(); } });
       portraitPreviewBox.replaceChildren(
-        el('div', { class: 'companion-portrait-glow', 'aria-hidden': 'true' }), img,
-        el('div', { class: 'companion-preview-top-tools' }, [expandBtn])
+        el('div', { class: 'companion-portrait-glow', 'aria-hidden': 'true' }), img, placeholder,
+        el('div', { class: 'companion-preview-top-tools' }, [expandBtn]), previewStatus
       );
+      largePortrait.show(item, img, previewStatus, () => {
+        img.hidden = false;
+        placeholder.hidden = true;
+      });
     };
     let selection;
     const restorePortrait = textAction(tr('恢复默认'), () => {
       portraitEdited = true;
+      reviewedDownload = undefined;
       selection = null;
       selected = gallery.recommended;
       refreshPortrait();
@@ -1120,22 +1135,31 @@
     // The restore action becomes available as soon as a draft or saved choice is explicit.
     const refreshPortrait = () => {
       thumbnails?.select(selected, true);
-      restorePortrait.hidden = portraitEdited ? selection === null : !gallery.explicit;
+      restorePortrait.hidden = !canSavePortrait || (portraitEdited ? selection === null : !gallery.explicit);
       const credit = Room.portraitCredit?.(previewItem());
-      portraitInfo.replaceChildren(...[credit, restorePortrait].filter(Boolean));
+      const item = previewItem();
+      const size = portraitDownloads.size(item?.bytes);
+      downloadNotice = canSavePortrait && downloadKey(item)
+        ? el('span', { text: size ? tr('保存时下载立绘（{size}）', { size }) : tr('保存时下载立绘') }) : null;
+      portraitInfo.replaceChildren(...[credit, downloadNotice, restorePortrait].filter(Boolean));
       renderPortraitPreview();
     };
     const drawPortraitOptions = () => {
       const items = portraitDraft ? [...gallery.items, portraitDraft] : gallery.items;
       thumbnails = items.length ? Room.portraitThumbnails(items, id => {
-        selection = selected = id;
-        portraitEdited = true;
+        selected = id;
+        if (canSavePortrait) {
+          selection = id;
+          portraitEdited = true;
+        }
         refreshPortrait();
+        reviewedDownload = downloadKey(previewItem());
       }) : null;
       portraitChoices.replaceChildren(...(thumbnails ? [thumbnails.node, portraitInfo] : []));
       refreshPortrait();
     };
     const uploadPortraitBtn = textAction(tr('上传立绘图片…'), () => portraitUploadInput.click());
+    uploadPortraitBtn.hidden = !canSavePortrait;
     portraitUploadInput.onchange = async e => {
       const file = e.target.files?.[0];
       e.target.value = '';
@@ -1161,6 +1185,20 @@
       }
     };
     drawPortraitOptions();
+    const syncPortraitOptions = () => {
+      const snapshot = Room.worldMeta?.portraitGalleries?.[existing?.id || createdCompanion?.id];
+      if (portraitClosed || !snapshot || gallery === snapshot) return;
+      const before = previewItem();
+      gallery = snapshot;
+      if (!portraitEdited) selected = gallery.current;
+      else if (selection === null) selected = gallery.recommended;
+      const after = previewItem();
+      if (downloadKey(before) !== downloadKey(after)) reviewedDownload = undefined;
+      if (before?.packageId && before.src && !after?.src && before.id === after?.id) {
+        portraitDownloads.suppressPreview(before.packageId);
+      }
+      drawPortraitOptions();
+    };
 
     // An explicitly supplied metadata snapshot is authoritative. Only a live cache can be
     // waiting for its first load or missing a newly created companion.
@@ -1216,15 +1254,15 @@
     );
 
     const bondTemplate = templateComp || existing;
-    const originalPack = bondTemplate?.bondPack || null;
+    let originalPack = bondTemplate?.bondPack || null;
     const defaultBondPersonality = bondTemplate?.defaultBondPersonality || 'gentle';
     const originalLevelTwo = originalPack?.stages?.[2];
-    const originalCall = originalLevelTwo?.callUser || '';
+    let originalCall = originalLevelTwo?.callUser || '';
     const bondCall = el('input', { type: 'text', value: originalCall, maxlength: 20, placeholder: tr('留空则按性格随等级变化') });
     const personality = el('select', {}, Object.entries({
       gentle: '温柔', clingy: '软萌粘人', tsundere: '傲娇', energetic: '元气', cool: '高冷沉稳', chill: '随性'
     }).map(([value, text]) => el('option', { value, text: tr(text) })));
-    const originalPersonality = originalPack?.personality || defaultBondPersonality;
+    let originalPersonality = originalPack?.personality || defaultBondPersonality;
     personality.value = originalPersonality;
     const bondDetails = el('details', { class: 'companion-bond-details' }, [
       el('summary', {}, [icon('star'), ' ' + tr('羁绊')]),
@@ -1304,6 +1342,14 @@
         selectTab(target, true);
       }
     }, tabButtons);
+    const appearanceTab = tabs.findIndex(([key]) => key === 'appearance');
+    const showDownloadNotice = () => {
+      selectTab(appearanceTab, true);
+      if (downloadNotice?.getClientRects().length) {
+        downloadNotice.scrollIntoView({ block: 'nearest' });
+        reviewedDownload = downloadKey(previewItem());
+      }
+    };
     selectTab(Math.max(0, tabs.findIndex(([key]) => key === initialTab)));
     globalThis.requestAnimationFrame?.(() => { if (!portraitClosed) thumbnails?.select(selected, true); });
     const body = [el('div', { class: 'companion-settings-layout' }, [
@@ -1320,6 +1366,8 @@
       size: 'wide companion-settings-dialog sp-dialog sp-dialog-standard',
       onclose: () => {
         portraitClosed = true;
+        globalThis.window?.removeEventListener?.('starport-portrait-gallery-changed', syncPortraitOptions);
+        largePortrait.reset();
         clearPortraitDraft();
         stopLightChatSync?.();
       },
@@ -1341,6 +1389,9 @@
         })
       ],
       onsubmit: async () => {
+        const submittedPortrait = previewItem();
+        const submittedSelection = selection;
+        const pendingDownload = !isCustomMode && portraitEdited && submittedSelection && downloadKey(submittedPortrait);
         if (!name.value.trim()) {
           selectTab(0);
           name.focus();
@@ -1354,7 +1405,12 @@
           catch (error) { selectTab(1); throw error; }
         }
         if (portraitDecoding) throw new Error(tr('正在读取立绘图片，请稍候'));
-        const upload = selection === 'draft' ? await readPortraitDraft() : undefined;
+        if (pendingDownload && (reviewedDownload !== pendingDownload || activeTab !== appearanceTab ||
+            !downloadNotice?.getClientRects().length)) {
+          showDownloadNotice();
+          throw new Error(tr('此立绘已不在本机，请核对下载提示后重新保存。'));
+        }
+        const upload = submittedSelection === 'draft' ? await readPortraitDraft() : undefined;
         const savedAvatarFallback = activeTarget?.avatar || fallbackAvatarChar();
 
         if (isCustomMode) {
@@ -1373,7 +1429,7 @@
             options: modes.value(),
             portrait: upload
               ? (await api('/world/portrait', 'POST', upload)).portrait.filename
-              : portraitEdited ? previewItem()?.file || '' : activeTarget.portrait || '',
+              : portraitEdited ? submittedPortrait?.file || '' : activeTarget.portrait || '',
             ...(activeTarget.vrm !== undefined ? { vrm: activeTarget.vrm } : {}),
             ...(activeTarget.behavior !== undefined ? { behavior: activeTarget.behavior } : {}),
             ...(activeTarget.gearId && ['provider', 'model', 'effort', 'service'].every(key =>
@@ -1434,9 +1490,26 @@
         }
 
         if (payload.gears) verifyGearList(savedComp, payload.gears);
-        if (portraitEdited) {
-          await Room.savePortraitSelection(savedComp.id, upload ? null : selection, upload);
-          portraitEdited = false;
+        if (!isNew) {
+          for (const key of Object.keys(nextIdentity)) if (Object.hasOwn(payload, key)) templateComp[key] = savedComp[key];
+          if (gearChanges) {
+            gears.saved(savedComp.gears);
+            templateComp.gears = savedComp.gears;
+            templateComp.provider = savedComp.provider;
+          }
+          if (payload.options) {
+            templateComp.options = savedComp.options;
+            templateComp.rawOptions = savedComp.rawOptions;
+            initialOptions = payload.options;
+          }
+          if (Object.hasOwn(payload, 'bondPack')) {
+            originalPack = savedComp.bondPack;
+            originalCall = callUser;
+            originalPersonality = personality.value;
+          }
+          if (gearChanges || ['worldChatProfileId', 'worldChatEffort'].some(key => Object.hasOwn(payload, key))) {
+            lightChatSettings?.saved(savedComp);
+          }
         }
         if (typeof api === 'function' && (isNew || Object.keys(payload).length)) {
           const syncRes = await api('/world/companion-sync', 'POST', { companionId: savedComp.id }).catch(() => null);
@@ -1445,12 +1518,24 @@
         }
 
         if (gearChanges || payload.options) await Room.refreshSavedGlobalCompanion?.(savedComp.id);
+        if (portraitEdited) {
+          try {
+            await Room.savePortraitSelection(savedComp.id, upload ? null : submittedSelection, upload, submittedPortrait,
+              pendingDownload ? submittedPortrait.sha256 : undefined);
+          } catch (error) {
+            syncPortraitOptions();
+            if (error.status === 409 && downloadKey(previewItem())) showDownloadNotice();
+            throw new Error(tr(error.message));
+          }
+          portraitEdited = false;
+        }
         Room.scheduleRender?.();
         toast(tr(isNew ? '已新建伙伴「{name}」' : '已保存伙伴「{name}」', { name: savedComp.name }));
         leave(instance.shell);
         if (isNew) await onCreated?.(savedComp);
       }
     });
+    globalThis.window?.addEventListener?.('starport-portrait-gallery-changed', syncPortraitOptions);
   }
 
   // Standalone Global Companion Templates Manager (bottom-left「伙伴」)

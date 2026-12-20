@@ -79,10 +79,10 @@ export class CollaborationStore {
     catch(error){this.db.exec('ROLLBACK');throw error;}
   }
 
-  template(id){
+  template(id,{includeInactive=false}={}){
     if(typeof id!=='string')return null;
     const builtin=builtinCollaboration(id);
-    const row=this.db.prepare('SELECT * FROM collaborations WHERE id=?').get(id);
+    const row=this.db.prepare("SELECT * FROM collaborations WHERE id=? AND (? OR id NOT IN (SELECT record_id FROM workshop_data_inactive WHERE type='workflow'))").get(id,Number(includeInactive));
     if(row){
       let data=this.workflows.decode(row);
       if(id==='builtin_swarm'&&data.nameEn==="All hands! / Let's roll!")data={...data,nameEn:builtin.nameEn};
@@ -102,7 +102,7 @@ export class CollaborationStore {
   }
   list(){
     return [...BUILTIN_COLLAB_IDS.map(id=>this.template(id)),
-      ...this.db.prepare('SELECT * FROM collaborations ORDER BY created,rowid').all().filter(row=>!BUILTIN_COLLAB_IDS.includes(row.id))
+      ...this.db.prepare("SELECT * FROM collaborations WHERE id NOT IN (SELECT record_id FROM workshop_data_inactive WHERE type='workflow') ORDER BY created,rowid").all().filter(row=>!BUILTIN_COLLAB_IDS.includes(row.id))
         .map(row=>({...this.workflows.decode(row),builtin:false,customized:false}))];
   }
   requireTemplate(id){
@@ -279,11 +279,11 @@ export class CollaborationStore {
     return gear?{mode:'preset',gearId:gear.id}:undefined;
   }
 
-  validSeats(template,seats){
+  validSeats(template,seats,{includeInactive=false}={}){
     const assignments={},seatGears={};
     for(const {id:roleId} of template.roles){
       const id=seats?.assignments?.[roleId];
-      const companion=this.workflows.companion(id);
+      const companion=this.workflows.companion(id,{includeInactive});
       assignments[roleId]=companion?id:null;
       const gear=seats?.seatGears?.[roleId];
       if(!companion?.gears.length||gear===undefined)continue;
@@ -337,10 +337,10 @@ export class CollaborationStore {
   cleanRememberedSeats(collabId=null,gearChange=null){
     const rows=this.db.prepare('SELECT * FROM last_collab_seats WHERE ? IS NULL OR collab_id=?').all(collabId,collabId);
     for(const row of rows){
-      const template=this.template(row.collab_id);
+      const template=this.template(row.collab_id,{includeInactive:true});
       if(!template)this.db.prepare('DELETE FROM last_collab_seats WHERE scope_id=? AND collab_id=?').run(row.scope_id,row.collab_id);
       else{
-        const seats=this.validSeats(template,JSON.parse(row.data));
+        const seats=this.validSeats(template,JSON.parse(row.data),{includeInactive:true});
         if(gearChange)for(const [roleId,id] of Object.entries(seats.assignments)){
           if(id!==gearChange.id)continue;
           const gear=seats.seatGears[roleId];

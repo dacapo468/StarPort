@@ -240,7 +240,7 @@ test('Edge sends light chat through the subtitle bar and resumes the scene after
     ] }, { id: 'test_worker' }).id;
     const port = await hub.listen();
     const origin = 'http://127.0.0.1:' + port;
-    const headers = { 'X-Hub-Token': hub.token, 'content-type': 'application/json' };
+    const headers = { 'X-Hub-Token': hub.token, 'content-type': 'application/json', Origin: origin };
     const fish = hub.workflows.createCompanion({ name: 'DeepSeek', provider: 'deepseek' }, { id: 'default_deepseek' }).id;
     for (const companionId of [worker, fish]) {
       const member = await fetch(origin + '/api/world/default-roster',

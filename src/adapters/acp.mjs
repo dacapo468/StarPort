@@ -17,6 +17,7 @@ import { temporaryAntigravityStartup } from './antigravity-startup.mjs';
 import { transientAntigravityError } from './antigravity-events.mjs';
 
 import { isCustomAcpProviderId } from '../provider-ids.mjs';
+import {createAcpComputerHost,createAcpImageCheck,customAcpIdentity,customAcpViolation,customPolicyConflict,customSessionConflict} from './custom-acp-computer.mjs';
 
 const args={grok:['agent','stdio'],kimi:['acp'],qwen:['--acp'],codebuddy:['--acp'],qoder:['--acp'],qodercn:['--acp'],mcode:['acp'],opencode:['acp'],copilot:['--acp','--stdio']};
 const mcodeModelMeta='minimax-code/model';
@@ -68,6 +69,16 @@ function observeModel(state,payload,required=false){
   const configs=payload?.configOptions;
   const ids=[...observedConfigValues(payload,'model'),
     payload?.models?.currentModelId,payload?.currentModelId,payload?.modelId].filter(id=>id!==undefined);
+  // Some clients still include a legacy model-effort ID next to separate
+  // model and thinking selectors. Only accept an explicitly matched pair.
+  if(state.hostActions&&configs&&ids.length>1){
+    const model=configFor(payload,'model'),effort=configFor(payload,'effort');
+    const combined=model?.currentValue+'-'+effort?.currentValue;
+    if(model?.currentValue&&effort?.currentValue&&payload.models?.currentModelId===combined&&
+      choices(model).some(row=>row.value===model.currentValue)&&!choices(model).some(row=>row.value===combined)&&
+      choices(effort).some(row=>row.value===effort.currentValue))
+      ids[observedConfigValues(payload,'model').length]=model.currentValue;
+  }
   if(ids.length||required||configs!==undefined)
     state.observedModel=typeof ids[0]==='string'&&ids.every(id=>id===ids[0])?ids[0]:null;
 }
@@ -87,21 +98,116 @@ function readToolPolicy(configOptions,policy){
   return rows.length===1&&policy.values.includes(rows[0].currentValue)?rows[0].currentValue:undefined;
 }
 
-export async function computerAcpSelection(provider,runtime,version,capability,{model:selectedModel,permissionMode}={}){
+const configObserver=Symbol('ACP configuration notification');
+function applyConfigUpdate(state,update){
+  if(update.sessionUpdate==='config_option_update'||Array.isArray(update.configOptions))state.configOptions=update.configOptions;
+  if(update.sessionUpdate==='current_mode_update'||configFor(state,'permission'))state.reportedMode=true;
+  // A legacy single-selector event can carry the other selector too. Honor
+  // that evidence without clearing a value that was legitimately omitted.
+  const requireModel=update.sessionUpdate!=='current_mode_update';
+  const requireMode=update.sessionUpdate!=='current_model_update'||Array.isArray(update.configOptions);
+  if(requireModel||state.hostActions)observeModel(state,update,requireModel);
+  if(requireMode||state.hostActions)observeMode(state,update,requireMode);
+  state[configObserver]?.();
+}
+
+async function configureCustomComputer(rpc,state,options){
+  // Legacy selectors can acknowledge with {} and report the actual change in
+  // session/update, before or just after the response. Never assume success.
+  async function select(role,value,confirmed){
+    if(!value||confirmed())return;
+    const changed=Promise.withResolvers();
+    let timer;
+    state[configObserver]=()=>{if(confirmed())changed.resolve();};
+    try{
+      await setConfig(rpc,state,role,value);
+      if(!confirmed()){
+        timer=setTimeout(changed.resolve,650);
+        await changed.promise;
+      }
+    }finally{clearTimeout(timer);delete state[configObserver];}
+  }
+  // No change to native defaults unless the user actually selected a value.
+  await select('model',options.model,()=>options.model===state.observedModel);
+  if(options.effort)await setConfig(rpc,state,'effort',options.effort);
+  await select('permission',options.permissionMode,()=>aliases(state.provider,options.permissionMode).includes(state.observedMode));
+}
+
+function customSelection(init,state,options){
+  const model=state.observedModel,mode=state.observedMode;
+  const profile=computerCapability(state.provider).acp;
+  const allowed=profile.permissionAliases[computerMode(state.provider,{...options,computerNativeMode:mode})];
+  if(!allowed?.includes(mode))return {problem:'customMode'};
+  if(typeof model!=='string'||!model||model.trim()!==model||model.length>500||/[\p{Cc}\p{Cf}]/u.test(model)||options.model&&options.model!==model)
+    return {problem:'customModel'};
+  const rows=[...state.models?.availableModels??[],...modelRows(state)]
+    .filter(row=>(row.modelId??row.value)===model);
+  const inputs=rows.map(row=>row._meta?.inputModalities).filter(Array.isArray);
+  const images=init.agentCapabilities?.promptCapabilities?.image===true;
+  const visual=images&&inputs.length>0&&inputs.every(list=>list.includes('image'));
+  return customAcpIdentity(init,state,{model,mode,visual,canTestImage:images&&!inputs.length});
+}
+
+function observeCustomReply(state,reply){
+  if(reply?.configOptions!==undefined)state.configOptions=reply.configOptions;
+  observeModel(state,reply);
+  observeMode(state,reply,reply?.configOptions!==undefined);
+}
+
+export async function computerAcpSelection(provider,runtime,version,capability,options={},signal,imageIdentity){
+  const {model:selectedModel,permissionMode}=options;
   const cwd=await mkdtemp(join(tmpdir(),'starport-acp-selection-'));
   const profile=capability.acp;
+  const host=profile.hostActions===true;
   let rpc,init,sessionId;
+  const abort=()=>rpc?.finish(new Error('连接检查已停止'));
+  signal?.addEventListener('abort',abort,{once:true});
   try{
-    rpc=acpConnection(provider,runtime,cwd,{onRequest:request=>rpc.respondError(request.id,'连接检查不授权操作')},
+    signal?.throwIfAborted();
+    let violation=false,imageCheck,checkingState;
+    rpc=acpConnection(provider,runtime,cwd,{onRequest:request=>{
+      if(host)violation=true;
+      rpc.respondError(request.id,'连接检查不授权操作');
+    },onEvent(method,params){
+      if(!host)return;
+      const update=params?.update;
+      if(customAcpViolation(method,params,sessionId))violation=true;
+      if(!checkingState||method!=='session/update'||violation)return;
+      if(imageCheck&&update.sessionUpdate==='agent_message_chunk')imageCheck.append(update.content);
+      if(['config_option_update','current_model_update','current_mode_update'].includes(update.sessionUpdate)){
+        applyConfigUpdate(checkingState,update);
+        if(imageCheck&&customSelection(init,checkingState,options).identity!==imageIdentity)violation=true;
+      }
+    }},
       {},{},null,true,capability);
-    init=await initialize(rpc);
-    if(!computerAcpProtocol(init,profile,version))return {problem:'protocol'};
+    init=await initialize(rpc,host);
+    if(!host&&!computerAcpProtocol(init,profile,version))return {problem:'protocol'};
     const info=await rpc.request('session/new',sessionParams(cwd),15000);
     sessionId=info?.sessionId;
-    if(!sessionId)return {problem:'session'};
-    const state={...info,provider,verifyModel:true,excludeToolPolicy:profile.toolPolicy?.id};
+    if(typeof sessionId!=='string'||!sessionId)return {problem:'session'};
+    const state={...info,provider,verifyModel:true,hostActions:host,excludeToolPolicy:profile.toolPolicy?.id};
     observeModel(state,info,true);
     observeMode(state,info,true);
+    if(host){
+      if(customSessionConflict(info,sessionId))return {problem:customPolicyConflict(info)?'customMode':'customScope'};
+      checkingState=state;
+      try{await configureCustomComputer(rpc,state,options);}
+      catch{return {problem:'customConfig'};}
+      if(violation)return {problem:'customScope'};
+      const selected=customSelection(init,state,options);
+      if(!imageIdentity)return selected;
+      if(!selected.canTestImage||selected.identity!==imageIdentity)return {problem:'customConfig'};
+      imageCheck=createAcpImageCheck();
+      try{
+        const {reply,passed}=await imageCheck.run(rpc,sessionId,signal);
+        if(violation||customSessionConflict(reply,sessionId))return {problem:'customScope'};
+        observeCustomReply(state,reply);
+        if(customSelection(init,state,options).identity!==imageIdentity)return {problem:'customConfig'};
+        return {...selected,imageCheck:passed?'passed':'failed'};
+      }catch{
+        return violation?{problem:'customScope'}:{...selected,imageCheck:'failed'};
+      }
+    }
     if(profile.toolPolicy?.followsWorkMode&&permissionMode)
       await setConfig(rpc,state,'permission',permissionMode);
     const model=selectedModel||state.observedModel;
@@ -118,6 +224,7 @@ export async function computerAcpSelection(provider,runtime,version,capability,{
       /auth(?:entication)? (?:is )?required|not (?:logged|signed) in|login required/i.test(error.message))return {problem:'login'};
     return {problem:error.code==='ACP_PROTOCOL_VERSION'?'protocol':'unavailable'};
   }finally{
+    signal?.removeEventListener('abort',abort);
     if(rpc&&sessionId&&!rpc.ended)for(const method of ['close','delete'])
       if(init?.agentCapabilities?.sessionCapabilities?.[method])
         await rpc.request('session/'+method,{sessionId},1500).catch(()=>{});
@@ -176,8 +283,9 @@ function acpConnection(provider,runtime,cwd,callbacks={},env={},options={},conte
     {cwd,env:{...runtime.env,...env,...computer?profile?.launchEnv:{}},...callbacks});
 }
 
-async function initialize(rpc){
-  const response=await rpc.request('initialize',{protocolVersion:1,clientInfo:{name:'starport',title:'Starport',version:'0.2.0'},clientCapabilities:{}},15000);
+async function initialize(rpc,hostActions=false){
+  const response=await rpc.request('initialize',{protocolVersion:1,clientInfo:{name:'starport',title:'Starport',version:'0.2.0'},
+    clientCapabilities:hostActions?{subagents:{}}:{}},15000);
   if(response?.protocolVersion!==1){
     const version=typeof response?.agentInfo?.version==='string'?redact(response.agentInfo.version).slice(0,120):'';
     const received=Number.isSafeInteger(response?.protocolVersion)?response.protocolVersion:'未声明协议版本';
@@ -278,6 +386,11 @@ function isolationConfigAccepted(profile,session){
   });
 }
 
+function checkConfigReply(state,reply){
+  if(state.hostActions&&customSessionConflict(reply,state.sessionId))
+    throw computerAuthorizationError('自定义 ACP 返回了冲突的会话或权限');
+}
+
 async function setConfig(rpc,state,role,value,timeout=15000){
   if(!value)return;
   const {sessionId}=state,config=configFor(state,role);
@@ -291,17 +404,19 @@ async function setConfig(rpc,state,role,value,timeout=15000){
       if(state.provider!=='grok'||error.rpcCode!==-32602)throw error;
       return rpc.request('session/set_config_option',{...params,value:{value:desired}},timeout);
     });
+    checkConfigReply(state,updated);
     if(updated?.configOptions)state.configOptions=updated.configOptions;
-    observeModel(state,updated,role==='model');
-    observeMode(state,updated,role==='permission'||Array.isArray(updated?.configOptions));
+    observeModel(state,updated,!state.hostActions&&role==='model');
+    observeMode(state,updated,!state.hostActions&&role==='permission'||Array.isArray(updated?.configOptions));
     return;
   }
   if(role==='model'&&state.models?.currentModelId===value)return;
   if(role==='model'&&state.models?.availableModels?.some(row=>row.modelId===value)){
     if(state.models.currentModelId!==value){
       const updated=await rpc.request('session/set_model',{sessionId,modelId:value},timeout);
+      checkConfigReply(state,updated);
       if(updated?.configOptions)state.configOptions=updated.configOptions;
-      observeModel(state,updated,true);
+      observeModel(state,updated,!state.hostActions);
       observeMode(state,updated);
       if(!state.verifyModel)state.models.currentModelId=value;
     }
@@ -313,6 +428,7 @@ async function setConfig(rpc,state,role,value,timeout=15000){
       if(state.modes.currentModeId!==desired){
         if(state.verifyModel)state.observedMode=null;
         const updated=await rpc.request('session/set_mode',{sessionId,modeId:desired},timeout);
+        checkConfigReply(state,updated);
         if(!state.verifyModel)state.modes.currentModeId=desired;
         if(state.verifyModel&&updated?.configOptions)state.configOptions=updated.configOptions;
         observeModel(state,updated);
@@ -458,6 +574,9 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
   if(provider==='qoder'||provider==='qodercn')requireSelectedModel(provider,options);
   const antigravity=provider==='antigravity',isolated=!!turnMcp?.computer;
   const profile=capability?.acp;
+  const hosted=isolated&&isCustomAcpProviderId(provider);
+  if(hosted&&(!profile?.hostActions||!turnMcp.call||turnMcp.http||!options.computerToolPolicy||unattended))
+    throw computerAuthorizationError('自定义 ACP 需要本机逐步确认');
   if(isolated&&(!profile||!capability.modes.includes(computerMode(provider,options,capability))))
     throw new Error('当前 ACP 权限模式不支持电脑操作。');
   if(isolated&&profile.freshSession&&session)
@@ -476,7 +595,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     agent=await profile.createAgent(turnMcp.profileDir,computerAgentName());
   }
   const launchOptions=antigravity||agent?{...options,additionalDirs:[...roomDirs,...knowledgeDirs,...agent?[agent.directory]:[]],...agent?{agent:agent.name}:{}}:options;
-  let active=false,canceled=false,state,resultText='',replacing=false;
+  let active=false,canceled=false,state,resultText='',replacing=false,host,hostInit;
   let kimiStatus,stopping,requestedModel=options.model,ready=false,contextUpdate,denied=false,denialFollowUps=0,nativeWork=false;
   let computerDenied=false,computerResult=false,modelDrift;
   const verifyModel=isolated;
@@ -489,11 +608,13 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     (profile.observeEffectiveMode||capability.modes.includes(actualMode()))&&
     aliases(provider,profile.workMode??expectedMode).includes(actualMode());
   const validAuthority=()=>validModel()&&validMode()&&
+    (!hosted||customSelection(hostInit,state,options).identity===options.computerToolPolicy)&&
     (!profile?.toolPolicy||!!options.computerToolPolicy&&readToolPolicy(state?.configOptions,profile.toolPolicy)===options.computerToolPolicy)&&
     (turnMcp?.compatibility!=='compatible'||isolationConfigAccepted(profile,state));
   let confirmingMount=false;
   function revokeUnboundCall(){
-    modelDrift=computerAuthorizationError('原生工具归属变更或无法确认');
+    if(modelDrift)return;
+    modelDrift=computerAuthorizationError(hosted?'自定义 ACP 会话已变化、调用了其他工具或连接中断':'原生工具归属变更或无法确认');
     modelDrift.beforeLaunch=!active;
     turnMcp.close('revoke');
     abort();
@@ -516,6 +637,10 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
   const approvalPrefix=provider==='mcode'||antigravity?`acp-${randomUUID()}-`:'acp-';
   let rpc;
   try{rpc=acpConnection(provider,runtime,cwd,{onEvent(method,params){
+    if(hosted&&customAcpViolation(method,params,state?.sessionId)){
+      revokeUnboundCall();
+      return;
+    }
     if((isolated||provider==='mcode'||antigravity)&&method==='$/cancel_request'){
       if(params?.requestId!=null)queueMicrotask(()=>{
         approvals.expire(approvalPrefix+params.requestId);
@@ -530,7 +655,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
       revokeUnboundCall();
       return;
     }
-    if(update.sessionUpdate==='usage_update'&&[update.used,update.size].every(n=>Number.isSafeInteger(n)&&n>=0)){
+    if(!hosted&&update.sessionUpdate==='usage_update'&&[update.used,update.size].every(n=>Number.isSafeInteger(n)&&n>=0)){
       if(!state){
         // Some agents notify before the session/new response reveals its ID.
         if(earlyContext.size<16||earlyContext.has(params.sessionId))earlyContext.set(params.sessionId,update);
@@ -552,10 +677,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     }
     if(active)consumeInput();
     if(update.sessionUpdate==='config_option_update'||state.verifyModel&&['current_model_update','current_mode_update'].includes(update.sessionUpdate)){
-      if(update.sessionUpdate==='config_option_update'||Array.isArray(update.configOptions))state.configOptions=update.configOptions;
-      if(update.sessionUpdate==='current_mode_update'||configFor(state,'permission'))state.reportedMode=true;
-      if(update.sessionUpdate!=='current_mode_update')observeModel(state,update,true);
-      if(update.sessionUpdate!=='current_model_update'||Array.isArray(update.configOptions))observeMode(state,update,true);
+      applyConfigUpdate(state,update);
       if((confirmingMount||active)&&!modelDrift&&!validAuthority()){
         modelDrift=computerAuthorizationError(validModel()?'实际权限模式已变更或无法确认':'实际模型已变更或无法确认');
         modelDrift.beforeLaunch=!active;
@@ -564,6 +686,11 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
       }
     }
     if(!active)return;
+    if(hosted){
+      // Keep proposals and native metadata out of activity, SSE and history.
+      if(update.sessionUpdate==='agent_message_chunk'&&!host?.append(update.content))revokeUnboundCall();
+      return;
+    }
     emitUsage(update);
     if(['agent_message_chunk','agent_thought_chunk','tool_call','tool_call_update'].includes(update.sessionUpdate))nativeWork=true;
     if(update.sessionUpdate==='agent_message_chunk'&&update.content?.type==='text'){
@@ -606,6 +733,11 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
         ...update.rawOutput!==undefined||update.content!==undefined?{output:summarize(update.rawOutput??update.content)}:{}});
     }
   },onRequest(request){
+    if(hosted){
+      if(!rpc.ended)rpc.respondError(request.id,'本轮仅允许星港执行已确认的窗口操作');
+      revokeUnboundCall();
+      return;
+    }
     if(request.method!=='session/request_permission')return rpc.respondError(request.id,'星港没有启用此客户端能力');
     const {toolCall={},options=[]}=request.params||{};
     const id=approvalPrefix+request.id;
@@ -707,13 +839,18 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     return approvals.answer(id,answer);
   }});
   signal?.addEventListener('abort',abort,{once:true});
+  if(hosted){
+    turnMcp.signal.addEventListener('abort',abort,{once:true});
+    rpc.closed.then(()=>{if(active&&!canceled)revokeUnboundCall();});
+  }
   let sessionCapabilities;
   try{
-    if(signal?.aborted)await stop();
+    if(signal?.aborted||hosted&&turnMcp.signal.aborted)await stop();
     if(canceled)throw Object.assign(new Error('已停止'),{canceled:true});
-    const init=await initialize(rpc);
+    const init=await initialize(rpc,hosted);
     sessionCapabilities=init.agentCapabilities?.sessionCapabilities;
-    if(isolated){
+    if(hosted)hostInit=init;
+    else if(isolated){
       const versionStatus=computerVersionStatus(capability,runtimeVersion??init.agentInfo?.version);
       if(!computerAcpProtocol(init,profile,runtimeVersion)||
         (turnMcp.compatibility==='compatible'?versionStatus!=='candidate':versionStatus!=='verified'))
@@ -727,7 +864,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     const supportsLoad=!!init.agentCapabilities?.loadSession;
     if(session&&!supportsResume&&!supportsLoad)throw new Error('此 CLI 版本不能恢复原生会话。');
     const mcpServer=contextMcp&&!profile?.contextViaLaunch?(init.agentCapabilities?.mcpCapabilities?.http?contextMcp.http:antigravity?null:contextMcp.stdio):null;
-    const servers=[...mcpServer?[mcpServer]:[],...isolated?[turnMcp.http]:[]];
+    const servers=hosted?[]:[...mcpServer?[mcpServer]:[],...isolated?[turnMcp.http]:[]];
     const params={...sessionParams(cwd,servers),...session?{sessionId:session}:{}};
     const openSession=p=>rpc.request(!session?'session/new':supportsResume?'session/resume':'session/load',p,30000).catch(error=>{
       if(!session||!supportsResume||!supportsLoad||error.rpcCode!==-32601)throw error;
@@ -743,17 +880,35 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
       throw error;
     });
     setupStage='模型与权限设置';
-    state={...info,sessionId:info?.sessionId||session,provider,verifyModel,excludeToolPolicy:profile?.toolPolicy?.id};
+    state={...info,sessionId:info?.sessionId||session,provider,verifyModel,hostActions:hosted,excludeToolPolicy:profile?.toolPolicy?.id};
     state.reportedMode=!!(configFor(state,'permission')||info?.modes);
     observeModel(state,info,true);
     observeMode(state,info,true);
     if(isolated&&profile.observeEffectiveMode&&
-      (options.computerNativeMode&&actualMode()!==options.computerNativeMode||
+      (options.computerNativeMode&&(!hosted||!options.permissionMode)&&actualMode()!==options.computerNativeMode||
         options.computerNativeModel&&state.observedModel!==options.computerNativeModel))
       throw computerAuthorizationError('原生默认模型或权限模式已变更');
     if(turnMcp?.compatibility==='compatible'&&!isolationConfigAccepted(profile,info))
       throw computerAuthorizationError('未确认原生会话的隔离配置');
-    if(!state.sessionId)throw new Error('CLI 没有返回会话 ID。');
+    if(typeof state.sessionId!=='string'||!state.sessionId)throw new Error('CLI 没有返回会话 ID。');
+    if(hosted){
+      if(customSessionConflict(info,state.sessionId))throw computerAuthorizationError('自定义 ACP 的权限、模型或会话已变更');
+      await configureCustomComputer(rpc,state,options);
+      if(canceled||rpc.ended||!validAuthority())
+        throw computerAuthorizationError('自定义 ACP 的模型、权限或连接已变更，请重新检测');
+      if(images.length&&!init.agentCapabilities?.promptCapabilities?.image)throw new Error('当前 CLI 不支持图片输入。');
+      confirmedMode=actualMode();
+      host=createAcpComputerHost({rpc,sessionId:state.sessionId,signal,turnMcp,emit,
+        current:reply=>{
+          if(reply)observeCustomReply(state,reply);
+          return active&&!canceled&&!rpc.ended&&!modelDrift&&validAuthority();
+        }});
+      active=true;
+      turnMcp.confirmIdentity();
+      await host.run(prompt,images);
+      if(modelDrift)throw modelDrift;
+      return;
+    }
     contextUpdate=earlyContext.get(state.sessionId);earlyContext.clear();
     if(requestedModel&&currentModel(state)&&requestedModel!==currentModel(state))contextUpdate=undefined;
     let effort=options.effort;
@@ -812,7 +967,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     active=true;
     turnMcp?.confirmIdentity?.();
     if(antigravity)emit({type:'input-state'});
-    const toolAddress=isolated?profile.toolAddress?.(turnMcp.name)??'':'';
+    const toolAddress=isolated?profile.toolAddress?.(turnMcp.name,turnMcp.observation)??'':'';
     let nextPrompt=toolAddress+prompt,turnImages=images;
     for(;;){
       denied=false;
@@ -902,6 +1057,7 @@ export async function runAcp({provider,runtime,runtimeVersion,options,session,pr
     kimiStatus?.close();
     active=false;turnMcp?.suspendIdentity?.();approvals.cancel();
     signal?.removeEventListener('abort',abort);
+    if(hosted)turnMcp.signal.removeEventListener('abort',abort);
     if(isolated&&profile.freshSession&&state?.sessionId&&!stopping&&!rpc.ended){
       for(const method of ['close','delete'])if(sessionCapabilities?.[method])
         await rpc.request('session/'+method,{sessionId:state.sessionId},1500).catch(()=>{});

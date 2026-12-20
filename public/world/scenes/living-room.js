@@ -34,6 +34,7 @@ import { lightFrame, drawWallLight, drawWindow, drawFloorLight, prepareLampLight
 import { drawHostScreen } from '../engine/host-screen.js';
 import { drawOccupiedRoundtable, linkRoundtableRows, roundtableForegroundAt } from '../engine/roundtable-layers.js';
 import { environmentLine } from '../engine/bond-dialogue.js';
+import { drawRoomPlaceholder, drawUnloadedSprite, placeholderBox } from '../engine/room-placeholder.js';
 
 import { createCompanionMood, advanceCompanionMood, noteCompanionInteraction } from '../engine/companion-mood.js';
 import { RoomBondInteractions } from './room-bond-interactions.js';
@@ -752,7 +753,11 @@ export class LivingRoomScene {
   }
   assetFor(row) {
     if (!row.kind) return this.spriteFor(row);
-    if (!isKeepsakeKind(row.kind)) return this.context.assets.get(row.assetId);
+    if (!isKeepsakeKind(row.kind)) {
+      const asset = this.context.assets.get(row.assetId);
+      if (asset || this.context.assets.has('living_room_floor_topdown')) return asset;
+      return this.context.assetMetadata?.(row.assetId);
+    }
     const url = furnitureDefinition(row.kind, this.state?.keepsakes).assetId;
     return this.loadBondSprite(url, 62) || this.loadBondSprite(KEEPSAKE_EMBLEM, 62) ||
       { width: 62, height: 62, anchorX: .5, anchorY: 1, recommendedHeightPx: 62 };
@@ -3628,6 +3633,7 @@ export class LivingRoomScene {
       const rig = useRig ? this.rigFor(entity.original) : null;
       const transform = rigTransform(rig, this.context.assets, entity, motion) ??
         spriteTransform(asset, entity, this.time, !entity.kind && motion);
+      if (!asset.image && !asset.mask && !transform.layers) transform.box = placeholderBox(entity.kind);
       if (entity.chatPose?.facing !== undefined && !asset.standee) {
         transform.scaleX *= Math.max(.08, Math.abs(entity.chatPose.facing));
       }
@@ -3687,10 +3693,14 @@ export class LivingRoomScene {
     ctx.resetTransform();
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     camera.apply(ctx);
-    ctx.drawImage(assets.get('living_room_floor_topdown').image, 0, 0, ROOM_WIDTH, ROOM_HEIGHT);
+    const floor = assets.get('living_room_floor_topdown');
+    if (floor?.image) ctx.drawImage(floor.image, 0, 0, ROOM_WIDTH, ROOM_HEIGHT);
+    else drawRoomPlaceholder(ctx, this.context.landmarkColors?.());
     const light = this.environmentLight ?? lightFrame(manualEnvironment(this.state?.lighting === 'evening' ? 'evening' : 'day'));
-    drawWallLight(ctx, light);
-    drawWindow(ctx, light, this.time, motion);
+    if (floor?.image) {
+      drawWallLight(ctx, light);
+      drawWindow(ctx, light, this.time, motion);
+    }
     const hints = this.state?.mode === 'roam' && (this.context.interactionHints?.() ?? true);
     const target = hints && !this.interaction.selected?.kind && this.getBondTarget();
     const { actors, visualItems, rows } = this.spriteRows(alpha);
@@ -3713,10 +3723,11 @@ export class LivingRoomScene {
     let index = 0;
     while (rows[index]?.entity.kind === 'rug-rect') {
       const { entity, asset, transform } = rows[index++];
-      drawSprite(ctx, asset, entity, this.time, { transform });
+      if (!asset.image && !asset.mask) drawUnloadedSprite(ctx, { entity, transform }, this.context.landmarkColors?.());
+      else drawSprite(ctx, asset, entity, this.time, { transform });
     }
     const lamps = prepareLampLight(visualItems, light, this.state?.theme);
-    drawFloorLight(ctx, visualItems, light, lamps);
+    if (floor?.image) drawFloorLight(ctx, visualItems, light, lamps);
     const colors = this.context.landmarkColors?.();
     const evening = this.state?.lighting === 'evening';
     const haloRow = secondary && secondary !== target ? rows.find(row => row.entity.original === secondary) : targetRow;
@@ -3757,6 +3768,10 @@ export class LivingRoomScene {
         if (lean) entity.opacity = Math.min(entity.opacity ?? 1, 1 - .83 * Math.min(1, lean / 1.25));
       }
       while (ghost < ghosts.length && ghosts[ghost].depth <= entity.depth) drawAfterimage(ctx, ghosts[ghost++]);
+      if (!asset.image && !asset.mask && !transform.layers) {
+        drawUnloadedSprite(ctx, row, colors);
+        continue;
+      }
       const material = entity.kind ? litFurniture(asset, entity, light, lamps) : asset;
       if (row.rearSeats) drawOccupiedRoundtable(ctx, row, material, this.time, hugArms);
       else drawSprite(ctx, material, entity, this.time, { transform: row.bodyTransform ?? transform });

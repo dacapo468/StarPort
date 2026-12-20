@@ -1373,6 +1373,15 @@ html:not([data-theme=light]) .companion-lightbox-stage.contrast-backdrop .compan
   color: var(--ink-danger, var(--muted));
   overflow-wrap: anywhere;
 }
+.companion-preview-status { color: var(--muted); text-align: center; }
+.companion-settings-preview .companion-preview-status {
+  position: absolute;
+  inset: auto 8px 8px;
+  padding: 3px 6px;
+  background: var(--surface-main);
+  border-radius: var(--radius-sm);
+}
+.companion-lightbox-shell > .companion-preview-status { padding: 6px 10px; }
 @media (max-width: 760px) {
   .companion-media-lightbox .companion-lightbox-head {
     grid-template-columns: minmax(0, 1fr) auto;

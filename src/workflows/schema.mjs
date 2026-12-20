@@ -12,6 +12,7 @@ export function ensureSchema(db){
     db.exec('ALTER TABLE last_direct_gears RENAME COLUMN room_id TO scope_id');
   }
   db.exec(`CREATE TABLE IF NOT EXISTS companions (id TEXT PRIMARY KEY, data TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS workshop_data_inactive (type TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(type, record_id));
     CREATE TABLE IF NOT EXISTS last_direct_gears (scope_id TEXT NOT NULL, companion_id TEXT NOT NULL REFERENCES companions(id) ON DELETE CASCADE, gear_id TEXT NOT NULL, PRIMARY KEY(scope_id,companion_id));
     CREATE TABLE IF NOT EXISTS chat_companion_gears (
       chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,

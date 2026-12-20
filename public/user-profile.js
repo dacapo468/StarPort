@@ -47,10 +47,16 @@ globalThis.StarportUserProfile = (() => {
 
   function renderAvatar() {
     const source = avatarUrl || defaultAvatar;
-    $('#user-profile-avatar').src = source;
-    $('#settings-profile-avatar').src = source;
-    for (const image of document.querySelectorAll('.message-user-avatar')) image.src = source;
-    preview.src = draftUrl || source;
+    for (const image of [$('#user-profile-avatar'), $('#settings-profile-avatar'),
+      ...document.querySelectorAll('.message-user-avatar'), preview]) {
+      const requested = image === preview && draftUrl ? draftUrl : source;
+      image.onerror = () => {
+        if (avatarUrl === requested) avatarUrl = null;
+        image.onerror = null;
+        image.src = defaultAvatar;
+      };
+      image.src = requested;
+    }
   }
 
   async function loadAvatar(key) {
@@ -145,6 +151,7 @@ globalThis.StarportUserProfile = (() => {
     const image = document.createElement('img');
     image.src = src;
     image.alt = '';
+    image.onerror = () => { button.hidden = true; };
     const caption = document.createElement('span');
     caption.textContent = t(label);
     picture.append(image);

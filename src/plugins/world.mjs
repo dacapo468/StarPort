@@ -18,6 +18,7 @@ import { withTx } from '../intimacy.mjs';
 import { orderedCompanionGears, roomGearTuning, worldChatSettings } from '../workflows/records.mjs';
 import { isKeepsakeKind, normalizeKeepsakeFootprint, incrementalRouteIssue, roomFurniture, LEGACY_FURNITURE, FLOOR, FURNITURE_2D, PLAYER_RADIUS, PLAYER_SPAWN, furnitureBox, hasReachableHost, legacyRoomFurniture } from '../../public/world/engine/room-geometry.js';
 import { confirmedCompanionIdentity } from '../../public/world/catalog.js';
+import { WORLD_ART_PACK_ID } from '../../public/world/art-packages.js';
 import { clampToFloor, isWalkable } from '../../public/world/engine/collision.js';
 
 const BUILTIN_COMPANION_AVATARS_DIR = fileURLToPath(new URL('../../public/world/companion-avatars', import.meta.url));
@@ -743,8 +744,11 @@ export function sanitizeLayout(raw, avatars = []) {
 }
 
 export class WorldRealm {
-  constructor(store, { rootDir = null, builtinPortraitsDir, weatherOptions, seedBuiltinWorkbenchCompanions = false } = {}) {
-    this.seedBuiltinWorkbenchCompanions = seedBuiltinWorkbenchCompanions;
+  constructor(store, { rootDir = null, builtinPortraitsDir, weatherOptions, seedBuiltinWorkbenchCompanions = false, workshop } = {}) {
+    this.workshop = workshop;
+    this.seedBuiltinWorkbenchCompanions = seedBuiltinWorkbenchCompanions || workshop?.managed;
+    this.portraitRequests = new Map();
+    this.pendingPortraits = new Set();
     this.weather = createWorldWeather(weatherOptions);
     this.store = store;
     this.tempDir = null;
@@ -758,7 +762,11 @@ export class WorldRealm {
     }
     this.avatarsDir = join(this.worldDir, 'avatars');
     this.portraitsDir = join(this.worldDir, 'portraits');
-    this.portraitGallery = new PortraitGallery(store, this.worldDir, builtinPortraitsDir);
+    this.portraitGallery = new PortraitGallery(store, this.worldDir, builtinPortraitsDir, workshop);
+    this.unwatchPortraits = workshop?.onChange?.(({ id, action, item }) => {
+      if (action === 'remove' && item?.type === 'portrait') this.portraitGallery.forgetPackage(
+        id, this.readCompanionsFromDb(), this.listPortraits(), this.portraitBindings());
+    });
     this.companionAvatarsDir = join(this.worldDir, 'companion-avatars');
     this.propsDir = join(this.worldDir, 'props');
     mkdirSync(this.avatarsDir, { recursive: true });
@@ -794,7 +802,7 @@ export class WorldRealm {
 
   seedBuiltinCompanionAvatars() {
     if (ollamaAvatarKind(this.companionAvatarsDir) === 'builtin') rmSync(join(this.companionAvatarsDir, 'ollama.png'), { force: true });
-    seedBuiltinCompanionAvatars(BUILTIN_COMPANION_AVATARS_DIR, this.companionAvatarsDir);
+    if (!this.workshop?.managed) seedBuiltinCompanionAvatars(BUILTIN_COMPANION_AVATARS_DIR, this.companionAvatarsDir);
   }
 
   describeWorkspace(chat) {
@@ -824,6 +832,8 @@ export class WorldRealm {
   }
 
   close() {
+    this.closed = true;
+    this.unwatchPortraits?.();
     this.weather.close();
     if (this.tempDir) {
       try { rmSync(this.tempDir, { recursive: true, force: true }); } catch {}
@@ -928,12 +938,27 @@ export class WorldRealm {
     return this.listPortraits().find(p => p.filename === safe);
   }
 
-  savePortraitGallerySelection({ companionId, selection, upload }) {
+  async savePortraitGallerySelection({ companionId, selection, upload, sha256, allowDownload = false }) {
+    if (typeof allowDownload !== 'boolean' ||
+        (sha256 !== undefined && sha256 !== '' && (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)))) {
+      throw fail('立绘下载确认参数无效');
+    }
     const comp = this.readCompanionsFromDb().find(comp => comp.id === companionId);
     if (!comp) throw fail('伙伴不存在', 404);
     const name = upload && validPortraitFilename(upload.name);
     const image = upload ? { name, bytes: this.portraitBytes(upload.data, name) } : null;
-    return this.portraitGallery.save(comp, this.listPortraits(), this.portraitBindings(), selection, image);
+    const request = Symbol();
+    this.portraitRequests.set(companionId, request);
+    try {
+      if (!image) await this.portraitGallery.prepare(comp, this.listPortraits(), this.portraitBindings(), selection,
+        { allowDownload, digest: sha256 });
+      const current = this.readCompanionsFromDb().find(comp => comp.id === companionId);
+      if (!current) throw fail('伙伴不存在', 404);
+      if (this.closed || this.portraitRequests.get(companionId) !== request) throw fail('立绘选择已更新', 409);
+      return this.portraitGallery.save(current, this.listPortraits(), this.portraitBindings(), selection, image);
+    } finally {
+      if (this.portraitRequests.get(companionId) === request) this.portraitRequests.delete(companionId);
+    }
   }
 
   deletePortrait(name) {
@@ -946,19 +971,25 @@ export class WorldRealm {
     let entries = [];
     try { entries = readdirSync(this.companionAvatarsDir, { withFileTypes: true }); } catch { return []; }
     const list = [];
+    const append = (filename, full) => {
+      let info;
+      try { info = statSync(full); } catch { return; }
+      const stem = basename(filename, extname(filename));
+      list.push({ filename, label: prettyAvatarLabel(stem), size: info.size, updatedAt: info.mtime.toISOString(),
+        url: '/api/world/companion-avatar?name=' + encodeURIComponent(filename) + '&t=' + Math.floor(info.mtimeMs) });
+    };
     for (const entry of entries) {
       if (!entry.isFile() || !/\.(?:png|webp|jpe?g|gif)$/i.test(entry.name)) continue;
-      const full = join(this.companionAvatarsDir, entry.name);
-      let info;
-      try { info = statSync(full); } catch { continue; }
-      const stem = basename(entry.name, extname(entry.name));
-      list.push({
-        filename: entry.name,
-        label: prettyAvatarLabel(stem),
-        size: info.size,
-        updatedAt: info.mtime.toISOString(),
-        url: '/api/world/companion-avatar?name=' + encodeURIComponent(entry.name) + '&t=' + Math.floor(info.mtimeMs),
-      });
+      append(entry.name, join(this.companionAvatarsDir, entry.name));
+    }
+    const local = new Set(list.map(item => item.filename));
+    for (const { avatarImage } of BUILTIN_COMPANION_SPECS) {
+      if (local.has(avatarImage)) continue;
+      const installed = this.workshop?.asset('/world/companion-avatars/' + avatarImage);
+      if (installed) append(avatarImage, installed);
+      else if (this.workshop?.managed) list.push({ filename: avatarImage,
+        label: prettyAvatarLabel(basename(avatarImage, '.png')), size: 0,
+        url: '/api/world/companion-avatar?name=' + encodeURIComponent(avatarImage) });
     }
     return list.sort((a, b) => a.filename.localeCompare(b.filename));
   }
@@ -977,7 +1008,9 @@ export class WorldRealm {
       if (builtinFull !== join(builtinRoot, safe) && !builtinFull.startsWith(builtinRoot + sep)) {
         throw fail('非法路径', 403);
       }
-      try { bytes = readFileSync(builtinFull); } catch { throw fail('头像图片不存在', 404); }
+      const installed = this.workshop?.asset('/world/companion-avatars/' + safe);
+      if (!installed && this.workshop?.managed) throw fail('头像图片不存在', 404);
+      try { bytes = readFileSync(installed || builtinFull); } catch { throw fail('头像图片不存在', 404); }
     }
     return { safe, bytes, mime: portraitMimeType(safe) };
   }
@@ -1117,7 +1150,9 @@ export class WorldRealm {
   readCompanionsFromDb() {
     if (!this.hasCompanionsTable()) return [];
     try {
-      return this.store.db.prepare('SELECT * FROM companions ORDER BY created, rowid').all().map(row => {
+      const inactiveTable = this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workshop_data_inactive'").get();
+      const active = inactiveTable ? " WHERE id NOT IN (SELECT record_id FROM workshop_data_inactive WHERE type='companion')" : '';
+      return this.store.db.prepare('SELECT * FROM companions' + active + ' ORDER BY created, rowid').all().map(row => {
         const companion = JSON.parse(row.data);
         return { id: row.id, ...companion,
           ...(companion.gearVersion===2&&companion.gears?.length===0?{model:'',effort:'',service:''}:{}),
@@ -1130,8 +1165,7 @@ export class WorldRealm {
   }
 
   hasDefaultAiGirlPack(avatars = this.listAvatars(), portraits = this.listPortraits()) {
-    if (portraits.length >= 4 || (this.seedBuiltinWorkbenchCompanions &&
-      DEFAULT_COMPANION_SPECS.filter(spec => existsSync(join(BUILTIN_COMPANION_AVATARS_DIR, spec.avatarImage))).length >= 4)) return true;
+    if (this.seedBuiltinWorkbenchCompanions || portraits.length >= 4) return true;
     let matched = 0;
     for (const spec of DEFAULT_COMPANION_SPECS) {
       if (avatars.some(a => spec.vrmRe.test(a.filename))) matched++;
@@ -1166,7 +1200,8 @@ export class WorldRealm {
       if (force) deleted.delete(spec.id);
       if (deleted.has(spec.id)) continue;
       let companion = existing.find(c => c.id === spec.id || c.builtinKey === spec.id);
-      if (!companion && (seedPack || providers.has(spec.provider) || (addHunyuan && spec.id === 'default_codebuddy'))) {
+      if (!companion && (seedPack || this.workshop?.managed || providers.has(spec.provider) ||
+          (addHunyuan && spec.id === 'default_codebuddy'))) {
         const id = this.store.intimacy?.allocateCompanionId(spec.id) || spec.id;
         const data = {
           gearVersion: 2, gears: [],
@@ -1297,13 +1332,70 @@ export class WorldRealm {
     withTx(this.store.db, () => {
       const chatted = new Set(this.store.setting('workbench.welcomedCompanions', []));
       for (const companion of this.readCompanionsFromDb()) {
-        if (chatted.has(companion.id)) this.activateCompanion({ provider: companion.provider, companionId: companion.id });
+        if (chatted.has(companion.id)) this.activateCompanion({ provider: companion.provider, companionId: companion.id, migrating: true });
       }
       this.store.setSetting(key, true);
     });
   }
 
-  activateCompanion({ provider, companionId }) {
+  migratePortraitDefaults() {
+    const key = 'world.workshopPortraitDefaultsMigrated';
+    if (!this.workshop?.managed || this.store.setting(key, false)) return;
+    withTx(this.store.db, () => {
+      const activated = new Set(this.store.setting(ACTIVATED_COMPANIONS_KEY, []));
+      const portraits = this.listPortraits();
+      const bindings = this.portraitBindings();
+      for (const comp of this.readCompanionsFromDb()) {
+        if (activated.has(comp.id)) this.portraitGallery.pin(comp, portraits, bindings, { legacy: true });
+      }
+      this.store.setSetting(key, true);
+    });
+  }
+
+  schedulePortrait(companionId) {
+    if (!this.workshop?.managed || this.pendingPortraits.has(companionId)) return;
+    this.pendingPortraits.add(companionId);
+    // The runner batches activation with the reply and bond writes in an outer transaction.
+    setImmediate(async () => {
+      try {
+        if (this.closed || !this.store.setting(ACTIVATED_COMPANIONS_KEY, []).includes(companionId)) return;
+        const comp = this.readCompanionsFromDb().find(comp => comp.id === companionId);
+        if (!comp) return;
+        const gallery = this.portraitGallery.all([comp], this.listPortraits(), this.portraitBindings())[companionId];
+        const item = gallery.items.find(item => item.id === gallery.recommended);
+        if (!item?.packageId || item.src || !item.id.startsWith('builtin:')) return;
+        if (this.workshop.get(item.packageId)?.target?.default !== true) return;
+        await this.workshop.ensure(item.packageId);
+      } catch {
+        // The gallery exposes retry from the last committed portrait state.
+      } finally {
+        this.pendingPortraits.delete(companionId);
+      }
+    });
+  }
+
+  worldArtState() {
+    if (!this.workshop?.managed) return null;
+    return this.workshop.installed('world')
+      .filter(item => item.source === 'official' && WORLD_ART_PACK_ID.test(item.id))
+      .map(item => item.id);
+  }
+
+  async loadWorldArt({ ids, retry = false }) {
+    if (!Array.isArray(ids) || ids.length > 33 || ids.some(id => typeof id !== 'string' || !WORLD_ART_PACK_ID.test(id)) ||
+        typeof retry !== 'boolean') throw fail('小星球素材包无效');
+    if (!this.workshop?.managed) return { installed: [] };
+    const installed = new Set(this.worldArtState());
+    await Promise.allSettled([...new Set(ids)].filter(id => !installed.has(id)).map(async id => {
+      const record = this.workshop.get(id);
+      if (record && (record.type !== 'world' || record.source !== 'official')) return;
+      if (retry) await this.workshop.install(id, { version: record?.version, sha256: record?.sha256 });
+      else await this.workshop.ensure(id);
+    }));
+    return { installed: this.worldArtState() };
+  }
+
+  activateCompanion({ provider, companionId, migrating = false }) {
     if (!isValidWorldProvider(provider) || !this.hasCompanionsTable()) return false;
     const ids = this.store.setting(ACTIVATED_COMPANIONS_KEY);
     const providers = this.activatedProviders();
@@ -1324,6 +1416,8 @@ export class WorldRealm {
       if (ids.has(companion.id)) return false;
 
       this.store.setSetting(ACTIVATED_COMPANIONS_KEY, [...ids, companion.id]);
+      this.portraitGallery.pin(companion, portraits, this.portraitBindings(), { legacy: migrating });
+      if (!migrating) this.schedulePortrait(companion.id);
       const welcomed = this.store.setting(WELCOMED_COMPANIONS_KEY, []);
       if (!welcomed.includes(companion.id)) this.setDefaultWorkbenchPresence(companion.id, true);
       return true;
@@ -2089,6 +2183,12 @@ export class WorldRealm {
       }
     }
     try {
+      const remoteWorkshop = request.source === 'remote' || Object.keys(request.headers || {}).some(key =>
+        key === 'forwarded' || key === 'x-real-ip' || key.startsWith('x-forwarded-'));
+      if (remoteWorkshop && ((path === '/api/world/portrait' && ['POST', 'DELETE'].includes(method)) ||
+          (this.workshop?.managed && method === 'POST' && path === '/api/world/art'))) {
+        throw fail('此操作仅限本机同源请求', 403);
+      }
       if (path === '/api/world/state' && method === 'GET') {
         const roomId = sceneId;
         const avatars = this.listAvatars();
@@ -2120,6 +2220,8 @@ export class WorldRealm {
             chatCompanions: this.chatCompanions(),
             activatedProviders,
             firstEntryActivationHintShown: this.store.setting(FIRST_ENTRY_HINT_KEY, false) === true,
+            worldArt: this.worldArtState(),
+            starterWorldArt: this.workshop?.firstView?.world || [],
             defaultCompanionsSeeded: !!this.store.setting(DEFAULT_COMPANIONS_SEEDED_KEY, false),
             mountedFolders,
             deskChats: workSnap.deskChats,
@@ -2137,6 +2239,9 @@ export class WorldRealm {
         if (this.store.setting(FIRST_ENTRY_HINT_KEY, false) !== true) this.store.setSetting(FIRST_ENTRY_HINT_KEY, true);
         return { status: 200, data: { firstEntryActivationHintShown: true } };
       }
+      if (path === '/api/world/art' && method === 'POST') {
+        return { status: 200, data: await this.loadWorldArt(await read()) };
+      }
       if (path === '/api/world/companions' && method === 'GET') {
         const roomId = sceneId;
         const companions = this.ensureDefaultCompanions();
@@ -2152,6 +2257,8 @@ export class WorldRealm {
             portraits,
             portraitBindings,
             portraitGalleries: this.portraitGallery.all(companions, portraits, portraitBindings),
+            worldArt: this.worldArtState(),
+            starterWorldArt: this.workshop?.firstView?.world || [],
             companionAvatars: this.listCompanionAvatars(),
             companionBehaviors: this.companionBehaviors(),
             chatCompanions: this.chatCompanions(),
@@ -2202,6 +2309,12 @@ export class WorldRealm {
         const input = await read();
         const cid = typeof input.companionId === 'string' ? input.companionId.trim() : '';
         if (!cid) throw fail('伙伴标识无效');
+        const deletesPortrait = input.deleted && (Object.hasOwn(this.portraitBindings(), cid) ||
+          Object.hasOwn(this.store.setting('world.portraitGallery', {}), cid));
+        if (remoteWorkshop && (Object.hasOwn(input, 'portrait') || Object.hasOwn(input, 'portraitBindings') ||
+            deletesPortrait && this.readCompanionsFromDb().some(comp => comp.id === cid))) {
+          throw fail('此操作仅限本机同源请求', 403);
+        }
         const targetRoom = sceneId;
         if (input.deleted) {
           this.syncCompanionInLayouts({ companionId: cid, deleted: true });
@@ -2281,7 +2394,7 @@ export class WorldRealm {
       if (path === '/api/world/portrait' && method === 'POST') {
         const input = await read();
         if (Object.hasOwn(input, 'selection')) {
-          return { status: 200, data: { gallery: this.savePortraitGallerySelection(input) } };
+          return { status: 200, data: { gallery: await this.savePortraitGallerySelection(input) } };
         }
         const saved = this.savePortrait(input.name, input.data);
         if (input.companionId) this.setPortraitBinding(input.companionId, saved.filename);
@@ -2299,14 +2412,21 @@ export class WorldRealm {
         return { status: 200, data: this.deletePortrait(input.name) };
       }
       if (path === '/api/world/companion-avatar' && method === 'GET') {
-        const { safe, bytes, mime } = this.readCompanionAvatar(query.get('name'));
+        const name = query.get('name');
+        let avatar;
+        try { avatar = this.readCompanionAvatar(name); }
+        catch (error) {
+          if (error.status !== 404 || !this.workshop?.managed) throw error;
+          avatar = await this.workshop.avatar(name);
+        }
+        const { safe, bytes, mime, placeholder } = avatar;
         return {
           status: 200,
           body: bytes,
           headers: {
             'Content-Type': mime,
             'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(safe)}`,
-            'Cache-Control': query.get('t') ? 'private, max-age=86400' : 'private, no-cache',
+            'Cache-Control': placeholder ? 'no-store' : query.get('t') ? 'private, max-age=86400' : 'private, no-cache',
           },
         };
       }
@@ -2556,6 +2676,7 @@ export const ROUTES = [
   '/api/world/prop',
   '/api/world/avatar-binding',
   '/api/world/portrait',
+  '/api/world/art',
   '/api/world/companion-avatar',
   '/api/world/player-avatar',
 ];
@@ -2565,7 +2686,8 @@ export const inject = { store: true, routes: true, prompts: true, root: false, w
 export function apply(ctx) {
   const world = new WorldRealm(ctx.store, {
     builtinPortraitsDir: ctx.root ? join(ctx.root, 'public', 'world', 'companion-portraits') : undefined,
-    weatherOptions: ctx.worldWeatherOptions, seedBuiltinWorkbenchCompanions: ctx.seedBuiltinWorkbenchCompanions
+    weatherOptions: ctx.worldWeatherOptions, seedBuiltinWorkbenchCompanions: ctx.seedBuiltinWorkbenchCompanions,
+    workshop: ctx.reflect?.get('workshop', false),
   });
   ctx.effect(() => {
     const move = (id, before) => world.moveDefaultWorkbenchMember(id, before);
@@ -2584,6 +2706,7 @@ export function apply(ctx) {
   try {
     world.ensureDefaultCompanions();
     world.migrateWorkbenchCompanionActivations();
+    world.migratePortraitDefaults();
   } catch {}
   for (const path of ROUTES) {
     ctx.effect(() => ctx.routes.add(path, (method, read, request) => world.handle(path, method, read, request)), 'route ' + path);

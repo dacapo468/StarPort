@@ -44,6 +44,8 @@ export function mount(_target, host) {
   }
 
   function connectionHelp(info) {
+    if (info.updateRequired) return [el('p', { class: 'muted',
+      text: t('请在创意工坊更新「Microsoft Edge 与视频字幕」，下载浏览器扩展。') })];
     const code = el('input', { class: 'pair-code', 'aria-label': t('配对码'), readonly: '', hidden: true });
     const pair = button('连接 Edge', async () => {
       pair.disabled = true;

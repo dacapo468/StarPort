@@ -1,11 +1,16 @@
-MIXED LICENSE DIRECTORY — DO NOT ASSUME MIT FOR ALL FILES.
+Mixed artwork licenses / 素材许可范围
 
-Community-derived companion character sprites in this directory (`xiaofeiyu_*`,
-`claude_*`, `gpt_*`, `gemini_*`, `glm_*`, `grok_*`, `qwen_*`, `kimi_*`,
-`minimax_*`, `hunyuan_*`) are NOT licensed under MIT. They are licensed for
-non-commercial use under CC BY-NC-SA 4.0 (or upstream creator BY-NC terms).
+Standalone navigator sprites, their standalone rig layers, furniture, flooring
+and the original manifest are under the StarPort MIT license. The prefix
+"protagonist_" also occurs on paired illustrations. See the rules below.
 
-Original StarPort assets (`protagonist_*`, furniture/floor files,
-and `manifest.json`) are licensed under the root MIT License.
+Companion sprites, rig layers and both sets of paired illustrations carry
+the applicable upstream terms and credits, including noncommercial conditions.
+This covers BOTH <companion>_tietie_c1/c2 and
+protagonist_female_<companion>_tietie_c1/c2, in PNG and WebP.
+See ../CHARACTER-ART-LICENSE.md for the per-character sources, licensing
+conditions, changes and the MIT text for eligible StarPort originals.
 
-See `../CHARACTER-ART-LICENSE.md` for the full license table and attributions.
+单人领航员及其单人骨骼部件、家具、地板和原创清单按星港 MIT 条款使用。
+包含伙伴的素材及男女领航员两组贴贴合绘，按相应角色的原始条件使用并保留
+署名。文件名前缀不能决定许可。具体来源、改动和条款见上一级的署名文件。

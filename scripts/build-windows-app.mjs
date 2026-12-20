@@ -80,7 +80,7 @@ export function buildWindowsApp(root = project, outputDirectory = join(dataDirec
     execFileSync(compiler, [
       '/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/platform:' + platforms[process.arch],
       '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
-      '/reference:System.Runtime.WindowsRuntime.dll',
+      '/reference:System.Runtime.WindowsRuntime.dll', '/reference:System.Management.dll',
       '/win32icon:' + icon, '/resource:' + icon + ',StarPort.Icon.ico',
       '/resource:' + translations + ',StarPort.Tray.json', '/resource:' + chrome + ',StarPort.Chrome.js',
       '/out:' + executable, source, session, taskbar

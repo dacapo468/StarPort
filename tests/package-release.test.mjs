@@ -23,6 +23,39 @@ test('the Windows language picker and both installer languages share a Chinese-c
   assert.deepEqual(fonts.sort(), ['DialogFontName=Microsoft YaHei UI', 'WelcomeFontName=Microsoft YaHei UI']);
 });
 
+test('Windows finish messages cover both operations and the selected shortcut in each language', () => {
+  const script = readFileSync(new URL('../scripts/release/StarPort.iss', import.meta.url), 'utf8');
+  const messages = new Map([...script.matchAll(/^((?:zh|en)\.\w+)=(.+)$/gm)].map(([, key, text]) => [key, text]));
+  for (const [operation, zh, en] of [
+    ['Installed', '安装已完成', 'Installation is complete.'],
+    ['Updated', '更新已完成', 'StarPort has been updated.'],
+  ]) {
+    for (const desktop of [false, true]) {
+      const key = operation + (desktop ? 'WithDesktop' : 'StartMenu');
+      assert.equal(messages.get('zh.' + key), zh + '，之后可随时从' + (desktop ? '桌面或' : '') + '开始菜单打开。');
+      assert.equal(messages.get('en.' + key), en + ' You can open StarPort anytime from ' +
+        (desktop ? 'your desktop or ' : '') + 'the Start menu.');
+    }
+  }
+  assert.match(script, /if CurPageID = wpFinished then\s+begin\s+SetFinishedMessage\(\)/);
+  const finish = script.slice(script.indexOf('procedure SetFinishedMessage'), script.indexOf('procedure CurPageChanged'));
+  assert.match(finish, /if PreviousAppDir <> '' then Key := 'Updated' else Key := 'Installed'/);
+  assert.match(finish, /if WizardIsTaskSelected\('desktop'\) then Key := Key \+ 'WithDesktop'\s+else Key := Key \+ 'StartMenu'/);
+});
+
+test('an upgrade checks the previous Edge fallback before migration, without overriding a refused stop', () => {
+  const script = readFileSync(new URL('../scripts/release/StarPort.iss', import.meta.url), 'utf8');
+  const prepare = script.slice(script.indexOf('function PrepareToInstall'), script.indexOf('function InitializeUninstall'));
+  assert.match(prepare, /else if not CloseStarPort\(PreviousAppDir\) then Result := CustomMessage\('WaitForStarPort'\)\s+else if/);
+  assert.match(prepare, /if not ClosePriorBrowser\(\) then\s+begin\s+Result := CustomMessage\('WaitForStarPort'\);\s+Exit;\s+end;[\s\S]*CarryOver\(PreviousAppDir, 'prepare'\)/);
+  const cleanup = script.slice(script.indexOf('function ClosePriorBrowser'), script.indexOf('function CarryOver'));
+  assert.match(cleanup, /ExtractTemporaryFile\('StarPortUpgrade\.exe'\)/);
+  assert.match(cleanup, /ExtractTemporaryFile\('starport-release\.json'\)/);
+  assert.match(cleanup, /Exec\(AppFile, '--close-windows', ExpandConstant\('\{tmp\}'\)/);
+  assert.doesNotMatch(cleanup, /taskkill|Stop-Process|TerminateProcess/i);
+  assert.doesNotMatch(script.slice(script.indexOf('function InitializeUninstall')), /ClosePriorBrowser/);
+});
+
 test('both Windows installer themes keep the label area readable', async t => {
   const stage = fixture(t, 'installer');
   await renderWizard(stage);

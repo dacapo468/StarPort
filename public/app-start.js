@@ -321,10 +321,15 @@ function openWorkbenchPlugins() {
   if ($('#sidebar').classList.contains('open')) closeMobileDrawers();
   globalThis.StarportSettings?.open('plugins', true);
 }
+function openWorkbenchWorkshop() {
+  if ($('#sidebar').classList.contains('open')) closeMobileDrawers();
+  globalThis.StarportSettings?.open('plugins', true, 'browse');
+}
 wire('#add-group', 'onclick', () => openCreateProject);
 wire('#projects-create', 'onclick', () => openCreateProject);
 wire('#sidebar-projects-btn', 'onclick', () => openProjectsView);
 wire('#sidebar-plugins-btn', 'onclick', () => openWorkbenchPlugins);
+wire('#sidebar-workshop-btn', 'onclick', () => openWorkbenchWorkshop);
 wire('#global-memory', 'onclick', () => () => globalThis.StarportMemory.open());
 wire('#connections', 'onclick', () => () => globalThis.StarportSettings.open());
 wire('#refresh-connections', 'onclick', () => async () => {

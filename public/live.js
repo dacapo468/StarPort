@@ -453,7 +453,8 @@ globalThis.StarportLive=(()=>{
           reconcile();
         }
         globalThis.StarportUserProfile?.refresh();globalThis.StarportWorkflows?.receive({reason:'reconnect'});
-        globalThis.StarportRuntime?.refresh();globalThis.StarportPluginSlots?.refresh();
+        globalThis.StarportRuntime?.refresh();globalThis.StarportPluginSlots?.refresh();globalThis.StarportWorkshop?.refresh();
+        void globalThis.StarportWorldPlayerSkins?.reloadWorkshopPlayerSkins?.();
       });
       stream.onerror=()=>{
         if(closed||source!==stream)return;
@@ -488,6 +489,14 @@ globalThis.StarportLive=(()=>{
       stream.addEventListener('memory-sync',handle(event=>{try{globalThis.StarportMemorySync?.receive(JSON.parse(event.data));}catch(error){onError(error);}}));
       stream.addEventListener('runtime',handle(event=>{try{globalThis.StarportRuntime?.receive(JSON.parse(event.data));}catch(error){onError(error);}}));
       stream.addEventListener('plugins',handle(event=>{try{globalThis.StarportPluginSlots?.receive(JSON.parse(event.data));}catch(error){onError(error);}}));
+      stream.addEventListener('workshop',handle(event=>{
+        try{
+          const packet=JSON.parse(event.data);
+          globalThis.StarportWorkshop?.receive(packet);
+          void Promise.resolve(globalThis.StarportAgentsRoom?.refreshWorkshopArt?.(packet)).catch(onError);
+          if(packet.item?.type==='player')void globalThis.StarportWorldPlayerSkins?.reloadWorkshopPlayerSkins?.();
+        }catch(error){onError(error);}
+      }));
       stream.addEventListener('plugin-event',handle(event=>{try{globalThis.StarportPluginSlots?.dispatchEvent(JSON.parse(event.data));}catch(error){onError(error);}}));
       for(const type of ['notification','notifications','notification-open','mobile-auth','mobile-devices'])stream.addEventListener(type,handle());
       arm();

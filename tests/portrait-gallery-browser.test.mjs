@@ -94,6 +94,8 @@ test('portrait viewer and character settings share previews and explicit saves',
   await realClick(button);
   await loaded(preview,'chatgpt-winter.png');
   assert.equal(await evaluate(el(restore)+'.hidden'),true);
+  assert.equal(await text(primary), '当前立绘');
+  assert.equal(await evaluate(el(primary)+'.disabled'), true);
   assert.equal(await evaluate(el(viewer)+'.querySelectorAll(".companion-portrait-thumbnail").length'),4);
   await key('ArrowLeft');
   await loaded(preview,'chatgpt-apprentice-chibi.png');
@@ -199,5 +201,44 @@ test('portrait viewer and character settings share previews and explicit saves',
     await shot('settings-en-'+width);
     assert.equal(await evaluate(el(settings)+'.scrollWidth <= '+el(settings)+'.clientWidth+1'),true);
   }
+  // Simulate a transport whose response arrives after cancellation. A and B
+  // must never replace C, even if their responses still contain valid images.
+  const race = await evaluate(`(async () => {
+    const nativeFetch = window.fetch;
+    const preview = StarportWorkshopPortrait.viewer();
+    const image = new Image(), status = document.createElement('span');
+    const blob = await nativeFetch('/world/companion-avatars/claude.png').then(r => r.blob());
+    const calls = new Map();
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const until = async check => {
+      for (let i = 0; i < 100; i++) {
+        if (check()) return;
+        await delay(20);
+      }
+      throw Error('preview request did not settle');
+    };
+    window.fetch = (url, options) => url.endsWith('/preview') ? new Promise(resolve => {
+      calls.set(url.split('/').at(-2), { resolve, signal: options.signal });
+    }) : nativeFetch(url, options);
+    try {
+      for (const packageId of ['race-a', 'race-b', 'race-c']) {
+        preview.show({ packageId }, image, status);
+        await until(() => calls.has(packageId));
+      }
+      calls.get('race-c').resolve(new Response(blob));
+      await until(() => image.src.startsWith('blob:'));
+      const winner = image.src;
+      for (const id of ['race-b', 'race-a']) calls.get(id).resolve(new Response(blob));
+      await delay(30);
+      const unchanged = image.src === winner;
+      preview.reset();
+      const revoked = await nativeFetch(winner).then(() => false, () => true);
+      return { unchanged, revoked, abandoned: ['race-a', 'race-b'].every(id => calls.get(id).signal.aborted) };
+    } finally {
+      preview.reset();
+      window.fetch = nativeFetch;
+    }
+  })()`);
+  assert.deepEqual(race, { unchanged: true, revoked: true, abandoned: true });
   assert.deepEqual(browser.errors,[]);
 });

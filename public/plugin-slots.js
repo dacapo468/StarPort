@@ -103,6 +103,36 @@
     }
   }
 
+  // The editor is a separate download. Load its workbench bridge only while
+  // installed, without reloading the page or interrupting a chat in progress.
+  let editorVersion, editorStyle, editorLoad = Promise.resolve(), editorAttempt = 0;
+  async function reconcileEditor() {
+    const { latexPackage, plugins } = latestManifest;
+    if (editorVersion && editorVersion !== latexPackage) {
+      globalThis.StarportLatexDock?.dispose();
+      delete globalThis.StarportLatexDock;
+      delete globalThis.StarportLatexKeybinds;
+      editorStyle?.remove();
+      editorVersion = null;
+      document.dispatchEvent(new Event('starport-latex-keys-ready'));
+    }
+    if (!latexPackage || editorVersion || !plugins.some(plugin => plugin.id === 'latex')) return;
+    const suffix = '?v=' + encodeURIComponent(latexPackage) + '-' + latestManifest.version + '-' + (++editorAttempt);
+    editorStyle = document.createElement('link');
+    editorStyle.rel = 'stylesheet';
+    editorStyle.href = '/latex-dock.css' + suffix;
+    document.head.append(editorStyle);
+    try {
+      await import('/latex-keybinds.js' + suffix);
+      await import('/latex-dock.js' + suffix);
+      editorVersion = latexPackage;
+      document.dispatchEvent(new Event('starport-latex-keys-ready'));
+    } catch (error) {
+      editorStyle.remove();
+      if (latestManifest.latexPackage === latexPackage) console.warn('LaTeX editor load failed', error);
+    }
+  }
+
   function reconcile(manifest) {
     if (!Array.isArray(manifest?.plugins) || manifest.version < latestVersion) return;
     latestVersion = manifest.version ?? latestVersion;
@@ -112,6 +142,9 @@
     const parent = toolbar || worldToolbar || document.querySelector('#bar .bar-group:last-child');
     if (!parent) return;
     const page = toolbar ? 'chat' : worldToolbar ? 'world' : 'latex';
+    if (page === 'chat' && Object.hasOwn(manifest, 'latexPackage')) {
+      editorLoad = editorLoad.then(reconcileEditor).catch(error => console.warn('LaTeX editor unavailable', error));
+    }
     const slot = toolbar ? 'chat-toolbar' : worldToolbar ? 'world-toolbar' : 'latex-toolbar';
     let target = parent.querySelector(`[data-plugin-slot="${slot}"]`);
     if (!target) {

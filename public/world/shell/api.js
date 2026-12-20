@@ -51,7 +51,7 @@ async function api(path, method = 'GET', body, retried = false, { keepalive = fa
 export { $, params, isEmbedded, channel, api };
 export const desktopFullscreen = (isEmbedded ? window.parent : window).StarportDesktopFullscreen;
 
-export function subscribeHub({ refresh, message, intimacy, busy, refreshImmediately, initialOpen }) {
+export function subscribeHub({ refresh, message, intimacy, busy, refreshImmediately, initialOpen, onOpen, workshop }) {
   const stream = new EventSource('/api/events?client=world-2d');
   let timer;
   let closed = false;
@@ -65,6 +65,7 @@ export function subscribeHub({ refresh, message, intimacy, busy, refreshImmediat
   let opened = false;
   stream.addEventListener('open', () => {
     if (closed) return;
+    onOpen?.();
     const coveredByInitialSnapshot = !opened && initialOpen?.();
     opened = true;
     globalThis.StarportPluginSlots?.refresh?.();
@@ -84,6 +85,12 @@ export function subscribeHub({ refresh, message, intimacy, busy, refreshImmediat
   });
   stream.addEventListener('refresh', schedule);
   stream.addEventListener('workflows', schedule);
+  stream.addEventListener('workshop', event => {
+    if (!workshop || closed) return;
+    let packet;
+    try { packet = JSON.parse(event.data); } catch { return; }
+    if (workshop(packet)) schedule();
+  });
   stream.addEventListener('world-busy', event => {
     if (closed) return;
     let packet;

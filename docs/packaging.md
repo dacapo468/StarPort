@@ -3,11 +3,13 @@
 Use Node 24, Git, and tar. From a source checkout run `npm ci --ignore-scripts`, then use one of these commands.
 
 ```sh
-npm run package -- --platform win-x64 --version 0.3.0-rc.1
-npm run package -- --platform darwin-arm64 --version 0.3.0-rc.1
-npm run package -- --platform darwin-x64 --version 0.3.0-rc.1
-npm run package -- --platform linux-x64 --version 0.3.0-rc.1
+npm run package -- --platform win-x64 --version 0.4.0
+npm run package -- --platform darwin-arm64 --version 0.4.0
+npm run package -- --platform darwin-x64 --version 0.4.0
+npm run package -- --platform linux-x64 --version 0.4.0
 ```
+
+Release packages contain only the core. Building the installer does not require signing keys or a full art library. Run `npm run workshop:test-art` before running the legacy artwork tests on a public checkout. See the [Workshop release guide (Chinese)](zh-CN/workshop-release.md) for publishing packages, signed indexes and mirrors.
 
 Omit `--version` to use the version in package.json. Packages and SHA-256 files go to `output/release/dist`. The builder uses the pinned official Node distribution, verifies its SHA-256, and verifies target sharp packages against the npm lockfile. Cache Node archives under `output/release/downloads/node` and sharp archives under `downloads/npm` to build offline. The package includes the Node license and sharp’s native licensing notices. Claude Agent SDK installs separately into user data on its first use.
 

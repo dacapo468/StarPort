@@ -50,6 +50,7 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
         rules['private identity'] = re.compile('|'.join(map(re.escape, private_markers)).encode(), re.I)
     findings = []
     rows = []
+    excluded_art = re.compile(r'^public/world/(?:assets|companion-avatars|companion-portraits)/.+\.(?:png|webp|jpg|jpeg|gif)$', re.I)
     for parent, dirs, files in os.walk(directory):
         dirs.sort()
         files.sort()
@@ -65,6 +66,8 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             rel = path.relative_to(directory).as_posix()
             if path.is_symlink() or path.is_junction() or not path_safe(rel):
                 findings.append(f'{rel}: excluded path or link')
+            if excluded_art.fullmatch(rel):
+                findings.append(f'{rel}: artwork belongs in a separate signed package')
         for name in files:
             path = Path(parent, name)
             if path.is_symlink():
@@ -95,21 +98,24 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             'licenses/sharp-libvips-v1.3.5-NOTICES.md', 'public/world/CHARACTER-ART-LICENSE.md',
             'public/world/SOUND-EFFECTS.md', 'public/vendor/katex-fonts/OFL.txt',
             'public/world/companion-portraits/gallery.json', 'src/portrait-gallery.mjs',
-            'public/vendor/codemirror-LICENSE.txt', 'public/vendor/pdfjs/LICENSE',
+            'src/workshop/catalog.json', 'src/workshop/keys.json', 'src/workshop/manager.mjs',
+            'public/workshop.js', 'public/world/assets/manifest.json', 'public/world/art-packages.js',
+            'src/plugins/world.mjs', 'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs',
+            'src/plugins/prompt-snippets.mjs',
         }
         for name in sorted(required - present):
             findings.append(f'{name}: missing')
-        portraits = {f'public/world/companion-portraits/{name}.png' for name in
-                     'chatgpt claude deepseek gemini glm grok hunyuan kimi minimax qwen'.split()}
-        gallery = 'public/world/companion-portraits/gallery/'
-        portraits.update(gallery + key + '-winter.png' for key in 'chatgpt deepseek gemini glm minimax'.split())
-        portraits.update(gallery + key + '-apprentice-' + variant + '.png'
-                         for key in 'chatgpt claude deepseek gemini glm grok kimi minimax qwen'.split()
-                         for variant in ('girl', 'chibi'))
-        portraits.update(gallery + 'glm-apprentice-fox-' + variant + '.png' for variant in ('girl', 'chibi'))
-        if {name for name in present if name.startswith('public/world/companion-portraits/') and
-                name != 'public/world/companion-portraits/gallery.json'} != portraits:
-            findings.append('public/world/companion-portraits: wrong portrait inventory')
+        for name in sorted(present):
+            if (name.startswith('src/plugins/') and name not in required) or name.startswith((
+                'src/citation-check/', 'src/focus-timer/', 'src/latex/', 'src/edge-bridge/',
+                'public/latex/', 'public/latex-dock.', 'public/latex-keybinds.', 'extensions/edge/',
+                'public/vendor/pdfjs/', 'public/vendor/codemirror', 'public/vendor/latex-vendor.',
+            )) or name in ('src/edge.mjs', 'src/videos.mjs') or (
+                name.startswith('src/computer-use/') and name not in (
+                    'src/computer-use/antigravity-profile.mjs', 'src/computer-use/capabilities.mjs'
+                )
+            ):
+                findings.append(f'{name}: optional plugin found in the slim application')
     if findings:
         raise SystemExit('\n'.join(findings))
     return sorted(rows, key=lambda row: row['path'])

@@ -1,0 +1,48 @@
+name: Check Workshop listings
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Read index as untrusted data
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: proposed
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get the validator from the protected StarPort release
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: dacapo468/StarPort
+          ref: v0.4.0
+          path: validator
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.24.0
+      - name: Install validator dependencies only
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: validator
+      - name: Validate package listings and prepare unsigned candidate
+        working-directory: validator
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$BASE_COMMIT" ]; then args+=(--base "$BASE_COMMIT"); fi
+          node scripts/workshop/index.mjs --index ../proposed --out ../candidate --online "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-workshop-candidate
+          path: candidate/catalog.candidate.json
+          if-no-files-found: error
+          retention-days: 7

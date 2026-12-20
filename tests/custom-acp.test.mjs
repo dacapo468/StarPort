@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { createHub } from '../src/server.mjs';
-import { discover, validateOptions } from '../src/providers.mjs';
+import { discover, runtimeFingerprint, validateOptions } from '../src/providers.mjs';
 import { acpLaunchArgs, runAcp } from '../src/adapters/acp.mjs';
 import { isCustomAcpProviderId } from '../src/provider-ids.mjs';
 import { ChatTransfer } from '../src/chat-transfer.mjs';
@@ -21,6 +21,17 @@ async function temporary(t){
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
   return dir;
 }
+
+test('replacing a custom ACP script passed after the executable invalidates the runtime fingerprint',async t=>{
+  const dir=await temporary(t);
+  const script=join(dir,'custom.mjs');
+  await writeFile(script,'// build one');
+  const runtime={command:process.execPath,acpArgs:[script,'--acp']};
+  const before=runtimeFingerprint(runtime);
+  assert.equal(runtimeFingerprint(runtime),before);
+  await writeFile(script,'// a different build');
+  assert.notEqual(runtimeFingerprint(runtime),before);
+});
 
 async function isolatedHub(dir){
   for(const key of ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME'])

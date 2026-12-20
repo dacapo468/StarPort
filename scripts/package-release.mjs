@@ -8,6 +8,10 @@ import { pipeline } from 'node:stream/promises';
 import semver from 'semver';
 import { buildWindowsApp } from './build-windows-app.mjs';
 import { writeDependencyNotices } from './release/dependency-notices.mjs';
+import { isOptionalFile } from './workshop/official-plugins.mjs';
+import { isArtFile } from './workshop/official-art.mjs';
+import { stageFirstView } from './workshop/first-view.mjs';
+import { verifyCatalog, optionalIds } from '../src/workshop/format.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const work = resolve(process.env.STARPORT_RELEASE_DIR || join(root, 'output', 'release'));
@@ -82,25 +86,32 @@ const copy = (from, to) => {
 function runtimeFiles(app) {
   const files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'public'], { cwd: root, encoding: 'utf8' })
     .split('\0').filter(Boolean);
-  const portraits = files.filter(file => /^public\/world\/companion-portraits\/[\w-]+\.png$/.test(file));
-  if (portraits.length !== 10) throw Error('The ten built-in portraits must be tracked in the release.');
-  const catalogPath = 'public/world/companion-portraits/gallery.json';
-  const gallery = 'public/world/companion-portraits/gallery/';
-  const catalog = JSON.parse(readFileSync(join(root, catalogPath), 'utf8'));
-  const expected = new Set(Object.values(catalog).flatMap(group => group.items.map(item => gallery + item.file)));
-  const actual = files.filter(file => file.startsWith(gallery));
-  if (!files.includes(catalogPath) || !files.includes('public/world/CHARACTER-ART-LICENSE.md') ||
-      expected.size !== 25 || actual.length !== expected.size || actual.some(file => !expected.has(file))) {
-    throw Error('The release must contain the complete portrait gallery and credits.');
+  const catalog = verifyCatalog(readJson(join(root, 'src/workshop/catalog.json')), readJson(join(root, 'src/workshop/keys.json')));
+  for (const id of optionalIds) {
+    if (!catalog.items.some(item => item.id === id && item.type === 'plugin' && item.source === 'official'))
+      throw Error('The signed Workshop directory is missing ' + id);
   }
-  const includes = new Set([...files, 'src/install-layout.mjs', 'src/claude-sdk.mjs',
-    ...scripts.map(file => 'scripts/' + file), 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/install.md', 'docs/zh-CN/install.md']);
+  const bundled = files.filter(file => !isOptionalFile(file) && !isArtFile(file) &&
+    !(windows && file === 'src/workshop/legacy.json'));
+  const core = new Set(['music', 'music-toolbar', 'world', 'prompt-snippets']);
+  for (const file of bundled) {
+    if (file.startsWith('src/plugins/') && !core.has(basename(file, '.mjs'))) throw Error('Unexpected plug-in in the core: ' + file);
+  }
+  for (const required of ['src/workshop/catalog.json', 'src/workshop/keys.json', 'public/workshop.js',
+    'public/world/companion-portraits/gallery.json', 'public/world/assets/manifest.json',
+    'public/world/CHARACTER-ART-LICENSE.md', ...[...core].map(id => 'src/plugins/' + id + '.mjs')]) {
+    if (!bundled.includes(required)) throw Error('Missing core file: ' + required);
+  }
+  const includes = new Set([...bundled, 'src/install-layout.mjs', 'src/claude-sdk.mjs',
+    ...windows ? [] : ['scripts/workshop-migrate.mjs'],
+    ...scripts.map(file => 'scripts/' + file), 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/install.md', 'docs/zh-CN/install.md',
+    'docs/plugins.md', 'docs/zh-CN/plugins.md']);
   for (const file of includes) {
     copy(join(root, file), join(app, file));
   }
   writeFileSync(join(app, 'package.json'), JSON.stringify({ name: manifest.name, private: true, type: 'module', version }));
   writeFileSync(join(app, 'starport-release.json'), JSON.stringify({
-    app: 'StarPort', version, platform, schema: 1, claudeSdk: manifest.dependencies[claudeName],
+    app: 'StarPort', version, platform, schema: 1, workshop: 1, claudeSdk: manifest.dependencies[claudeName],
   }));
 }
 
@@ -202,6 +213,7 @@ const temporaryOutput = join(stage, product + suffix);
 try {
   runtimeFiles(app);
   dependencies(app);
+  console.log('Offline workshop content:', await stageFirstView(app));
   const tar = await nodeRuntime(stage, app);
   await targetSharp(app);
   writeDependencyNotices(app);

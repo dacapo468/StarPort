@@ -487,15 +487,17 @@ export function companionRigBase(resident) {
 
 export function companionPortrait(resident, bindings = {}, catalog = {}) {
   const portrait = portraitFile(bindings?.[resident?.companionId]) || portraitFile(resident?.portrait);
-  if (portrait) return catalog.portraits?.find(item => item.filename === portrait)?.url ||
-    '/api/world/portrait?name=' + encodeURIComponent(portrait);
+  if (portrait) {
+    const local = catalog.portraits?.find(item => item.filename === portrait);
+    if (local || !Array.isArray(catalog.worldArt)) return local?.url || '/api/world/portrait?name=' + encodeURIComponent(portrait);
+  }
   const avatar = portraitFile(resident?.avatarImage);
   if (avatar) {
     const uploaded = catalog.companionAvatars?.find(item => item.filename === avatar);
-    if (avatar === 'ollama.png' && !uploaded) return '';
+    if (!uploaded && (avatar === 'ollama.png' || Array.isArray(catalog.worldArt))) return '';
     return uploaded?.url || '/api/world/companion-avatar?name=' + encodeURIComponent(avatar);
   }
   const key = identityKey(resident);
   const builtin = builtinCompanions[key]?.files.find(file => file.endsWith('.png'));
-  return builtin ? '/world/companion-avatars/' + builtin : '';
+  return builtin && !Array.isArray(catalog.worldArt) ? '/world/companion-avatars/' + builtin : '';
 }

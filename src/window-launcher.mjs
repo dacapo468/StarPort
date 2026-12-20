@@ -87,6 +87,7 @@ export async function openWindowsWindow(url, { spawnProcess = spawn, readyTimeou
   if (edge && localGroup) edge.args[edge.args.length - 1] = '--app=' + url;
   if (await openNative(url, { ...options, spawnProcess, readyTimeout })) return true;
   onFallback?.();
+  if (edge && options.desktopRoot && options.profile) edge.args.unshift('--disable-background-mode');
   return openEdge(edge, spawnProcess);
 }
 

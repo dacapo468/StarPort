@@ -3,6 +3,8 @@ const versioned = (file, version) => '/world/assets/' + file +
   (version ? '?v=' + encodeURIComponent(version) : '');
 
 export function assetImageUrls(entry, webp = true) {
+  const workshopUrl = globalThis.StarportWorldPlayerSkins?.workshopPlayerAssetUrl?.(entry);
+  if (workshopUrl) return [workshopUrl];
   if (!safeFile.test(entry?.file || '')) return [];
   const fallback = versioned(entry.file, entry.pngVersion);
   return webp && safeFile.test(entry.webp || '') && entry.webp.endsWith('.webp')

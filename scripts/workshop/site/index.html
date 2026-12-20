@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="sea">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#0a1321">
+  <title>星港创意工坊 · 下载镜像</title>
+  <link rel="icon" href="assets/starport-icon-small.svg">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="mirror.css">
+  <script src="theme.js"></script>
+  <script src="mirror.js" defer></script>
+</head>
+<body>
+  <header>
+    <img alt="" width="32" height="32" src="assets/starport-icon-small.svg">
+    <strong>星港创意工坊</strong>
+    <select id="theme" aria-label="主题">
+      <option value="sea">蔚蓝</option><option value="port">星港</option>
+      <option value="deep-space">深空</option><option value="light">晴空</option>
+    </select>
+  </header>
+  <main>
+    <h1>下载镜像</h1>
+    <p>在星港中打开「创意工坊」，将下载源设为「中国镜像」即可安装。星港会核对官方签名和每个文件的校验值。</p>
+    <p>社区代码插件以本机账号完整权限运行，请先确认来源。</p>
+    <nav aria-label="索引"><time><!--DATE--></time><a href="catalog.json" download>签名目录</a><a href="SHA256SUMS.txt" download>SHA-256</a></nav>
+    <div class="tools">
+      <input type="search" id="search" aria-label="搜索工坊" placeholder="搜索插件、伙伴或立绘">
+      <select id="type" aria-label="内容类型">
+        <option value="">全部类型</option><option value="plugin">插件</option><option value="workflow">协作架构</option>
+        <option value="companion">伙伴包</option><option value="player">主角包</option>
+        <option value="portrait">立绘</option><option value="world">小星球美术</option>
+      </select>
+    </div>
+    <p id="count" role="status">共 <!--COUNT--> 项</p>
+    <ul><!--ITEMS--></ul>
+  </main>
+</body>
+</html>

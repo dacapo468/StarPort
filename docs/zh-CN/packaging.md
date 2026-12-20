@@ -1,6 +1,8 @@
 # 构建星港安装包
 
-需要 Node 24、Git 和 tar。先运行 `npm ci --ignore-scripts`。然后执行 `npm run package -- --platform <平台> --version 0.3.0-rc.1`，平台可选 `win-x64`、`darwin-arm64`、`darwin-x64` 或 `linux-x64`。省略 `--version` 时使用 package.json 中的版本。
+需要 Node 24、Git 和 tar。先运行 `npm ci --ignore-scripts`。然后执行 `npm run package -- --platform <平台> --version 0.4.0`，平台可选 `win-x64`、`darwin-arm64`、`darwin-x64` 或 `linux-x64`。省略 `--version` 时使用 package.json 中的版本。
+
+安装器只包含核心。官方插件、美术、预览图和目录的签发及国内镜像部署见[工坊发行指南](workshop-release.md)。构建普通安装器不需要签名私钥或下载完整美术库。公开源码测试需先运行 `npm run workshop:test-art` 还原已签名的美术测试素材。
 
 产物及 SHA-256 写到 `output/release/dist/`。离线构建需提前把官方 Node 包放在 `output/release/downloads/node/`，sharp 平台包放在 `downloads/npm/`。构建时会核对 Node 的固定 SHA-256 和 sharp 在 npm 锁文件中的摘要。安装包含 Node 及 sharp 原生包的许可文本。Claude Agent SDK 由用户首次使用时安装。
 

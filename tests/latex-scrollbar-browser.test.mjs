@@ -269,6 +269,9 @@ async function verifyPdf(page, origin, embedded) {
   await ui.js('a.openFile("main.tex").then(() => a.setView("split"))');
   await until(async () => (await ui.box(sourceTrack)).height > 0 && (await ui.box(pdfTrack)).height > 0,
     'both tracks appear in split view');
+  // Fitting the PDF can remove its horizontal scrollbar in a ResizeObserver.
+  // Wait for the scheduled track measurement before checking its geometry.
+  await uiFrame(ui.js);
   verifyTrack(await ui.box(sourceTrack));
   verifyTrack(await ui.box(pdfTrack));
   await ui.js('a.setView("pdf")');

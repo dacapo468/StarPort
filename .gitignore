@@ -54,3 +54,10 @@ Desktop.ini
 /scripts/import-claude-archive.mjs
 /scripts/notify-claude-import.mjs
 /scripts/verify-*.mjs
+
+# Workshop art lives in the separately licensed art release. This also covers
+# files materialized temporarily by npm run workshop:test-art in public clones.
+/public/world/assets/*.png
+/public/world/assets/*.webp
+/public/world/companion-avatars/*.png
+/public/world/companion-portraits/**/*.png

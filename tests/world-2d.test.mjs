@@ -145,6 +145,7 @@ test('2D boot starts cold-start music after syncing the room and skips suspended
     await runInNewContext(ensureMusic + '\n' + boot + '\nboot(signal, 1)', {
       signal: new AbortController().signal,
       firstLiveSnapshot: async () => {}, loadManifest: async () => {}, syncRoomAssets: async () => {},
+      supportsWebp: async () => true, starterWebp: false,
       store: { refreshStates: async () => {}, residents: () => [] },
       floorId: 'floor', assets: new Map([['floor', {}]]), assetEntries: new Map([['floor', {}]]),
       assetQueue: { load: async () => {} }, ctx: {},
@@ -2938,7 +2939,7 @@ test('small planet serves its renderer and all audited PNGs and legacy URLs retu
   }));
 
   const token = html.match(/name="hub-token" content="([^"]+)"/)[1];
-  const headers = { 'X-Hub-Token': token, 'Content-Type': 'application/json' };
+  const headers = { 'X-Hub-Token': token, 'Content-Type': 'application/json', Origin: base };
   const name = 'custom-room-portrait.png';
   const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
   const uploaded = await fetch(base + '/api/world/portrait', { method: 'POST', headers, body: JSON.stringify({ name, data }) });

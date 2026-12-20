@@ -9,10 +9,11 @@ import { BLUR_FPS_KEY, detachedTargetFps, normalizeBlurFps } from './shell/windo
 import { validWorldSnapshot } from './scenes/room-snapshot.js';
 import { mountActionDebug } from './shell/debug-console.js';
 import { mountOverlays } from './shell/overlays.js';
-import { KEYBIND_STORAGE_KEY, MOVEMENT_STORAGE_KEY, companionRigBase, normalizeMovementStyle, parseSavedKeybinds,
+import { KEYBIND_STORAGE_KEY, MOVEMENT_STORAGE_KEY, companionRigBase, normalizeMovementStyle, parseSavedKeybinds, readPlayerSkinId,
   companionPortrait, stableCompanionIdentity, resolveCompanionSpriteSet, resolvePlayerSkin, resolveCharacterRig, resolveTietiePair } from './catalog.js';
 import { createAssetQueue } from './engine/asset-queue.js';
-import { assetImageUrls, loadAssetImage, setAssetThumbnail } from './engine/asset-images.js';
+import { WORLD_ART_PACK_ID, worldAssetPack } from './art-packages.js';
+import { assetImageUrls, loadAssetImage, setAssetThumbnail, supportsWebp } from './engine/asset-images.js';
 import { maskEdgeFor, sampleAlphaMask } from './engine/alpha-mask.js';
 import { DEFAULT_FURNITURE, FLOOR, FURNITURE_2D, bondAssetUrl, bondVoiceUrl, furnitureDefinition, hasReachableHost, nearestPlacement, placementIssue, roomFurniture } from './engine/room-geometry.js';
 import { createLoop } from './engine/loop.js';
@@ -296,6 +297,7 @@ const renderer = new WorldRenderer({
   itemAction: action => pocket.act(action),
   capturePocketMemory: actor => captureMemorySnapshot(actor),
   assetReady: renderFrozen,
+  assetMetadata: id => assetEntries.get(id),
   requestPoseAsset,
   musicPlaying: () => globalThis.StarportMusic?.isPlaying(),
   hooks: worldHooks,
@@ -620,7 +622,13 @@ function gamePartners() {
 }
 function roomPartnerPortrait(resident, actor) {
   return companionPortrait(resident, app.worldState.portraitBindings, app.worldState) ||
-    assetImageUrls(assetEntries.get(actor?.spriteSet?.idle))[0] || '';
+    roomSpriteUrl(actor?.spriteSet?.idle);
+}
+function roomSpriteUrl(assetId) {
+  if (!assetId) return '';
+  if (Array.isArray(app.worldState.worldArt) && !registeredPlayerAssets.has(assetId) &&
+      !app.worldState.worldArt.includes(worldAssetPack(assetId)) && !starterArt().includes(worldAssetPack(assetId))) return '';
+  return assets.get(assetId)?.image?.src || assetImageUrls(assetEntries.get(assetId))[0] || '';
 }
 function startSelectedGame(game, actorId, roomId, chart) {
   if (game !== 'minigame' || !canOpenRoomPanel() || !roundRoomCurrent(roomId) || scene.state.roomId !== roomId || approvalOutstanding()) return false;
@@ -630,13 +638,12 @@ function startSelectedGame(game, actorId, roomId, chart) {
   const { resident, spriteSet } = actor;
   const id = resident.welcome ? null : resident.companionId || null;
   const portrait = companionPortrait(resident, app.worldState.portraitBindings, app.worldState);
-  const spriteUrl = assetId => assets.get(assetId)?.image?.src || assetImageUrls(assetEntries.get(assetId))[0] || '';
   const companion = { id, actorId, name: actor.label, level: app.bonds[id]?.level || 1,
     personality: resolvePersonality(resident.bondPack, stableCompanionIdentity(resident)),
     standee: !spriteSet?.idle && !!portrait,
-    idleSrc: spriteUrl(spriteSet?.idle) || portrait,
+    idleSrc: roomSpriteUrl(spriteSet?.idle) || portrait,
     happySrc: (resident.bondPack?.expressions?.happy ? bondAssetUrl(resident.bondPack.expressions.happy) : '') ||
-      spriteUrl(spriteSet?.happy) || portrait };
+      roomSpriteUrl(spriteSet?.happy) || portrait };
   scene.noteBondInteraction(actor);
   startRound({ chart, official: !chart, companion });
   return true;
@@ -661,6 +668,7 @@ const bondJournal = createBondJournal({
   stageOptions: partner => ({
     assets, rigs, entries: assetEntries, load: entries => assetQueue.load(entries, 2),
     playerSkin: resolvePlayerSkin(app.playerSkinId), portraits: scene.portraits, expressions: scene.bondSprites,
+    catalog: app.worldState, colors,
     resident: store.residents().find(row => row.companionId === partner.id),
   }),
   roster: () => {
@@ -900,9 +908,14 @@ function addBuildButton(kind, label, asset, footprint) {
   button.dataset.kind = kind;
   image.loading = 'lazy';
   if (typeof asset === 'string') image.src = asset;
-  else void setAssetThumbnail(image, asset, lifecycle.signal);
+  else if (roomSpriteUrl(asset?.id)) void setAssetThumbnail(image, asset, lifecycle.signal);
   image.alt = '';
-  if (footprint) image.addEventListener('error', () => { image.src = '/world/keepsake-emblem.svg'; }, { once: true });
+  image.addEventListener('load', () => { image.hidden = false; });
+  image.hidden = !image.hasAttribute('src');
+  image.addEventListener('error', () => {
+    if (footprint && !image.src.endsWith('/keepsake-emblem.svg')) image.src = '/world/keepsake-emblem.svg';
+    else image.hidden = true;
+  });
   const caption = document.createElement('span');
   if (!kind.startsWith('keepsake:')) caption.dataset.i18n = label;
   caption.textContent = caption.dataset.i18n ? tr(label) : label;
@@ -1604,7 +1617,13 @@ addEventListener('pageshow', event => {
   } else enterRoom();
   syncLoop();
 }, listenOptions);
-addEventListener('online', resumeAssetRecovery, listenOptions);
+addEventListener('online', () => {
+  resumeAssetRecovery();
+  for (const id of missingRoomArt) {
+    if (!roomArtPending.has(id)) roomArtAttempted.delete(id);
+  }
+  if (ready) void syncRoomAssets(store.residents());
+}, listenOptions);
 addEventListener('online', () => planet.reconnect(), listenOptions);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(assetRecoveryTimer);
@@ -1616,11 +1635,61 @@ const assetEntries = new Map();
 let manifestLoaded = false;
 let backgroundTimer;
 let backgroundReady = false;
+let starterWebp = false;
+function starterArt() {
+  return starterWebp ? (app.worldState?.starterWorldArt || []) : [];
+}
 let previousPlan = '';
 let wantedAssets = new Set();
 let primaryAssets = new Set();
 let assetRecoveryTimer;
 const requestedPoses = new Map();
+let registeredPlayerAssets = new Set();
+const roomArtPending = new Set();
+const roomArtAttempted = new Set();
+let missingRoomArt = new Set();
+const artStatus = $('#world-art-status');
+const artRetry = $('#world-art-retry');
+
+function syncWorldArtStatus() {
+  if (!artStatus || !artRetry) return;
+  const loading = [...missingRoomArt].some(id => roomArtPending.has(id));
+  const missing = missingRoomArt.size > 0;
+  artStatus.hidden = !missing;
+  artStatus.querySelector('span').textContent = tr(loading ? '正在下载小星球素材' : '小星球素材尚未就绪');
+  artRetry.hidden = loading || !missing;
+}
+
+async function loadWorldArt(ids, retry = false) {
+  if (disposed || suspended || hostHidden) return;
+  const requested = [...ids].filter(id => !roomArtPending.has(id) && (retry || !roomArtAttempted.has(id)));
+  if (!requested.length) return;
+  for (const id of requested) {
+    roomArtAttempted.add(id);
+    roomArtPending.add(id);
+  }
+  syncWorldArtStatus();
+  try {
+    await api('/world/art', 'POST', { ids: requested, retry });
+    if (!disposed && !suspended) await refresh();
+  } catch {
+    // Keep the room usable and leave the retry available.
+  } finally {
+    for (const id of requested) roomArtPending.delete(id);
+    syncWorldArtStatus();
+  }
+}
+
+if (artRetry) artRetry.onclick = () => void loadWorldArt(missingRoomArt, true);
+addEventListener('starport-language-changed', syncWorldArtStatus, listenOptions);
+
+function refreshPlayerSkins() {
+  return Promise.resolve().then(() => globalThis.StarportWorldPlayerSkins?.reloadWorkshopPlayerSkins?.()).catch(() => {});
+}
+addEventListener('starport-player-skins-changed', () => {
+  app.playerSkinId = readPlayerSkinId();
+  void sync();
+}, listenOptions);
 
 function requestPoseAsset(id) {
   if (!wantedAssets.has(id) || requestedPoses.has(id) || assets.has(id) || (assetQueue.retryIn(id) ?? 0) > 0) return;
@@ -1664,6 +1733,12 @@ function resumeAssetRecovery() {
 
 function syncRoomAssets(residents) {
   const player = resolvePlayerSkin(app.playerSkinId);
+  const playerAssets = new Set((player.workshopAssets || []).map(entry => entry.id));
+  for (const id of registeredPlayerAssets) {
+    if (!playerAssets.has(id)) assetEntries.delete(id);
+  }
+  registeredPlayerAssets = playerAssets;
+  for (const entry of player.workshopAssets || []) assetEntries.set(entry.id, entry);
   const sprites = [player, ...residents.map(resolveCompanionSpriteSet)].filter(Boolean);
   const primary = new Set([
     floorId, ...sprites.map(set => set.idle),
@@ -1681,16 +1756,26 @@ function syncRoomAssets(residents) {
     const pair = resolveTietiePair(player, resident);
     return pair ? [pair.c1, pair.c2].filter(id => assetEntries.has(id)) : [];
   });
-  const plan = JSON.stringify([app.roomId, player.id, [...primary], [...secondary], pairedArt, backgroundReady]);
+  const managed = Array.isArray(app.worldState.worldArt);
+  const available = new Set([...(app.worldState.worldArt || []), ...starterArt()]);
+  const desired = [...primary, ...secondary, ...(backgroundReady ? pairedArt : [])];
+  missingRoomArt = new Set(managed ? desired.filter(id => !playerAssets.has(id))
+    .map(worldAssetPack).filter(id => !available.has(id)) : []);
+  syncWorldArtStatus();
+  void loadWorldArt(missingRoomArt);
+  const usable = id => !managed || playerAssets.has(id) || available.has(worldAssetPack(id));
+  const foregroundIds = [...primary].filter(usable);
+  const backgroundIds = [...secondary, ...pairedArt].filter(usable);
+  const plan = JSON.stringify([app.roomId, player.id, foregroundIds, backgroundIds, backgroundReady]);
   if (plan === previousPlan) return;
   previousPlan = plan;
   requestedPoses.clear();
-  primaryAssets = primary;
-  wantedAssets = new Set([...primary, ...secondary, ...pairedArt]);
+  primaryAssets = new Set(foregroundIds);
+  wantedAssets = new Set([...foregroundIds, ...backgroundIds]);
   assetQueue.retain(wantedAssets);
   for (const id of assets.keys()) if (!wantedAssets.has(id)) assets.delete(id);
-  const foreground = assetQueue.load([...primary].map(id => assetEntries.get(id)), 2);
-  if (backgroundReady) void assetQueue.load([...secondary, ...pairedArt].map(id => assetEntries.get(id)), 0);
+  const foreground = assetQueue.load(foregroundIds.map(id => assetEntries.get(id)), 2);
+  if (backgroundReady) void assetQueue.load(backgroundIds.map(id => assetEntries.get(id)), 0);
   scheduleAssetRecovery();
   return foreground;
 }
@@ -1710,9 +1795,8 @@ async function loadManifest(entrySignal, attempt) {
       return response.json();
     });
     deadline.signal.throwIfAborted();
-    if (!manifest.assets.some(entry => entry.id === floorId)) throw new Error('素材清单缺少客厅地板');
     for (const [base, rig] of Object.entries(manifest.rigs || {})) rigs.set(base, rig);
-    for (const entry of manifest.assets) assetEntries.set(entry.id, entry);
+    for (const entry of manifest.assets || []) assetEntries.set(entry.id, entry);
     manifestLoaded = true;
   } catch (error) {
     if (deadline.signal.reason?.name === 'TimeoutError') throw new Error('读取客厅素材清单超时');
@@ -1761,15 +1845,14 @@ async function boot(signal, attempt) {
     signal.throwIfAborted();
     return store.refreshStates(signal);
   });
-  const floorReady = loadManifest(signal, attempt).then(() => {
-    signal.throwIfAborted();
-    return assetQueue.load([assetEntries.get(floorId)], 3);
-  });
-  await Promise.all([statesReady, floorReady]);
+  const manifest = loadManifest(signal, attempt);
+  const webp = supportsWebp();
+  await Promise.all([statesReady, manifest]);
+  starterWebp = await webp;
   signal.throwIfAborted();
   if (!app.layout) throw new Error('无法读取小星球布局');
-  if (!assets.has(floorId)) throw new Error('无法加载客厅地板');
-  await syncRoomAssets(store.residents());
+  const localArt = syncRoomAssets(store.residents());
+  if (!Array.isArray(app.worldState?.worldArt)) await localArt;
   signal.throwIfAborted();
   resize();
   if (hostId && hostWindow) {
@@ -1980,6 +2063,19 @@ function connectLive(initialOpen) {
   const presenceTimer = setInterval(() => syncBondPresence(true), 60_000);
   const closeStream = subscribeHub({
     refresh, initialOpen,
+    onOpen: refreshPlayerSkins,
+    workshop(packet) {
+      if (packet.item?.type === 'player' || (!packet.item && packet.action === 'remove')) void refreshPlayerSkins();
+      if (WORLD_ART_PACK_ID.test(packet.id) && packet.action === 'remove') roomArtAttempted.add(packet.id);
+      if (packet.item?.type === 'world' && !Array.isArray(app.worldState?.worldArt)) resumeAssetRecovery();
+      if (packet.id === 'planet-room' && ['install', 'update', 'remove'].includes(packet.action) && trayBuilt) {
+        $('#build-palette').replaceChildren();
+        $('#build-categories').replaceChildren();
+        trayBuilt = false;
+        trayVersion = undefined;
+      }
+      return packet.item?.type === 'world' || WORLD_ART_PACK_ID.test(packet.id);
+    },
     intimacy: receiveBondUpdate,
     busy: store.receiveBusy,
     message(packet) {

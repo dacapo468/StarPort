@@ -972,7 +972,7 @@ test('provider connection, portrait uploads, placement and live work share the s
 
   const upPt = await (await fetch(base + '/api/world/portrait', {
     method: 'POST',
-    headers,
+    headers: { ...headers, Origin: base },
     body: JSON.stringify({ name: 'custom_gemini.png', data: 'data:image/png;base64,' + minPng.toString('base64') }),
   })).json();
   assert.equal(upPt.portrait.filename, 'custom_gemini.png');
@@ -984,7 +984,7 @@ test('provider connection, portrait uploads, placement and live work share the s
   assert.equal(hidden.sceneCompanionIds.includes('default_claude'), false);
   await fetch(base + '/api/world/companion-sync', {
     method: 'POST',
-    headers,
+    headers: { ...headers, Origin: base },
     body: JSON.stringify({
       companionId: 'default_gemini',
       portrait: 'custom_gemini.png',
@@ -1334,9 +1334,9 @@ test('individual templates round-trip media and legacy bundles convert to restri
   });
 
   const base1 = `http://127.0.0.1:${port1}`;
-  const h1 = { 'X-Hub-Token': hub1.token, 'Content-Type': 'application/json' };
+  const h1 = { 'X-Hub-Token': hub1.token, 'Content-Type': 'application/json', Origin: base1 };
   const base2 = `http://127.0.0.1:${port2}`;
-  const h2 = { 'X-Hub-Token': hub2.token, 'Content-Type': 'application/json' };
+  const h2 = { 'X-Hub-Token': hub2.token, 'Content-Type': 'application/json', Origin: base2 };
 
   const onePixelPng =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

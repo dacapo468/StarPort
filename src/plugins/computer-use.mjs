@@ -1,11 +1,12 @@
 import {COMPUTER_MODE_UNSUPPORTED,COMPUTER_READ_ONLY_UNSUPPORTED,COMPUTER_PARTNER_UNSUPPORTED} from '../computer-use/capabilities.mjs';
 import {fileURLToPath} from 'node:url';
 import {createComputerGateway} from '../computer-use/gateway.mjs';
-import {DRIVER_VERSION,driverFiles,windowsDriver,driverError} from '../computer-use/driver.mjs';
+import {DRIVER_VERSION,driverFiles,driverError} from '../computer-use/maa-runtime.mjs';
+import {windowsDriver} from '../computer-use/maa-driver.mjs';
 
 export const name='computer-use';
 export const inject=['store','pluginDataDir','routes','ui','turnMcp','broadcast','computerTarget','computerSelectionKey','computerApprovalDetail'];
-export const meta={title:'电脑操作',description:'授权支持的伙伴在后台操作一扇 Windows 窗口。',optional:true,defaultEnabled:false};
+export const meta={title:'电脑操作',description:'通过 MaaFramework 在一扇授权的 Windows 窗口内后台点击、写入、滚动和拖动。',optional:true,defaultEnabled:false};
 
 export function apply(ctx){
   const root=ctx.pluginDataDir(name);
@@ -13,22 +14,25 @@ export function apply(ctx){
   let download,closed=false,installed=false,clearing=false,disabling=false;
   const changed=()=>{if(!closed)ctx.broadcast('plugin-event',{pluginId:name,type:'computer-use-changed',version:gateway.publicState().version});};
   const gateway=createComputerGateway({driver,changed,initialVersion:Date.now()*1000});
-  const state=()=>({...gateway.publicState(),driverVersion:DRIVER_VERSION,installed,downloading:!!download,clearing,
+  const state=()=>({...gateway.publicState(),driverVersion:DRIVER_VERSION,engine:'MaaFramework',customRuntime:files.custom,installed,downloading:!!download,clearing,
     supported:process.platform==='win32'&&process.arch==='x64'});
   function updateDriver(){return files.verified().then(()=>{installed=true;},()=>{installed=false;});}
   void updateDriver().then(changed);
   const response=(data,status=200)=>({data,status,headers:{'Cache-Control':'no-store'}});
-  async function target(args,{retry=false}={}){
+  async function target(args,{retry=false,imageCheckId}={}){
     if(typeof args.chatId!=='string'||args.chatId.length>128)throw driverError('invalid_chat');
     const {companionId,gearId}=args;
     const metadata={
       ...(typeof companionId==='string'||companionId===null?{companionId}:{}),
       ...(typeof gearId==='string'?{gearId}:{}),
       ...(retry?{retryComputerCheck:true}:{}),
+      ...(imageCheckId?{customImageCheck:imageCheckId}:{}),
     };
     const selectionKey=ctx.computerSelectionKey(args.chatId,metadata);
     const persistedKey=ctx.computerSelectionKey(args.chatId);
-    gateway.observeSelection(args.chatId,(_id,binding)=>binding.selectionKey===selectionKey&&binding.persistedKey===persistedKey);
+    if(retry&&gateway.publicState().active)throw driverError('computer_busy');
+    gateway.observeSelection(args.chatId,(_id,binding)=>!(retry&&binding.compatibility==='host')&&
+      binding.selectionKey===selectionKey&&binding.persistedKey===persistedKey);
     const rawSelection=ctx.computerSelectionKey(args.chatId,metadata,false);
     const rawPersisted=ctx.computerSelectionKey(args.chatId,undefined,false);
     const resolved=await ctx.computerTarget(args.chatId,metadata);
@@ -37,6 +41,8 @@ export function apply(ctx){
     const binding=resolved.binding&&{...resolved.binding,selectionKey:ctx.computerSelectionKey(args.chatId,metadata),
       persistedKey:ctx.computerSelectionKey(args.chatId)};
     return {supported:resolved.supported,reason:resolved.reason,compatibility:resolved.compatibility,approval:resolved.binding?.approval,
+      customModel:resolved.compatibility==='host'?binding?.modelId:undefined,
+      imageCheckId:resolved.imageCheckId,imageCheck:resolved.imageCheck,
       observation:resolved.binding?.observation,observationNotice:resolved.binding?.observationNotice,
       modelRouter:resolved.binding?.modelRouter,approveInspect:resolved.binding?.approveInspect,
       checking:resolved.checking,retryable:resolved.retryable,binding};
@@ -56,22 +62,24 @@ export function apply(ctx){
     try{
       const args=await read(4096);
       switch(args.action){
+        case 'check-image':
         case 'retry-compatibility':
         case 'state':{
-          const support=args.chatId?await target(args,{retry:args.action==='retry-compatibility'}):{supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
+          const imageCheckId=args.action==='check-image'?args.imageCheckId:undefined;
+          if(args.action==='check-image'&&(typeof imageCheckId!=='string'||!imageCheckId||imageCheckId.length>64))
+            throw driverError('selection_expired');
+          const support=args.chatId?await target(args,{retry:args.action!=='state',imageCheckId}):{supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
           const authorized=support.supported&&!!gateway.freeze({chatId:args.chatId,binding:support.binding});
-          return response({...state(),target:{supported:support.supported,reason:support.reason,compatibility:support.compatibility,approval:support.approval,checking:support.checking,retryable:support.retryable,
-            observation:support.observation,observationNotice:support.observationNotice,modelRouter:support.modelRouter,
-            approveInspect:support.approveInspect,authorized}});
+          const {binding,...publicTarget}=support;
+          return response({...state(),target:{...publicTarget,authorized}});
         }
         case 'windows':{
           const support=await target(args);
           if(!support.supported)throw driverError(support.reason===COMPUTER_MODE_UNSUPPORTED||support.reason===COMPUTER_READ_ONLY_UNSUPPORTED?'permission_mode_unsupported':'partner_unsupported');
           const authorized=!!gateway.freeze({chatId:args.chatId,binding:support.binding});
           const windows=await gateway.list(args.chatId,support.binding);
-          return response({...state(),target:{supported:true,compatibility:support.compatibility,approval:support.approval,
-            observation:support.observation,observationNotice:support.observationNotice,modelRouter:support.modelRouter,approveInspect:support.approveInspect,
-            authorized},windows});
+          const {binding,...publicTarget}=support;
+          return response({...state(),target:{...publicTarget,authorized},windows});
         }
         case 'authorize':
           const binding=await requireTarget(args);

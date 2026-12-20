@@ -24,7 +24,7 @@ let stoppingRun = null;
 let draftChatCreation = null;
 
 // The first message of a new chat creates it, with the tool options chosen beforehand.
-async function createDraftChat({ collaboration = false } = {}) {
+async function createDraftChat({ collaboration = false, requireModel = !collaboration } = {}) {
   const sourceDraft = draftKey();
   const revision = viewRevision;
   const draftProvider = state.selected;
@@ -32,7 +32,7 @@ async function createDraftChat({ collaboration = false } = {}) {
   const room = globalThis.StarportAgentsRoom;
   const draftComp = room?.captureDraftCompanion?.(draftProvider, draftGroup);
   const companion = draftComp?.companion;
-  if (!collaboration && globalThis.StarportWorkflows?.status === 'ready' && !companion?.gears?.length) {
+  if (requireModel && globalThis.StarportWorkflows?.status === 'ready' && !companion?.gears?.length) {
     throw new Error(t('请选择模型'));
   }
   const activeOptions = opts();

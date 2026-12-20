@@ -1,6 +1,8 @@
 import { Context } from 'cordis';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir, realpath, rm, stat } from 'node:fs/promises';
-import { mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,6 +19,69 @@ const CODE_ROOT=fileURLToPath(new URL('..',import.meta.url)),ACTIVE=2;
 const UI_ID=/^[a-z0-9][a-z0-9-]{0,40}$/;
 const SLOT=/^[a-z0-9_-]{1,64}$/;
 const CHAT_TOOLBAR_ORDER='plugins.chatToolbarOrder';
+const OFFICIAL_PACKAGES=new Set(['citation-check','computer-use','edge-bridge','focus-timer','latex']);
+const CORE_IDS=new Set(['world','prompt-snippets','music-library','music','music-toolbar']);
+const RESERVED_IDS=new Set(['constructor','prototype']);
+const PACKAGE_IMPORTS={
+  'computer-use':{
+    'src/plugins/computer-use.mjs':{'../computer-use/capabilities.mjs':'./computer-use/capabilities.mjs'},
+    'src/computer-use/gateway.mjs':{'./capabilities.mjs':'./computer-use/capabilities.mjs',sharp:'sharp'}
+  },
+  'citation-check':{
+    'src/citation-check/service.mjs':{'../process.mjs':'./process.mjs'},
+    'src/latex/build.mjs':{'../process.mjs':'./process.mjs'}
+  },
+  latex:{
+    'src/latex/build.mjs':{'../process.mjs':'./process.mjs'},
+    'src/latex/figures.mjs':{'../process.mjs':'./process.mjs'}
+  }
+};
+
+function childPath(root,file){
+  const child=relative(root,file);
+  return child&&child!=='..'&&!child.startsWith('..'+sep)&&!isAbsolute(child)?child.split(sep).join('/'):null;
+}
+
+async function importPackage(record,root,entry){
+  const url=pathToFileURL(entry);
+  const revision=randomUUID();
+  url.searchParams.set('workshop',revision);
+  const imports=record.source==='official'?PACKAGE_IMPORTS[record.id]:null;
+  // Package-local static imports get the same revision as the entry. Shared official imports
+  // resolve from the app even when its data directory is on another drive.
+  const hooks=registerHooks({resolve(specifier,context,next){
+    if(!context.parentURL?.startsWith('file:'))return next(specifier,context);
+    const parent=new URL(context.parentURL);
+    if(parent.searchParams.get('workshop')!==revision)return next(specifier,context);
+    const name=childPath(root,fileURLToPath(parent));
+    if(!name||!Object.hasOwn(record.manifest.files,name))return next(specifier,context);
+    const aliases=imports&&Object.hasOwn(imports,name)?imports[name]:null;
+    if(aliases&&Object.hasOwn(aliases,specifier)){
+      return next(aliases[specifier],{...context,parentURL:import.meta.url});
+    }
+    const result=next(specifier,context);
+    if(!result.url.startsWith('file:'))return result;
+    const target=new URL(result.url);
+    const path=childPath(root,fileURLToPath(target));
+    if(!path||!Object.hasOwn(record.manifest.files,path))return result;
+    target.searchParams.set('workshop',revision);
+    return {...result,url:target.href};
+  },load(href,context,next){
+    if(!href.startsWith('file:'))return next(href,context);
+    const url=new URL(href);
+    if(url.searchParams.get('workshop')!==revision)return next(href,context);
+    const file=fileURLToPath(url),name=childPath(root,file);
+    if(!name||!name.endsWith('.mjs'))return next(href,context);
+    // Feed the loader exactly the verified bytes, including relative imports.
+    const source=readFileSync(file);
+    if(createHash('sha256').update(source).digest('hex')!==record.manifest.files[name]){
+      throw pluginError('已安装工坊包的文件哈希不符',422);
+    }
+    return {format:'module',source,shortCircuit:true};
+  }});
+  try{return await import(url.href);}
+  finally{hooks.deregister();}
+}
 
 function staticSegments(path){
   try{
@@ -43,7 +108,8 @@ export class PluginHost{
   #turnMcp;
   #beforeDisable=new Map();
   constructor({dir=PLUGIN_DIR,services={},turnMcp=null,dataDir=null,onUiChange=null}={}){
-    this.dir=dir;this.ctx=new Context();this.routes=new Map();this.loaded=new Map();this.copies=0;
+    this.dir=dir;this.ctx=new Context();this.routes=new Map();this.loaded=new Map();this.packages=new Map();this.copies=0;
+    this.workshop=services.workshop;
     this.store=services.store;this.#turnMcp=turnMcp;this.enabledOverrides={};
     const toolbarOrder=this.store?.setting?.(CHAT_TOOLBAR_ORDER,[]);
     this.toolbarOrder=Array.isArray(toolbarOrder)?[...new Set(toolbarOrder.filter(id=>typeof id==='string'&&UI_ID.test(id)))]:[];
@@ -99,7 +165,8 @@ export class PluginHost{
       const {title,version,slots}=this.uis.get(id);
       return {id,title,version,slots:slots.map(slot=>({...slot})),...(optional.has(id)?{optional:true}:{})};
     });
-    return {version:this.uiVersion,plugins,toolbarOrder:[...this.toolbarOrder]};
+    return {version:this.uiVersion,plugins,toolbarOrder:[...this.toolbarOrder],
+      ...(this.workshop?.managed?{latexPackage:this.uis.has('latex')?this.packages.get('latex')?.record.version??null:null}:{})};
   }
   toolbarPlugins(){
     // The static buttons bracket the existing slot in the default workbench layout.
@@ -138,15 +205,21 @@ export class PluginHost{
     const match=/^\/plugins\/([^/]+)(?:\/(.*))?$/.exec(urlPath);
     if(!match||!UI_ID.test(match[1]))return null;
     const [,id,path]=match;
-    const staticDir=this.uis.get(id)?.staticDir;
+    const registration=this.uis.get(id);
+    const staticDir=registration?.staticDir;
     if(!staticDir)return null;
     if(path===undefined)return {redirect:`/plugins/${id}/`};
     const segments=staticSegments(path||'index.html');
     if(!segments)return null;
     try{
       const root=await realpath(staticDir),file=await realpath(join(root,...segments));
-      const child=relative(root,file);
-      if(!child||child==='..'||child.startsWith('..'+sep)||isAbsolute(child)||!(await stat(file)).isFile())return null;
+      if(!childPath(root,file)||!(await stat(file)).isFile())return null;
+      if(this.uis.get(id)!==registration)return null;
+      const entry=this.packages.get(id);
+      if(entry){
+        const name=childPath(entry.root,file);
+        if(!entry.fiber||!name||!Object.hasOwn(entry.record.manifest.files,name))return null;
+      }
       return {id,file,isHtml:extname(file).toLowerCase()==='.html'};
     }catch(error){
       if(['ENOENT','ENOTDIR','ELOOP','EACCES','EPERM'].includes(error.code))return null;
@@ -172,7 +245,13 @@ export class PluginHost{
   async sync(){
     const files=new Map(),reloaded=[],removed=[],failed=[];
     let entries=[];try{entries=await readdir(this.dir,{withFileTypes:true});}catch(error){if(error.code!=='ENOENT')throw error;}
-    for(const entry of entries.sort((a,b)=>a.name<b.name?-1:1))if(entry.isFile()&&entry.name.endsWith('.mjs')){const file=join(this.dir,entry.name);files.set(file,(await stat(file)).mtimeMs);}
+    const managed=this.workshop?.managed;
+    for(const entry of entries.sort((a,b)=>a.name<b.name?-1:1)){
+      if(!entry.isFile()||!entry.name.endsWith('.mjs'))continue;
+      if(managed&&!CORE_IDS.has(basename(entry.name,'.mjs')))continue;
+      const file=join(this.dir,entry.name);
+      files.set(file,(await stat(file)).mtimeMs);
+    }
     this.officialIds=new Set([...files.keys()].map(file=>basename(file,'.mjs')));
     for(const[file,loaded]of this.loaded)if(!files.has(file)){await loaded.fiber?.dispose();this.loaded.delete(file);removed.push(loaded.name);if(loaded.module.meta?.optional===true)this.uiVersion++;}
     for(const[file,mtime]of files){
@@ -186,7 +265,7 @@ export class PluginHost{
     const optional=module.meta?.optional===true;
     const name=module.name||basename(file,'.mjs');
     if(optional&&!UI_ID.test(name))throw Error('官方插件标识无效');
-    if([...this.loaded].some(([key,entry])=>key!==file&&entry.name===name))throw Error('插件标识重复');
+    if(this.packages.has(name)||[...this.loaded].some(([key,entry])=>key!==file&&entry.name===name))throw Error('插件标识重复');
     this.officialIds.add(name);
     const displaced=this.users.entries.get(name);
     if(displaced){
@@ -214,43 +293,167 @@ export class PluginHost{
       throw error;
     }
   }
+  mutatePackages(action){
+    if(this.closing)return Promise.reject(pluginError('星港正在关闭',503));
+    const run=this.queue.then(async()=>{
+      const version=this.uiVersion;
+      try{return await action();}
+      finally{if(version!==this.uiVersion)this.onUiChange?.(this.listUi());}
+    });
+    this.queue=run.catch(()=>{});
+    return run;
+  }
+  async verifyPackage(entry){
+    if(!this.workshop?.verifyPlugin)return;
+    try{entry.record=await this.workshop.verifyPlugin(entry.record);}
+    catch(error){
+      if(this.packages.get(entry.name)===entry&&!entry.fiber)this.packages.delete(entry.name);
+      throw error;
+    }
+  }
+  async packageModule(entry){
+    await this.verifyPackage(entry);
+    const module=await importPackage(entry.record,entry.root,entry.file);
+    if(module.name!==entry.name||typeof module.apply!=='function'){
+      throw pluginError('工坊插件须导出与包标识一致的 name 和 apply(ctx)',422);
+    }
+    if(entry.record.source==='official'&&module.meta?.optional!==true){
+      throw pluginError('工坊官方插件须声明为可选插件',422);
+    }
+    return module;
+  }
+  async startPackage(entry,verified=false){
+    if(entry.retired)throw pluginError(entry.retired,409);
+    if(entry.module&&!verified)await this.verifyPackage(entry);
+    entry.module??=await this.packageModule(entry);
+    return entry.record.source==='official'?this.start(entry.module):this.startUser(entry.name,entry.module);
+  }
+  async stopPackage(entry){
+    if(!entry?.fiber)return;
+    await this.#beforeDisable.get(entry.name)?.();
+    await entry.fiber.dispose();
+    entry.fiber=null;
+  }
+  async restorePackage(entry,error){
+    try{entry.fiber=await this.startPackage(entry);}
+    catch(restoreError){
+      entry.error=restoreError.message;
+      throw Error(error.message+'；恢复旧版本失败：'+restoreError.message,{cause:error});
+    }
+  }
+  // The manager commits package files and its registry. The host only swaps the live Cordis fiber.
+  applyPackage(record){
+    return this.mutatePackages(async()=>{
+      const {id,dir,manifest,source}=record;
+      const official=source==='official';
+      const old=this.packages.get(id);
+      if(typeof id!=='string'||!UI_ID.test(id)||!['official','community'].includes(source)||
+         manifest?.id!==id||manifest.type!=='plugin'||typeof manifest.entry!=='string'||!manifest.entry.endsWith('.mjs')||
+         typeof dir!=='string'||!isAbsolute(dir)||!manifest.files||!Object.hasOwn(manifest.files,manifest.entry)){
+        throw pluginError('工坊插件记录无效',422);
+      }
+      if(OFFICIAL_PACKAGES.has(id)!==official||CORE_IDS.has(id)||RESERVED_IDS.has(id)||this.officialIds?.has(id)||
+         this.users.entries.has(id)||old&&old.record.source!==source){
+        throw pluginError('工坊插件标识已被占用',409);
+      }
+      const root=await realpath(dir),file=await realpath(resolve(root,manifest.entry));
+      if(childPath(root,file)!==manifest.entry||!(await stat(file)).isFile()){
+        throw pluginError('工坊插件入口须为包内文件',422);
+      }
+      // An explicit Workshop install enables the plugin. Saved switches and legacy
+      // migration defaults still take precedence. Window access is granted separately.
+      const entry={name:id,record,root,file,module:null,fiber:null,error:null,defaultEnabled:true};
+      // Keep migrated Cua packages in the registry for update/removal, but never import their code.
+      if(official&&id==='computer-use'&&Object.hasOwn(manifest.files,'src/computer-use/driver.mjs')){
+        await this.verifyPackage(entry);
+        entry.retired=entry.error='旧版电脑操作已停用，请在工坊更新到 MaaFramework 版。';
+      }
+      const enabled=this.enabled(entry);
+      if(!entry.retired&&(enabled||official))entry.module=await this.packageModule(entry);
+      const defaultEnabled=record.migrating===true&&official&&entry.module?entry.module.meta.defaultEnabled!==false:entry.defaultEnabled;
+      const settings=this.settings();
+      const hasSaved=Object.hasOwn(settings,id)&&typeof settings[id]==='boolean';
+      const wasActive=!!old?.fiber;
+      await this.stopPackage(old);
+      try{
+        if(!entry.retired&&(hasSaved?settings[id]:defaultEnabled))entry.fiber=await this.startPackage(entry,true);
+        this.syncToolbarOrder();
+        if(!hasSaved&&defaultEnabled!==entry.defaultEnabled)this.saveEnabled({...settings,[id]:defaultEnabled});
+        this.packages.set(id,entry);
+        this.uiVersion++;
+      }catch(error){
+        await entry.fiber?.dispose();
+        if(wasActive){
+          try{await this.restorePackage(old,error);}
+          finally{this.uiVersion++;}
+        }
+        throw error;
+      }
+    });
+  }
+  removePackage(id){
+    return this.mutatePackages(async()=>{
+      const entry=this.packages.get(id);
+      if(!entry)return;
+      await this.stopPackage(entry);
+      this.packages.delete(id);
+      this.uiVersion++;
+    });
+  }
   settings(){
     const settings=this.store?.setting?.('plugins.enabled',{})??this.enabledOverrides;
     return settings&&typeof settings==='object'&&!Array.isArray(settings)?settings:{};
   }
-  enabled({name,module}){
+  enabled({name,module,retired,defaultEnabled=module?.meta?.defaultEnabled!==false}){
+    if(retired)return false;
     const settings=this.settings();
-    return Object.hasOwn(settings,name)&&typeof settings[name]==='boolean'?settings[name]:module.meta.defaultEnabled!==false;
+    return Object.hasOwn(settings,name)&&typeof settings[name]==='boolean'?settings[name]:defaultEnabled;
+  }
+  saveEnabled(settings){
+    if(this.store?.setSetting)this.store.setSetting('plugins.enabled',settings);
+    else this.enabledOverrides=settings;
   }
   listCatalog(){
     const plugins=[...this.loaded.values()].filter(({module})=>module.meta?.optional===true).map(entry=>{
       const {name,module:{meta},fiber,error}=entry;
       return {id:name,title:meta.title??name,description:meta.description??'',optional:true,
         defaultEnabled:meta.defaultEnabled!==false,enabled:this.enabled(entry),active:!!fiber,error};
-    }).concat(this.users.catalog()).sort((a,b)=>a.id.localeCompare(b.id));
+    }).concat([...this.packages.values()].map(entry=>{
+      const {name,record,fiber,error,defaultEnabled}=entry;
+      const {title,description}=entry.module?.meta??{};
+      return {id:name,title:record.title??title??name,description:record.description??description??'',
+        source:record.source,optional:true,defaultEnabled,enabled:this.enabled(entry),active:!!fiber,error};
+    }),this.users.catalog()).sort((a,b)=>a.id.localeCompare(b.id));
     return {version:this.uiVersion,plugins};
   }
   setEnabled(id,enabled,{confirmed}={}){
     if(this.closing)return Promise.reject(Object.assign(Error('星港正在关闭'),{status:503}));
     const run=this.queue.then(async()=>{
       if(this.users.entries.has(id))return this.changeUserEnabled(id,enabled,confirmed);
-      const entry=[...this.loaded.values()].find(entry=>entry.name===id&&entry.module.meta?.optional===true);
-      if(!entry)throw Object.assign(Error('找不到官方可选插件'),{status:404});
+      const entry=this.packages.get(id)??[...this.loaded.values()].find(entry=>entry.name===id&&entry.module.meta?.optional===true);
+      if(!entry)throw Object.assign(Error('找不到可选插件'),{status:404});
       if(typeof enabled!=='boolean')throw Object.assign(Error('插件启用状态必须为布尔值'),{status:400});
       if(this.enabled(entry)!==enabled||!!entry.fiber!==enabled){
         const settings={...this.settings(),[id]:enabled};
+        const wasActive=!!entry.fiber;
         let started;
         try{
-          if(enabled&&!entry.fiber)started=await this.start(entry.module);
-          if(!enabled)await this.#beforeDisable.get(id)?.();
+          if(enabled&&!entry.fiber)started=await (entry.record?this.startPackage(entry):this.start(entry.module));
+          if(!enabled){
+            if(entry.record)await this.stopPackage(entry);
+            else await this.#beforeDisable.get(id)?.();
+          }
           if(started)this.syncToolbarOrder();
-          if(this.store?.setSetting)this.store.setSetting('plugins.enabled',settings);
-          else this.enabledOverrides=settings;
+          this.saveEnabled(settings);
         }catch(error){
           await started?.dispose();
-          entry.error=error.message;
-          this.uiVersion++;
-          this.onUiChange?.(this.listUi());
+          try{
+            entry.error=error.message;
+            if(entry.record&&wasActive&&!entry.fiber)await this.restorePackage(entry,error);
+          }finally{
+            this.uiVersion++;
+            this.onUiChange?.(this.listUi());
+          }
           throw error;
         }
         if(!enabled){await entry.fiber?.dispose();entry.fiber=null;}
@@ -266,7 +469,7 @@ export class PluginHost{
     return run;
   }
   isOfficialId(id){
-    return ['world','prompt-snippets','music-library','music','music-toolbar','latex','focus-timer','citation-check','edge-bridge','computer-use'].includes(id)
+    return CORE_IDS.has(id)||OFFICIAL_PACKAGES.has(id)||this.packages.has(id)
       ||this.officialIds?.has(id)||[...this.loaded.values()].some(entry=>entry.name===id);
   }
   async syncUsers(result){
@@ -480,9 +683,11 @@ export class PluginHost{
     return this.closing??=(this.queue=this.queue.then(async()=>{
       try{
         for(const loaded of this.loaded.values())await loaded.fiber?.dispose();
+        for(const entry of this.packages.values())await entry.fiber?.dispose();
         for(const entry of this.users.entries.values())await entry.fiber?.dispose();
       }finally{
         this.loaded.clear();
+        this.packages.clear();
         this.users.entries.clear();
         if(this.uis.size){this.uis.clear();this.uiVersion++;}
         if(this.tempDataDir)await rm(this.tempDataDir,{recursive:true,force:true});

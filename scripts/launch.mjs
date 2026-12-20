@@ -96,9 +96,13 @@ if(release){
   mkdirSync(dirname(data),{recursive:true});
   const lock=await acquireRestartLock(dirname(data),{lockName:'.'+basename(data)+'.starport-maintenance.lock'});
   if(!lock)throw Error('Starport startup or maintenance is already in progress. Try again in a moment.');
-  try{await prepare();}finally{await lock();}
-}else await prepare();
-if(!process.argv.includes('--no-open')){
+  // Keep maintenance out until WebView2 acknowledges the window. Otherwise a
+  // quick uninstall can stop the server mid-launch and trigger an Edge fallback
+  // that still holds the profile when the uninstaller tries to purge it.
+  try{await prepare();await openWindow();}finally{await lock();}
+}else {await prepare();await openWindow();}
+async function openWindow(){
+  if(process.argv.includes('--no-open'))return;
   if(process.platform==='win32'){
     let nativeApp;
     try { nativeApp=release?stageInstalledWindowsApp(root):buildWindowsApp(root); }

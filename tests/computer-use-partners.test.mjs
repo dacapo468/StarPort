@@ -110,7 +110,7 @@ test('batch two descriptors keep work modes, approval policy and login status se
     assert.equal(computerApproval('copilot',options,copilot),computerToolPolicy==='off'?'ask':'auto');
   }
   assert.match(computerSupport({provider:'copilot',capability:copilot,version:'1.0.121',options:{permissionMode:uri+'plan'}}).reason,/权限模式/);
-  assert.deepEqual(copilot.acp.serverToolArgs('fixture'),['--available-tools','fixture-computer_inspect','fixture-computer_click','fixture-computer_write_text']);
+  assert.deepEqual(copilot.acp.serverToolArgs('fixture'),['--available-tools','fixture-computer_inspect','fixture-computer_click','fixture-computer_write_text','fixture-computer_scroll','fixture-computer_drag']);
   assert.match(computerSupport({provider:'kimi',version:'0.34.0'}).reason,/子代理能调用电脑工具/);
   assert.match(computerSupport({provider:'kimi',version:'0.34.0',options:{permissionMode:'default'}}).reason,/子代理能调用电脑工具/);
   assert.match(computerCapability('kimi').acp.toolAddress('fixture'),/select_tools.*fixture/);
@@ -132,6 +132,30 @@ test('batch two descriptors keep work modes, approval policy and login status se
     assert.deepEqual(computerSupport({provider:'ollama',version}),{supported:false,reason:'Ollama 在星港中不能修改文件，因此不能操作电脑。'});
   assert.equal(computerSupport({provider:'grok',version:'grok 1.0.92 (b06756fd6256)'}).compatibility,'verified');
   assert.equal(computerSupport({provider:'grok',version:'1.0.92',options:{permissionMode:'auto'}}).supported,false);
+});
+
+test('Maa gestures use only the active MCP identity and controls-only profiles omit drag',()=>{
+  for(const id of ['antigravity','codebuddy','qwen','qoder','qodercn','kimi','copilot','grok','opencode','mcode']){
+    const profile=computerCapability(id).acp;
+    for(const mode of ['image','controls']){
+      const line=profile.toolAddress('fixture',mode);
+      assert.ok(line.includes('computer_scroll'),id);
+      assert.equal(line.includes('computer_drag'),mode==='image',id);
+    }
+  }
+  const server='starport_redacted_0123456789abcdef';
+  for(const name of ['computer_scroll','computer_drag']){
+    const tool='mcp__'+server+'__'+name;
+    const rawInput={snapshot:'secret',x:3,y:4};
+    for(const [provider,event] of [
+      ['claude',{name:tool,rawInput}],['qwen',{_meta:{toolName:tool},rawInput}],
+      ['antigravity',{rawInput:{ServerName:server,ToolName:name,Arguments:rawInput}}],
+      ['codebuddy',{title:'DeferExecuteTool',rawInput:{toolName:tool,params:rawInput}}],
+      ['acp',{title:tool,rawInput}],
+    ])assert.deepEqual(exactComputerToolIdentity(event,provider),{server,name,input:rawInput});
+    assert.deepEqual(exactComputerToolIdentity({title:server+'-'+name},'copilot'),{server,name});
+    assert.equal(exactComputerToolIdentity({name:tool+'_other',rawInput},'claude'),null);
+  }
 });
 
 test('Copilot and Grok permission matches require a native server-qualified tool',()=>{
@@ -176,26 +200,70 @@ test('ACP image transport alone leaves unknown models in controls mode',async()=
   }
 });
 
-test('custom ACP can cache a read-only handshake but stays in behavior review',async t=>{
+const customFixture=fileURLToPath(new URL('./fixtures/custom-acp-computer.mjs',import.meta.url));
+test('custom ACP checks are explicit and cached per runtime and model, and cannot be forged in raw options',async t=>{
   const workspace=await mkdtemp(join(tmpdir(),'starport-custom-cua-'));
   t.after(()=>rm(workspace,{recursive:true,force:true}));
   const log=join(workspace,'methods.log'),provider='acp-fixture';
-  const runtime={command:process.execPath,prefixArgs:[acpFixture],acpArgs:['acp'],env:{
-    STARPORT_COMPUTER_ACP_CASE:'standard-selection',STARPORT_COMPUTER_ACP_COMPAT_LOG:log,
-  }};
+  const runtime={command:process.execPath,prefixArgs:[customFixture,'check',log],acpArgs:[]};
   let runtimeId='original';
   const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=>runtimeId,resolve:()=>runtime},()=>{});
-  const options={permissionMode:'default',model:'fixture-model'};
-  const check=()=>runner.computerAcpOptions(provider,{version:'1.2.4',runtimeId},options);
-  await Promise.all([check(),check()]);
-  await check();
-  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n');
+  const options={permissionMode:'default',model:'demo-model'};
+  const check=(retry=false)=>runner.computerAcpOptions(provider,{version:'build-9',runtimeId},options,null,{retry});
+  assert.equal((await check()).failure.retryable,true);
+  await assert.rejects(readFile(log,'utf8'),{code:'ENOENT'});
+  await Promise.all([check(true),check(true)]);
+  const checked=(await check()).options;
+  const valid=raw=>runner.computerRuntimeSupport(provider,{version:'build-9',runtimeId},raw).supported;
+  assert.equal(valid(checked),true);
+  assert.equal(valid(JSON.parse(JSON.stringify(checked))),false);
+  const {imageCheckId}=runner.computerRuntimeSupport(provider,{runtimeId},checked);
+  assert.ok(imageCheckId);
+  const methods='initialize\nsession/new\nsession/close\nsession/delete\n';
+  assert.equal(await readFile(log,'utf8'),methods);
   runtimeId='updated';
-  await check();
-  options.model='alternate-fixture-model';
-  await check();
-  assert.equal(await readFile(log,'utf8'),'initialize\nsession/new\n'.repeat(3));
+  assert.equal(valid(checked),false);
+  assert.equal((await check()).failure.retryable,true);
+  assert.equal((await runner.computerAcpOptions(provider,{runtimeId},options,null,{retry:true,imageCheckId})).failure.supported,false);
+  await check(true);
+  options.model='alternate';
+  assert.equal((await check()).failure.retryable,true);
+  assert.equal(valid((await check(true)).options),true);
+  assert.equal(await readFile(log,'utf8'),methods.repeat(2)+methods.replace('session/close','session/set_config_option\nsession/close'));
   assert.equal(runner.computerRuntimeSupport(provider,{version:'1.2.4',runtimeId},options).supported,false);
+});
+
+test('custom ACP denies missing identity, read-only policy, unconfirmed switches and unsupported protocol',async()=>{
+  const provider='acp-demo';
+  for(const [scenario,reason] of [['unknown-model',/当前模型/],['plan',/询问模式/],['readonly',/询问模式/],
+    ['missing-mode',/询问模式/],['no-write',/询问模式/],['sandbox-on',/询问模式/],['child-on-open',/子任务/],
+    ['switch-failed',/当前模型/],['foreign-config',/未确认所选/],['readonly-config',/未确认所选/],
+    ['v2',/ACP v1/],['login',/未登录/]]){
+    const runtime={command:process.execPath,prefixArgs:[customFixture,scenario],acpArgs:[]};
+    const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=>scenario,resolve:()=>runtime},()=>{});
+    const options=scenario==='switch-failed'||scenario.endsWith('-config')?{model:'alternate'}:{};
+    const result=await runner.computerAcpOptions(provider,{runtimeId:scenario},options,null,{retry:true});
+    assert.match(result.failure.reason,reason,scenario);
+    await runner.close();
+  }
+});
+
+test('custom ACP vision check requires a fresh local request and rejects child output even when the digits match',async t=>{
+  const provider='acp-demo',probe={runtimeId:'image-child'};
+  const runtime={command:process.execPath,prefixArgs:[customFixture,probe.runtimeId],acpArgs:[]};
+  const runner=new Runner({setting:(_key,fallback)=>fallback},{identity:()=>probe.runtimeId,resolve:()=>runtime},()=>{});
+  t.after(()=>runner.close());
+  const check=imageCheckId=>runner.computerAcpOptions(provider,probe,{},null,{retry:true,imageCheckId});
+  const {options}=await check();
+  const support=()=>runner.computerRuntimeSupport(provider,probe,options);
+  const {imageCheckId}=support();
+  assert.ok(imageCheckId);
+  assert.match((await check('not-a-check')).failure.reason,/检测状态已变更/);
+  assert.equal(support().imageCheckId,imageCheckId);
+  const [first,duplicate]=await Promise.all([check(imageCheckId),check(imageCheckId)]);
+  assert.match(first.failure.reason,/子任务/);
+  assert.match(duplicate.failure.reason,/检测状态已变更/);
+  assert.equal(support().supported,false);
 });
 
 test('Copilot resolves an empty tool policy in the selected native work mode',async t=>{

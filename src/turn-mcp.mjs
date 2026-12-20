@@ -52,7 +52,7 @@ export async function openTurnMcp(id,spec,signal){
       await spec.ready?.();
       lifetime.signal.throwIfAborted();
     }catch(error){close('revoke');throw error;}
-    return {name,computer:spec.computer,observation:spec.observation,instructions:spec.instructions,tools:spec.tools,
+    return {name,computer:spec.computer,signal:lifetime.signal,observation:spec.observation,instructions:spec.instructions,tools:spec.tools,
       confirmIdentity:spec.confirmIdentity,suspendIdentity:spec.suspendIdentity,close,
       call(tool,args,guard){return spec.call(tool,args,AbortSignal.any([lifetime.signal,guard]));}};
   }

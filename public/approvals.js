@@ -25,11 +25,17 @@
       }
       card.append(field);fields.push({q,choices,free});
     }else{
-      if(params.toolName)card.append(el('strong',{class:'approval-tool',text:params.toolName}));
+      if(params.toolName)card.append(el('strong',{class:'approval-tool',text:request.method==='computer/gateway'?t(params.toolName):params.toolName}));
       if(params.application)card.append(el('p',{class:'approval-path',text:params.application}));
+      if(params.compatibility==='host')card.append(el('p',{text:t('自定义 ACP · 仅批准这一步')}));
       if(params.compatibility==='compatible')card.append(el('p',{text:t('兼容模式')}));
       if(params.summary?.characters!=null)card.append(el('p',{text:t('写入字符数：{count}',{count:params.summary.characters})}));
-      if(params.summary?.x!=null&&params.summary?.y!=null)
+      if(params.summary?.steps!=null){
+        card.append(el('p',{text:t(params.summary.steps>0?'向上滚动 {count} 格':'向下滚动 {count} 格',{count:Math.abs(params.summary.steps)})}));
+        if(params.summary.x!=null)card.append(el('p',{text:t('滚动位置 ({x}, {y})',params.summary)}));
+      }else if(params.summary?.toX!=null&&params.summary?.toY!=null)
+        card.append(el('p',{text:t('从 ({x}, {y}) 拖到 ({toX}, {toY})，用时 {durationMs} 毫秒',params.summary)}));
+      else if(params.summary?.x!=null&&params.summary?.y!=null)
         card.append(el('p',{text:t('点击坐标：{x}, {y}',params.summary)}));
       // Control name and write preview come from a local-only route and are never part of the event.
       if(params.localDetail&&typeof detail==='function'){

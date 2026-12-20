@@ -1,14 +1,100 @@
-# User plugins
+# Workshop and plugins
 
 English · [简体中文](zh-CN/plugins.md)
 
-On the computer running StarPort, open **Settings → Plugins** and choose **Import plugin**. Select a UTF-8 `.mjs` file up to 1 MiB and confirm the import. StarPort saves the module in `user-plugins` under its data directory and leaves it disabled. Enable the plugin in the list and confirm code execution the first time. Use **Open plugin folder** to find the installed file.
+## Browse, install, and update
+
+Open **Workshop** in the sidebar to browse all categories. To see just plugins, choose **Plugins → Browse plugins in Workshop**. Combine search with source and type filters. The source filter offers **Official**, **Community**, **Installed**, and **Updates available**. Types include plugins, collaboration workflows, companion packs, player packs, portraits, and Small Planet art. Select an item's name to see its details, version, and **Discussion** link. Choose **Install**, **Download**, or **Update** on the item.
+
+StarPort 0.4.0 includes five signed plugin archives for offline installation. Select **Install** to add Citation Check, Focus Timer, Microsoft Edge and Video Captions, LaTeX Editor, or Computer Use. The workbench, Little Planet, saved prompts, and music player remain core features. **Computer Use** is enabled when first installed from Workshop. Download the driver and authorize a window before using it. If you switch off the plugin, reinstalling it preserves that choice.
+
+After installing **LaTeX Editor**, select the TeX icon in the chat toolbar. This also works in a new chat. If the chat has no working folder, choose one and then select your main `.tex` file. Canceling folder selection keeps your draft without creating a conversation.
+
+When the online catalog is unavailable, you can browse a cached catalog or the one included with the app. Online downloads use GitHub by default and require no account. If a separate mirror is configured, **Auto** reuses a working source and falls back to the other source on failure. Choose **Refresh catalog** to check for new listings.
+
+### Computer Use with MaaFramework
+
+On Windows x64, enable **Computer Use** and select **+ → Computer Use → Download driver** in a local chat. StarPort fetches the runtime separately from the [official MaaFramework 6.0.0 release](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0) (about 85 MB) and verifies the archive and DLL hashes. The old Cua driver stays on disk and is no longer started. Review the companion, model and permissions before selecting a window. **Emergency stop** interrupts work and revokes access. It cannot undo messages already sent.
+
+- Other windows may fully cover the target. For a minimized window, StarPort tries to restore it briefly with zero opacity, click-through and no activation, then minimizes it again. The app may receive restore and resize events. Per-pixel layered windows, elevated apps, some games and GPU-rendered views may be unsupported.
+- Click controls, write up to 1,800 UTF-16 units into supported empty native Edit or RichEdit controls with readback, or scroll a control by 1 to 10 wheel steps. Positive values scroll up and negative values scroll down. StarPort sends wheel messages directly to the control and uses native edit insertion for long text without using the clipboard.
+- When the model can see a valid screenshot, it can also click or scroll at a point and drag with the left button within the same native control for 100 to 1,200 ms. Inspect again after each operation. Apps may ignore messages. In our WPF test window, buttons, lists and sliders received mouse messages without changing state. Editors accessible only through UI Automation are read-only here because writing can bring the window to the foreground. StarPort never retries with the physical mouse.
+
+To use a trusted compatible build, set `STARPORT_MAA_DIR` before launching StarPort. Use an absolute path to the directory containing `MaaFramework.dll`, `MaaWin32ControlUnit.dll` and their dependencies (Windows x64, compatible 6.x ABI). Custom builds run native code and do not need to match the official hashes. Driver cleanup leaves that directory intact. The model provider may receive window contents. See [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+### Operating a window with DeepSeek Harness
+
+On Windows x64, install and enable **Computer Use** in StarPort. Choose a DeepSeek provider and model, then select **+ → Computer Use** in a local chat and authorize one window. StarPort loads the tools into the DSH process for that turn. No separate DSH installation step or configuration change is needed.
+
+StarPort checks the installed program's capabilities again after DSH updates. If it cannot verify the main agent, model, or permissions, computer use pauses and ordinary chat stays available. Read-only mode disables computer use. The default workspace-write mode asks before each click, write, scroll and drag. Full access executes these actions directly. Text entry requires a supported blank field.
+
+Image-capable models can receive window screenshots. Controls-only mode sends control information without a screenshot. **Emergency stop** stops the operation and revokes access. After revocation, StarPort continues from the redacted chat history. DSH may retain screenshots and tool arguments in its own history.
+
+### Trust and permissions
+
+- StarPort verifies the catalog signature, the official package entry signature, and the download's SHA-256 checksum. It also checks the package manifest and its files. A failed check blocks installation.
+- Only manually reviewed community code plugins appear in Workshop. Each installation or update displays **This plugin runs with the full permissions of your local account** and asks you to confirm the current version and checksum. A changed listing requires fresh confirmation. Code runs in the StarPort server process. It can access files, conversations, and credentials available to the local account, make network requests, or start processes. Review and signing cannot limit code permissions. StarPort currently has no plugin code sandbox.
+- Data packs import only the data allowed for their type. See [Data pack formats](#data-pack-formats) for the boundaries of collaboration workflows, companion packs, player packs, and portraits.
+
+### Toggles, uninstalling, and on-demand downloads
+
+Use **Plugins** in the sidebar or **Settings → Plugins** to toggle installed plugins and import local ones. Disabling a plugin stops it and keeps its installed files. Choose **Uninstall** here or in Workshop details to remove a package while keeping local settings and user data. Uninstalling a collaboration workflow or companion pack deactivates its contents and keeps existing references and edits for reinstallation. If an update fails, StarPort attempts to keep the previous version.
+
+When upgrading in place from Windows releases 0.3.0 through 0.3.5, setup verifies and copies existing official plugins and artwork locally. It preserves toggles, activations and current portraits. Missing or changed required code or images stop setup before replacement. Back up any custom files, repair the installation using its original release, then upgrade again. Selecting the data removal option during uninstall deletes local settings and installed packages.
+
+To reuse verified files, set the source to **Auto** and use the [separate offline download directory](install.md#windows-x64). Refresh checks online catalogs for updates before falling back to the local directory.
+
+This release includes the original transparent PNGs for its ten default portraits and thumbnails for all 35 portraits. Open an alternate portrait for a temporary high-resolution preview, then choose **Download & set**. In companion settings, the selected portrait downloads when you save. Choose **Remove local files** to free space. Removing the active portrait restores this release’s default. Mobile and remote clients can view thumbnails and downloaded portraits. Little Planet includes scene and character art. Companions move in after their first successful conversation.
+
+## Package and submit a listing
+
+Work from a StarPort source checkout that includes the Workshop packer. Use Node.js 24 or newer with the project dependencies installed. Put the following `workshop-package.json` and the `reply-style.mjs` from [Write a plugin](#write-a-plugin) in `reply-style/`. This is a local example.
+
+```json
+{
+  "id": "reply-style",
+  "version": "1.0.0",
+  "type": "plugin",
+  "engine": ">=0.4.0 <0.5.0",
+  "entry": "reply-style.mjs",
+  "capabilities": [],
+  "dependencies": {},
+  "files": ["reply-style.mjs"]
+}
+```
+
+```sh
+npm run workshop:pack -- ./reply-style ./reply-style-1.0.0.zip
+```
+
+Use 1–41 lowercase letters, digits, and hyphens for `id`, starting with a letter or digit. Avoid core and official package IDs. Use a semantic `version` and a compatible StarPort version range for `engine`. List each relative file path, including the entry and the assets it uses. A code entry must be an `.mjs` module that exports a `name` matching the package ID and an `apply(ctx)` function. The packer writes the ZIP with `starport.json` and prints listing fields, including the byte count and the ZIP and manifest SHA-256 checksums. The output ZIP must be a new file. Bump the package version when changing its files.
+
+1. Create a GitHub Release in your own repository and attach the ZIP as a release asset. Provide reviewable source, the StarPort version you tested, and a description of any files the code reads or writes, services it contacts, and data it sends.
+2. Start with the JSON printed by the packer. Add `title`, `titleEn`, `description`, `descriptionEn`, `author`, `license`, `url`, and `discussion`. Use plain text for titles, descriptions, and credits. Use the versioned ZIP release download URL and a public GitHub Discussions topic or category URL.
+3. Open a pull request to the Workshop index repository [dacapo468/StarPort-Workshop](https://github.com/dacapo468/StarPort-Workshop) with only the `community/<id>.json` metadata file. The maintainers handle validation, review, and signing. Official portraits and Little Planet art are distributed separately through [dacapo468/StarPort-Art](https://github.com/dacapo468/StarPort-Art), with the original license and credits preserved in each pack.
+
+### Data pack formats
+
+You can submit the following four kinds of community data pack. Data packs carry no executable code and grant no tool permissions. Share only public text and images. Before publishing, remove local paths, accounts, credentials, conversation history, private memories, and personal information or metadata in images.
+
+| Type | Allowed content |
+| --- | --- |
+| Collaboration workflow `workflow` | A JSON template in the `starport-collaboration` format with seats, prompts, links, and execution policy. Seats can suggest only read-only access. Users choose companions and gears locally. |
+| Companion pack `companion` | A `starport-workshop-companions` v1 JSON entry with names, personas, roles, and optional avatars and portraits. StarPort assigns local IDs, and users choose model gears. |
+| Player pack `player` | A `starport-workshop-player` v1 JSON entry with an appearance name and idle and seated images, plus an optional avatar. It adds a Little Planet player appearance. |
+| Portrait `portrait` | One static PNG or WebP with optional license and credit text. Set `target.companion` to the intended companion, such as `default_chatgpt`. Community entries cannot set official defaults or official file names. |
+
+For the first three types, put the entry JSON and necessary static PNG or WebP images at the ZIP root. Reference each image from the entry. Set `capabilities: []` and `dependencies: {}` and omit `target`. Little Planet scene artwork (`world`) is official only.
+
+## Import a single `.mjs` plugin
+
+On the computer running StarPort, open **Settings → Plugins → Manage plugins** and choose **Import plugin**. Select a UTF-8 `.mjs` file up to 1 MiB and confirm the import. StarPort saves the module in `user-plugins` under its data directory and leaves it disabled. Enable the plugin in the list and confirm code execution the first time. Use **Open plugin folder** to find the installed file.
 
 Import copies only the selected module. Supply any dependencies or static assets it needs separately. The plugin folder belongs to the [StarPort data directory](install.md), outside the application files. You can also place an `.mjs` file there manually and reload to discover it.
 
 **Enable only code you trust and have reviewed, including its imports.** A plugin runs in the StarPort server process with the local account's permissions. It can read or change accessible files, conversations and credentials, make network requests, and start processes. It can send local data elsewhere. Browser modules served by plugins run in the StarPort page and can access its data and APIs. Plugin API restrictions limit registrations only. StarPort provides no sandbox for plugin code.
 
-## Write a plugin
+### Write a plugin
 
 Save this file as `reply-style.mjs`. After import and activation, a new conversation turn that uses StarPort's prompt extensions will include the reply style guidance.
 
@@ -42,13 +128,13 @@ The available slots are `chat-toolbar`, `latex-toolbar`, `world-toolbar`, `compo
 
 Register routes, UI, and prompt callbacks with `ctx.effect(() => registration())` so StarPort calls the returned cleanup function when the plugin stops. Use the same pattern for your own timers, listeners, and resources.
 
-## Reload and uninstall
+### Reload and uninstall
 
-Edit the installed `.mjs` file and reload through **Settings → Plugins**. Reloading an enabled plugin executes its updated code. Edit and reload only files you trust. Check the plugin list for errors and the browser developer console for UI errors. The server reloads the entry module in place and attempts to keep the previous version running if the new version fails. Restart StarPort after changing modules imported by the entry file because Node caches them.
+Edit the installed `.mjs` file and choose **Reload plugins** under **Settings → Plugins → Manage plugins**. Reloading an enabled plugin executes its updated code. Edit and reload only files you trust. Check the plugin list for errors and the browser developer console for UI errors. The server reloads the entry module in place and attempts to keep the previous version running if the new version fails. Restart StarPort after changing modules imported by the entry file because Node caches them.
 
 Disable a plugin to stop it while keeping its code available. Uninstall it to remove its module while retaining its data directory. You can reimport a saved copy with the same ID and enable it again. Disabling or uninstalling a plugin runs registered cleanup and leaves any other changes already made by its code in place.
 
-## Share a plugin
+### Share a single-file plugin
 
 Add the [`starport-plugin`](https://github.com/topics/starport-plugin) topic to your plugin’s GitHub repository. Then post in [Plugin Showcase · 插件分享](https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享) on GitHub Discussions. Tell people what the plugin does and include the following details.
 

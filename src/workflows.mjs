@@ -314,8 +314,8 @@ export class Workflows {
 
   // --- records ---
   decode(row){return row?{id:row.id,...JSON.parse(row.data),created:row.created,updated:row.updated}:null;}
-  companions(){return this.db.prepare('SELECT * FROM companions ORDER BY created,rowid').all().map(row=>this.companionView(row));}
-  companion(id){return typeof id==='string'?this.companionView(this.db.prepare('SELECT * FROM companions WHERE id=?').get(id)):null;}
+  companions(){return this.db.prepare("SELECT * FROM companions WHERE id NOT IN (SELECT record_id FROM workshop_data_inactive WHERE type='companion') ORDER BY created,rowid").all().map(row=>this.companionView(row));}
+  companion(id,{includeInactive=false}={}){return typeof id==='string'?this.companionView(this.db.prepare("SELECT * FROM companions WHERE id=? AND (? OR id NOT IN (SELECT record_id FROM workshop_data_inactive WHERE type='companion'))").get(id,Number(includeInactive))):null;}
   // Who an @-request step belongs to: a companion, or the conversation's own model.
   participant(id){return id===MAIN.id?MAIN:this.companion(id);}
   // The tool's global permission is the shared default for every companion that does
@@ -501,14 +501,15 @@ export class Workflows {
   }
   setPersonalPresence(id,present){
     if(!this.companion(id))throw fail('伙伴不存在',404);
-    const members=this.personalRoster();
+    const saved=this.store.setting('workbench.personalRoster',[]);
+    const members=Array.isArray(saved)?saved:[];
     if(present&&!members.includes(id))members.push(id);
     if(!present&&members.includes(id))members.splice(members.indexOf(id),1);
     this.store.setSetting('workbench.personalRoster',members);
     const welcomed=this.store.setting('workbench.welcomedCompanions',[]);
     if(!welcomed.includes(id))this.store.setSetting('workbench.welcomedCompanions',[...welcomed,id]);
     this.broadcast('workbench');
-    return {members};
+    return {members:this.personalRoster()};
   }
   movePersonalMember(id,before){
     if(before!==null&&typeof before!=='string')throw fail('目标位置无效');
@@ -2386,5 +2387,5 @@ export class Workflows {
   }
 
   migrate(raw={},workbench=false){return migrateBrowserData(this,raw,workbench);}
-  handle(method,path,read,chatId){return handleWorkflowRoutes(this,method,path,read,chatId);}
+  handle(method,path,read,chatId,local){return handleWorkflowRoutes(this,method,path,read,chatId,local);}
 }

@@ -1147,7 +1147,7 @@ function renderFolderPanel(pop, view, picking = false, tab = 'folders') {
   if (picking) pop.querySelector('.wf-row:not(.is-primary) .wf-main')?.focus();
 }
 
-async function openChatFoldersManager({ chat = null, anchor = null } = {}) {
+async function openChatFoldersManager({ chat = null, anchor = null, choosePrimary = '' } = {}) {
   const pop = ensureMountedFoldersPopover();
   const targetChat = chat || state.chat || null;
   const modeKey = 'chat:' + (targetChat ? targetChat.id : 'draft');
@@ -1205,6 +1205,20 @@ async function openChatFoldersManager({ chat = null, anchor = null } = {}) {
       apply({ workspace: primary, workspaces: next, follow_project: false });
     }
   };
+
+  // A workspace-based tool can ask for its first folder directly. Use the
+  // same busy checks and persistence as the folder manager, including drafts.
+  if (choosePrimary) {
+    if (busy()) throw new Error(busy());
+    return new Promise(resolve => {
+      openFolderPicker(folders[0] || '', async path => {
+        if (viewRevision !== openingRevision || state.chat?.id !== targetChat?.id) {
+          throw new Error(t('对话已切换，草稿已保留。'));
+        }
+        await persist(dedupFolderList([path, ...folders]), path);
+      }, choosePrimary, { modal: true, onClose: resolve });
+    });
+  }
 
   renderFolderPanel(pop, {
     heading: t('工作文件夹'),

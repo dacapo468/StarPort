@@ -29,8 +29,10 @@ const codexMode=options=>{
   catch{return 'invalid';}
 };
 const antigravityMode=options=>options.mode==='auto'&&options.sandbox===false?'default':options.mode;
+const toolList=(mode,prefix='')=>[...computerNames].filter(name=>mode!=='controls'||name!=='computer_drag')
+  .map(name=>prefix+name).join('、');
 const acpDefaults={
-  toolAddress:name=>`本轮电脑工具位于 MCP 服务器 ${name}，工具名前缀为 mcp__${name}__。先用 computer_inspect 查看窗口，再以控件 token 调用 computer_click 或 computer_write_text。\n\n`,
+  toolAddress:(name,mode)=>`本轮电脑工具位于 MCP 服务器 ${name}，工具名前缀为 mcp__${name}__。先用 computer_inspect 查看窗口。本轮工具有 ${toolList(mode)}。\n\n`,
 };
 function acpProfile({acp,...profile}){
   return {path:'acp',transport:'headers',permissionMode,...profile,acp:{...acpDefaults,...acp}};
@@ -51,17 +53,33 @@ const qoderProfile={
     permissionAliases:{yolo:['yolo','bypassPermissions','bypass_permissions']},
     childMetadataNamespace:'qoder',
     exactIdentity:event=>exactComputerToolIdentity(event,'qoder'),
-    toolAddress:name=>`本轮电脑操作工具位于 MCP 服务器 ${name}。先使用 mcp_get 查找该服务器的 computer_inspect，再用 mcp_call 调用。点击和写入工具也在该服务器内。\n\n`,
+    toolAddress:(name,mode)=>`本轮电脑操作工具位于 MCP 服务器 ${name}。先使用 mcp_get 查找该服务器的 computer_inspect，再用 mcp_call 调用。本轮可用工具有 ${toolList(mode)}。\n\n`,
   },
 };
 const acpModeUri='https://agentclientprotocol.com/protocol/session-modes#';
-const customAcpProfile=standardAcp({label:'自定义 ACP',cli:'自定义 ACP',ask:['default'],
-  inspectPending:true,acp:{optionalAgentVersion:true,permissionAliases:{default:['default','ask','agent','build',acpModeUri+'agent']}}});
+const customEditModes=['acceptEdits','accept_edits','auto-edit','accept-edits'];
+// A custom process never receives a live desktop MCP server. It proposes one
+// action at a time to the host using its primary ACP session.
+const customAcpProfile=standardAcp({label:'自定义 ACP',cli:'自定义 ACP',ask:['default','acceptEdits'],readOnlyModes:['plan'],
+  permissionMode:options=>options.permissionMode||(customEditModes.includes(options.computerNativeMode)?'acceptEdits':'default'),
+  transport:'direct',approveInspect:true,acp:{hostActions:true,permissionAliases:{
+    default:['default','ask','agent','build',acpModeUri+'agent','normal','standard','interactive','code'],
+    acceptEdits:customEditModes,
+  }}});
 const transportProfiles=new Map([
   // Codex plan mode plans first and then works, so it stays available; the read-only sandbox does not.
   ['codex',{path:'app-server',transport:'process-env',label:'ChatGPT',goal:options=>options.mode==='goal',
     nativeVersionCheck:true,modes:['ask','auto-review','full-access'],readOnlyModes:['read-only'],permissionMode:codexMode,
     autoApprove:modeIn('full-access','auto-review')}],
+  // DSH runs a scoped SDK extension. Its protocol and live identity are checked
+  // instead of comparing the CLI/desktop build number with a release list.
+  ['deepseek',{path:'dsh',transport:'direct',label:'DeepSeek',cli:'DeepSeek Harness',
+    compactName:true,omitContextTools:true,permissionMode:options=>options.computerNativeMode,
+    bindingPolicy:options=>JSON.stringify([options.provider,options.computerSandbox,options.computerToolPolicy]),
+    // "never" alone rejects escalation. Only explicit full access or the
+    // native Auto reviewer is an automatic mode for the authorized window.
+    autoApprove:options=>options.computerSandbox==='danger-full-access'&&
+      (options.computerNativeMode==='auto'||options.computerNativeMode==='danger-full-access'&&options.computerToolPolicy==='never')}],
   ['claude',{path:'sdk',transport:'headers',label:'Claude',cli:'Claude Code',verifiedVersions:['2.1.337'],
     catalog:true,modes:['default','acceptEdits','auto','bypassPermissions'],readOnlyModes:['plan'],permissionMode,
     autoApprove:modeIn('auto','bypassPermissions')}],
@@ -73,7 +91,7 @@ const transportProfiles=new Map([
     selectModel:antigravityModelSelection,
     acp:{
       createAgent:createComputerAgent,artifactIdentity:antigravityArtifactIdentity,
-      toolAddress:name=>`本轮电脑操作的 MCP 服务器名为 ${name}。用 call_mcp_tool 调用这个服务器。computer_inspect 的 Arguments 是空对象。computer_write_text 的 Arguments 只填 token 和 text。computer_click 支持仅传 token，或同时传 snapshot、x、y。\n\n`,
+      toolAddress:(name,mode)=>`本轮电脑操作的 MCP 服务器名为 ${name}。用 call_mcp_tool 调用这个服务器。computer_inspect 的 Arguments 是空对象。computer_write_text 的 Arguments 只填 token 和 text。点击控件时只传 token。本轮工具有 ${toolList(mode)}。\n\n`,
       exactIdentity:event=>exactComputerToolIdentity(event,'antigravity'),
       childMetadataNamespace:'antigravity',
       permissionAliases:{auto:['auto','default'],'accept-edits':['accept-edits','acceptEdits','auto_edit','accept_edits']},
@@ -88,7 +106,7 @@ const transportProfiles=new Map([
       exactIdentity:event=>exactComputerToolIdentity(event,'codebuddy'),
       childMetadataKey:'codebuddy.ai/parentToolCallId',deferredTools:true,startsWithConfig:true,contextViaLaunch:true,
       optionalAgentVersion:true,isolationEvidence:{capabilities:{multitaskSupport:false},config:{multitask:[false,'false','False']}},
-      toolAddress:name=>`本轮电脑操作工具使用 mcp__${name}__ 前缀。请通过 ToolSearch 加载该前缀的 computer_inspect、computer_click 或 computer_write_text；历史中的名称和控件 token 在本轮已经失效。\n\n`,
+      toolAddress:(name,mode)=>`本轮电脑操作工具使用 mcp__${name}__ 前缀。请通过 ToolSearch 加载该前缀的 ${toolList(mode)}。历史中的名称和控件 token 在本轮已经失效。\n\n`,
     }})],
   ['qwen',standardAcp({
     label:'千问',cli:'Qwen Code',pendingVersions:['0.29.1'],pendingReason:untested('Qwen Code'),
@@ -111,7 +129,7 @@ const transportProfiles=new Map([
       launchEnv:{GROK_WORKFLOWS:'0'},
       requestingSessionKey:'x.ai/requestingSessionId',
       exactIdentity:event=>exactComputerToolIdentity(event,'grok'),
-      toolAddress:name=>`本轮电脑工具使用 ${name}__computer_inspect、${name}__computer_click 和 ${name}__computer_write_text。\n\n`,
+      toolAddress:(name,mode)=>`本轮电脑工具使用 ${toolList(mode,name+'__')}。\n\n`,
     },
   })],
   ['opencode',standardAcp({
@@ -124,7 +142,7 @@ const transportProfiles=new Map([
       permissionAliases:{default:['build'],build:['build'],plan:['plan']},
       childMetadataNamespace:'opencode',
       launchEnv:{OPENCODE_CONFIG_CONTENT:JSON.stringify({permissions:[{action:'subagent',resource:'*',effect:'deny'}]})},
-      toolAddress:name=>`本轮电脑操作的 MCP 服务器是 ${name}，使用该服务器中的 computer_inspect、computer_click 和 computer_write_text。在 Code Mode 中通过该服务器命名空间下的 execute 调用。\n\n`,
+      toolAddress:(name,mode)=>`本轮电脑操作的 MCP 服务器是 ${name}，使用该服务器中的 ${toolList(mode)}。在 Code Mode 中通过该服务器命名空间下的 execute 调用。\n\n`,
     },
   })],
   ['copilot',standardAcp({label:'Copilot',cli:'Copilot CLI',pendingVersions:['1.0.121'],pendingReason:untested('Copilot CLI'),visionModels:['auto'],
@@ -136,14 +154,14 @@ const transportProfiles=new Map([
       launchArgs:['--no-experimental','--disable-builtin-mcps','--excluded-tools','search_code_subagent'],
       serverToolArgs:name=>['--available-tools',...[...computerNames].map(tool=>`${name}-${tool}`)],
       exactIdentity:event=>exactComputerToolIdentity(event,'copilot'),permissionFromCallEvent:true,
-      toolAddress:name=>`本轮工具位于 MCP 服务器 ${name}。使用 ${name}-computer_inspect、${name}-computer_click 和 ${name}-computer_write_text。\n\n`,
+      toolAddress:(name,mode)=>`本轮工具位于 MCP 服务器 ${name}。使用 ${toolList(mode,name+'-')}。\n\n`,
       childMetadataNamespace:'github.com/copilot'},
   })],
   // Tested on 0.34.0: its Agent sub-agent reaches the turn's MCP tools, the permission request carries no
   // child identity, and ACP offers no way to disable the tool. Closed until that changes.
   ['kimi',standardAcp({label:'Kimi',cli:'Kimi Code CLI',pendingVersions:['0.34.0'],ask:['default'],readOnlyModes:['plan'],
     unsupportedReason:'Kimi Code CLI 的子代理能调用电脑工具，且无法在 ACP 中关闭或区分，暂不开放电脑操作。',
-    loginCommand:'kimi acp --login',acp:{toolAddress:name=>`先使用 select_tools 加载 ${name} 中的 computer_inspect、computer_click 或 computer_write_text。\n\n`}})],
+    loginCommand:'kimi acp --login',acp:{toolAddress:(name,mode)=>`先使用 select_tools 加载 ${name} 中的 ${toolList(mode)}。\n\n`}})],
   ['mcode',standardAcp({label:'MiniMax',cli:'MiniMax Code',pendingVersions:['0.8.4'],pendingReason:untested('MiniMax Code'),
     ask:['default'],auto:['auto','bypassPermissions'],loginCommand:'mcode login',
     acp:{workMode:'default',toolPolicy:{id:'permissionMode',values:['default','auto','bypassPermissions'],select:options=>options.permissionMode},
@@ -214,13 +232,25 @@ export function computerSupport({provider,version,options,nativeAcp,companionId,
     return {supported:false,reason:capability.loginCommand?'CLI 未登录，请在终端运行 '+capability.loginCommand+'。':'CLI 未登录，请在终端完成登录。'};
   if(installed===false||temporarilyUnavailable||capability.nativeAcp&&(!nativeAcp||!profileReady))
     return {supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
+  if(capability.path==='dsh'){
+    if(typeof options?.provider!=='string'||!options.provider.trim()||typeof options.model!=='string'||!options.model.trim())
+      return {supported:false,reason:'请先选择 DeepSeek 模型服务和模型。'};
+    if(!options.computerNativeMode)return {supported:false,checking:true,reason:'正在检测 CLI 电脑操作兼容性…'};
+    if(options.computerSandbox==='read-only')return {supported:false,reason:COMPUTER_READ_ONLY_UNSUPPORTED};
+    if(!['workspace-write','danger-full-access'].includes(options.computerSandbox)||
+       !['ask','never'].includes(options.computerToolPolicy)||!['controls','image'].includes(options.computerObservation))
+      return {supported:false,reason:COMPUTER_MODE_UNSUPPORTED};
+    return {supported:true,compatibility:'native'};
+  }
   const mode=computerMode(provider,options,capability);
   if(capability.readOnlyModes?.includes(mode))return {supported:false,reason:COMPUTER_READ_ONLY_UNSUPPORTED};
   if(capability.modes&&!capability.modes.includes(mode))
     return {supported:false,reason:COMPUTER_MODE_UNSUPPORTED};
+  if(capability.acp?.hostActions)return {supported:false,compatibility:'pending',retryable:true,
+    reason:'请在电脑操作中检测自定义 ACP，再选择窗口。'};
   const status=computerVersionStatus(capability,version);
   if(status==='verified')return {supported:true,compatibility:capability.path==='app-server'?'native':'verified'};
-  if(status==='pending'||isCustomAcpProviderId(provider))return {supported:false,compatibility:'pending',checkLogin:!!(capability.loginCommand||capability.inspectPending),
+  if(status==='pending')return {supported:false,compatibility:'pending',checkLogin:!!capability.loginCommand,
     reason:capability.pendingReason??untested(capability.cli)};
   if(status==='candidate'){
     if(capability.path==='sdk')return {supported:false,compatibility:'pending',reason:'Claude CLI 待行为验收：SDK 不报告完整的原生隔离配置。'};

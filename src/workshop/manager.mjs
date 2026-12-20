@@ -1,0 +1,645 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import semver from 'semver';
+import sharp from 'sharp';
+import { check, failure, bounds, sha256 } from './archive.mjs';
+import { parseJson, verifyCatalog, openPackage, isId } from './format.mjs';
+import { PackageStorage, atomicWrite, regularFile } from './storage.mjs';
+import { FirstView } from './first-view.mjs';
+import { PortraitDownloads, PortraitPreviewCache, portraitPreviewLimits } from './portrait-previews.mjs';
+import { WorkshopSources } from './sources.mjs';
+import { WorkshopData, validateWorkshopData, validateWorkshopPortraitCredits, verifyImage } from './data.mjs';
+import { validateBondAsset } from '../bond-assets.mjs';
+import { BUILTIN_COMPANION_SPECS } from '../workflows/builtin-gears.mjs';
+import { companionWorldPack } from '../../public/world/art-packages.js';
+
+const bundled = name => parseJson(readFileSync(new URL(name, import.meta.url)));
+const keys = bundled('keys.json');
+const version = bundled('../../package.json').version;
+const refreshInterval = 6 * 3600 * 1000;
+const dataTypes = new Set(['workflow', 'companion', 'player']);
+const artwork = item => item.source === 'official' && ['portrait', 'world'].includes(item.type);
+const needsConsent = item => item.source === 'community' && item.type === 'plugin';
+let seed;
+function defaultSeed() {
+  return seed ??= verifyCatalog(bundled('catalog.json'), keys);
+}
+function message(error) {
+  if (error.status && !/([A-Za-z]:[\\/]|\/(?:Users|home|var|private|tmp)\/)/.test(error.message)) return error.message.slice(0, 240);
+  return '工坊操作未完成，请检查本地文件和可用空间后重试';
+}
+function sourceDir(root) {
+  // Written by the installer only when a separate local mirror is present.
+  try { return readFileSync(join(root, 'starport-workshop-local.txt'), 'utf8').trim(); }
+  catch { return undefined; }
+}
+function legacyVersion(dataDir) {
+  try {
+    const { version } = parseJson(readFileSync(join(dataDir, 'packages', 'migrated-from.json')), 512);
+    if (/^0\.3\.[0-5]$/.test(version)) return version;
+  } catch { /* A clean installation has no legacy defaults. */ }
+}
+export async function validateData(item, manifest, files) {
+  if (dataTypes.has(item.type)) return validateWorkshopData(manifest, files);
+  if (item.type === 'portrait' && item.source === 'community') {
+    const bytes = files.get(manifest.entry);
+    check(bytes?.length && bytes.length <= 16 * 1024 * 1024 && files.size <= 3, '立绘文件过大或缺失');
+    validateWorkshopPortraitCredits(manifest, files);
+    await verifyImage(basename(manifest.entry), bytes);
+  }
+}
+function limitConcurrency(limit) {
+  let busy = 0;
+  const waiting = [];
+  return async function run(operation) {
+    if (busy >= limit) await new Promise(resolve => waiting.push(resolve));
+    else busy++;
+    try { return await operation(); }
+    finally { if (waiting.length) waiting.shift()(); else busy--; }
+  };
+}
+
+const cleanupError = '工坊包已卸载，但部分本地文件无法清理，请检查安装目录。';
+
+export class Workshop {
+  constructor({ root, dataDir, store, release,
+    managed = !!release || !existsSync(new URL('../../public/world/companion-portraits/chatgpt.png', import.meta.url)),
+    initialCatalog, publicKeys = keys,
+    appVersion = release?.version || version, localDir = sourceDir(root), fetcher, mirror, preferChina,
+    autoRefresh = managed, storage = new PackageStorage(dataDir, publicKeys) } = {}) {
+    this.root = root;
+    this.store = store;
+    this.dataDir = dataDir;
+    this.storage = storage;
+    this.version = appVersion;
+    this.managed = managed;
+    this.legacyVersion = managed ? legacyVersion(dataDir) : undefined;
+    this.autoRefresh = autoRefresh;
+    this.keys = publicKeys;
+    this.controller = new AbortController();
+    const preferred = store?.setting('workshop.source', 'auto');
+    const source = ['auto', 'cn', 'github'].includes(preferred) ? preferred : 'auto';
+    this.sources = new WorkshopSources({ fetcher, mirror, localDir, preferChina, source, signal: this.controller.signal });
+    this.records = new Map();
+    this.inactive = new Map();
+    this.removing = new Set();
+    this.tombstones = new Set();
+    this.cleanupPending = new Map();
+    this.errors = new Map();
+    this.listeners = new Set();
+    this.assetFiles = new Map();
+    this.downloading = new Map();
+    this.previews = new Map();
+    this.avatarPreviews = new Map();
+    this.download = limitConcurrency(3);
+    this.smallDownload = limitConcurrency(4);
+    this.switching = Promise.resolve();
+    this.seed = initialCatalog ? verifyCatalog(initialCatalog, this.keys) : defaultSeed();
+    this.releaseItems = new Map(this.seed.items.map(item => [item.id, item]));
+    this.firstView = managed && root ? new FirstView(root, this.releaseItems) : null;
+    this.localItems = new Set(!managed ? this.seed.items.filter(item =>
+      item.source === 'official' && existsSync(join(root, item.entry))).map(item => item.id) : []);
+    this.portraitCache = new PortraitPreviewCache(dataDir);
+    this.portraitDownloads = new PortraitDownloads((item, signal) => this.sources.get(item, { signal }),
+      item => this.items.get(item.id)?.sha256 === item.sha256 && !this.removing.has(item.id));
+    this.portraitRequests = new Map();
+    this.runPortraitPreview = limitConcurrency(2);
+    this.useCatalog(this.seed);
+    this.ready = Promise.resolve();
+  }
+
+  useCatalog(document) {
+    const previous = this.items;
+    this.document = document;
+    this.items = new Map(document.items.map(item => [item.id, item]));
+    for (const original of this.seed.items) {
+      const next = this.items.get(original.id);
+      // A remote directory cannot reassign an official ID. Defaults and their
+      // supported variants are fixed by this client release's gallery metadata.
+      if (original.source === 'official' && (!next || next.source !== 'official' ||
+          next.type !== original.type || semver.lt(next.version, original.version) ||
+          (original.type === 'portrait' && next.target.companion !== original.target.companion) ||
+          !semver.satisfies(this.version, next.engine))) this.items.set(original.id, original);
+    }
+    if (previous) {
+      const changed = new Set([...previous.values()].filter(item =>
+        item.type === 'portrait' && this.items.get(item.id)?.sha256 !== item.sha256).map(item => item.id));
+      if (changed.size) void this.invalidatePortraits(changed);
+    }
+    this.view = null;
+  }
+  verifyNext(bytes) {
+    const next = verifyCatalog(parseJson(bytes), this.keys, this.document.sequence);
+    check(next.sequence !== this.document.sequence || next.signature === this.document.signature,
+      '同一版工坊目录的内容不一致', 409);
+    for (const item of next.items) {
+      const before = this.items.get(item.id) || this.records.get(item.id) || this.inactive.get(item.id);
+      if (!before) continue;
+      check(before.source === item.source && before.type === item.type &&
+        (before.version !== item.version || before.sha256 === item.sha256), '同一版本的工坊包不能替换文件', 409);
+      check(!semver.lt(item.version, before.version), '下载源的目录版本过旧', 409);
+    }
+    return next;
+  }
+  start({ plugins, data, ...services }) {
+    check(!this.controller.signal.aborted, '工坊已关闭', 503);
+    this.plugins = plugins;
+    this.data = data || new WorkshopData({ ...services, plugins, store: this.store, dataDir: this.dataDir, workshop: this });
+    this.ready = this.restore().catch(error => { this.error = message(error); this.offline = true; });
+    if (this.autoRefresh) {
+      this.timer = setInterval(() => { void this.refresh({ background: true }); }, refreshInterval);
+      this.timer.unref();
+    }
+    return this.ready;
+  }
+  async restore() {
+    await Promise.all([this.plugins?.queue, this.firstView?.prepare(), this.portraitCache.restore()]);
+    try {
+      const root = await this.storage.open(false);
+      const verified = this.verifyNext(await regularFile(root, 'catalog.json', bounds.catalog));
+      this.useCatalog(verified);
+      this.cachedAt = new Date(verified.sequence).toISOString();
+      this.sources.activeSource = 'cache';
+    } catch (error) {
+      if (error.code !== 'ENOENT') { this.error = message(error); this.offline = true; }
+    }
+    const pending = new Map();
+    for (const id of await this.storage.ids()) {
+      try {
+        const pointer = await this.storage.readPointer(id);
+        if (!pointer) continue;
+        if (pointer.removed) {
+          this.tombstones.add(id);
+          if (pointer.cleanup) {
+            this.cleanupPending.set(id, pointer.cleanup);
+            this.errors.set(id, cleanupError);
+          }
+          continue;
+        }
+        if (this.localItems.has(id)) continue;
+        this.inactive.set(id, pointer.item);
+        check(semver.satisfies(this.version, pointer.item.engine), '已安装的包与当前星港版本不兼容', 409);
+        const { record, files } = await this.storage.readVersion(pointer.item);
+        const payload = await validateData(record, record.manifest, files);
+        pending.set(id, { record, payload, migrating: !!pointer.migrating });
+      } catch (error) { this.errors.set(id, message(error)); }
+    }
+    await this.data.reconcile([...pending.values()].map(({ record }) => record));
+    while (pending.size) {
+      const count = pending.size;
+      for (const [id, value] of pending) {
+        const { record, payload, migrating } = value;
+        if (Object.keys(record.dependencies).some(dependency => pending.has(dependency))) continue;
+        pending.delete(id);
+        try {
+          this.dependencies(record);
+          await this.activate({ ...record, hydrating: true, migrating }, payload);
+          this.track(record);
+        } catch (error) { this.errors.set(id, message(error)); }
+      }
+      if (pending.size === count) {
+        for (const id of pending.keys()) this.errors.set(id, '工坊包依赖形成了循环');
+        break;
+      }
+    }
+    await this.data.reconcile(this.installed());
+    this.view = null;
+  }
+  track(record) {
+    this.inactive.delete(record.id);
+    if (this.records.has(record.id)) this.untrack(this.records.get(record.id));
+    this.records.set(record.id, record);
+    if (artwork(record)) {
+      for (const path of Object.keys(record.manifest.files)) {
+        if (/^public\/world\/(?:assets|companion-portraits|companion-avatars)\/.*\.(?:png|webp)$/.test(path))
+          this.assetFiles.set(path.slice('public'.length), join(record.dir, path));
+      }
+    }
+    this.view = null;
+  }
+  untrack(record) {
+    this.records.delete(record.id);
+    if (artwork(record)) {
+      for (const path of Object.keys(record.manifest.files)) this.assetFiles.delete(path.slice('public'.length));
+    }
+    this.view = null;
+  }
+  installed(type) {
+    return [...this.records.values()].filter(record => !type || record.type === type);
+  }
+  // The workshop shows what is available. Consumers of installed assets must
+  // keep using their own entry and target until the user completes an update.
+  entries(type) {
+    return this.catalog().items.filter(item => !type || item.type === type).map(item => {
+      const record = this.records.get(item.id);
+      if (!record) return item;
+      const { dir, manifest, signature, preview, ...local } = record;
+      return { ...item, ...local };
+    });
+  }
+  async verifyPlugin(record) {
+    const { dir, manifest, hydrating, migrating, ...item } = record;
+    try {
+      const verified = await this.storage.readVersion(item);
+      check(verified.record.dir === dir, '安装目录与工坊包标识不符', 422);
+      return verified.record;
+    } catch (error) {
+      // Never disturb a running previous version while staging an upgrade.
+      const current = this.records.get(item.id);
+      if (current?.sha256 === item.sha256 && !this.plugins?.packages?.get(item.id)?.fiber) {
+        this.untrack(current);
+        this.inactive.set(item.id, item);
+        this.errors.set(item.id, message(error));
+        this.emit(item.id, 'error');
+      }
+      throw error;
+    }
+  }
+  file(id, path) {
+    // Cordis publishes its manifest when a fiber becomes active. At that point
+    // the package is verified and staged, but its durable pointer may still be
+    // in flight. Serve the editor from the very same fiber, including rollback.
+    const record = id === 'latex' ? this.plugins?.packages?.get(id)?.record : this.records.get(id);
+    return record && Object.hasOwn(record.manifest.files, path) ? join(record.dir, path) : null;
+  }
+  asset(path) { return this.assetFiles.get(path) || this.firstView?.files.get(path) || null; }
+  thumbnailItem(id) {
+    const item = this.items.get(id) || this.records.get(id);
+    const bundled = this.firstView?.enabled && this.releaseItems.get(id);
+    return bundled?.type === 'portrait' && bundled.preview ? bundled : item;
+  }
+  preview(id) {
+    const preview = this.thumbnailItem(id)?.preview;
+    return preview ? '/api/workshop/preview/' + id + '?v=' + preview.sha256.slice(0, 16) : null;
+  }
+  // A workbench icon is requested before activation. Its small, hashed preview
+  // must not install the character, fetch its portrait or stall first paint.
+  async avatar(name) {
+    check(!this.controller.signal.aborted, '工坊已关闭', 503);
+    const spec = BUILTIN_COMPANION_SPECS.find(it => it.avatarImage === name);
+    check(spec && this.managed, '头像图片不存在', 404);
+    const id = companionWorldPack(name);
+    const key = this.items.get(id)?.preview?.sha256;
+    const fallback = { mime: 'image/svg+xml', safe: name, placeholder: true,
+      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+        '<text x="32" y="46" font-size="42" text-anchor="middle" fill="#8295ad">' + spec.avatar + '</text></svg>') };
+    if (!key) return fallback;
+    const known = this.avatarPreviews.get(id);
+    if (known?.key === key && known.until > Date.now()) return known.promise;
+    const entry = { key, until: Infinity };
+    this.avatarPreviews.set(id, entry);
+    let late = false, timer;
+    const fetch = this.previewBytes(id).then(bytes => {
+      const result = { safe: name, bytes, mime: 'image/webp' };
+      entry.promise = Promise.resolve(result);
+      if (late && this.avatarPreviews.get(id) === entry) this.emit(id, 'avatar');
+      return result;
+    }).catch(() => { entry.until = Date.now() + 30000; return fallback; });
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(() => { late = true; resolve(fallback); }, 1200);
+      timer.unref();
+    });
+    return entry.promise = Promise.race([fetch, deadline]).finally(() => clearTimeout(timer));
+  }
+  async previewBytes(id) {
+    check(!this.controller.signal.aborted, '工坊已关闭', 503);
+    const item = this.thumbnailItem(id);
+    const file = item?.preview;
+    check(file, '没有可用的预览图', 404);
+    if (!this.previews.has(file.sha256)) {
+      const active = () => !this.controller.signal.aborted && this.previews.get(file.sha256) === promise &&
+        this.thumbnailItem(id)?.preview?.sha256 === file.sha256;
+      const verifyActive = () => check(active(), '工坊预览已取消或超时', 503);
+      const promise = Promise.resolve().then(() => this.smallDownload(async () => {
+        verifyActive();
+        const bundled = await this.firstView?.preview(item);
+        verifyActive();
+        if (bundled) return bundled;
+        const path = 'preview-' + file.sha256 + '.webp';
+        const cached = await this.storage.open(false).then(dir => regularFile(dir, path, bounds.preview)).catch(() => null);
+        verifyActive();
+        if (cached && sha256(cached) === file.sha256) return cached;
+        const bytes = await this.sources.get(file, { preview: true });
+        verifyActive();
+        check(bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP', '预览图格式无效');
+        const dir = await this.storage.open();
+        await atomicWrite(join(dir, path), bytes, active).catch(() => {});
+        verifyActive();
+        return bytes;
+      })).finally(() => this.previews.delete(file.sha256));
+      this.previews.set(file.sha256, promise);
+    }
+    return this.previews.get(file.sha256);
+  }
+  invalidatePortraits(ids) {
+    for (const [controller, request] of this.portraitRequests) if (!ids || ids.has(request.id)) controller.abort();
+    this.portraitDownloads.invalidate(ids);
+    return ids && this.portraitCache.remove(ids);
+  }
+  async portraitPreview(id, digest, signal) {
+    check(!this.controller.signal.aborted, '工坊预览已取消或超时', 503);
+    const item = this.items.get(id);
+    check(item, '找不到工坊包', 404);
+    check(item.type === 'portrait', '此工坊包不是立绘', 422);
+    check(digest === undefined || digest === item.sha256, '工坊条目已更新，请重新确认', 409);
+    check(!this.removing.has(id), '工坊包正在卸载，请稍后再试', 409);
+    check(this.portraitRequests.size < 6, '立绘预览繁忙，请稍后重试', 503);
+    const controller = new AbortController();
+    const deadline = AbortSignal.any([controller.signal, this.controller.signal, AbortSignal.timeout(18000), signal].filter(Boolean));
+    const active = () => !deadline.aborted && this.items.get(id)?.sha256 === item.sha256;
+    const verifyActive = () => check(active(), '工坊预览已取消或超时', 503);
+    const work = Promise.resolve().then(async () => {
+      verifyActive();
+      const record = this.records.get(id);
+      const original = this.releaseItems.get(id);
+      const bundled = this.firstView?.portraits.has(id) && this.firstView.files.get(original.entry.slice(6));
+      const path = this.localItems.has(id) ? join(this.root, original.entry) : this.file(id, record?.entry) || bundled;
+      if (path) {
+        const body = await regularFile(dirname(path), basename(path), bounds.file);
+        verifyActive();
+        return { body, type: path.endsWith('.webp') ? 'image/webp' : 'image/png' };
+      }
+      check(item.bytes <= portraitPreviewLimits.zip, '立绘包过大，请下载后查看原图', 413);
+      const body = await this.runPortraitPreview(async () => {
+        verifyActive();
+        const cached = await this.portraitCache.read(item);
+        verifyActive();
+        if (cached) return cached;
+        const zip = await this.portraitDownloads.take(item, { preview: true, signal: deadline });
+        verifyActive();
+        const { manifest, files } = await openPackage(zip, item, portraitPreviewLimits);
+        const image = files.get(manifest.entry);
+        if (item.source === 'community') await validateData(item, manifest, files);
+        else validateBondAsset(image, basename(manifest.entry));
+        verifyActive();
+        const preview = await sharp(image, { limitInputPixels: 16_000_000, failOn: 'warning' })
+          .timeout({ seconds: 5 }).resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 89, alphaQuality: 100, effort: 3 }).toBuffer();
+        verifyActive();
+        await this.portraitCache.write(item, preview, active);
+        verifyActive();
+        return preview;
+      });
+      return { body, type: 'image/webp' };
+    }).finally(() => this.portraitRequests.delete(controller));
+    this.portraitRequests.set(controller, { id, work });
+    return work;
+  }
+  get(id) {
+    const current = this.records.get(id) || this.inactive.get(id);
+    const cleanup = this.cleanupPending.get(id);
+    const raw = this.items.get(id) || current || cleanup;
+    if (!raw) return;
+    const { signature, dir, manifest, preview, ...item } = raw;
+    const local = this.localItems.has(id);
+    const original = this.releaseItems.get(id);
+    const installedVersion = local ? original?.version : current?.version;
+    // Default badges describe this build. A catalog aimed at a newer release
+    // can offer extra choices, but cannot change this build's recommendation.
+    if (item.source === 'official' && item.type === 'portrait') {
+      item.target = { ...item.target, default: original?.target?.default === true };
+    }
+    const error = this.errors.get(id);
+    const bundled = this.firstView && original?.sha256 === item.sha256 && original?.source === 'official';
+    const hasPortrait = this.firstView?.portraits.has(id);
+    const thumbnail = this.preview(id);
+    return { ...item, ...(thumbnail ? { preview: thumbnail } : {}), local,
+      included: !!(hasPortrait || (bundled && this.firstView.world.includes(id))),
+      removing: this.removing.has(id), cleanupPending: Boolean(cleanup),
+      offlineInstall: !!(bundled && this.firstView.archives.has(id)),
+      installed: !!installedVersion, installedVersion, repair: this.inactive.has(id),
+      compatible: semver.satisfies(this.version, item.engine),
+      updateAvailable: !!current && semver.gt(item.version, current.version),
+      status: this.downloading.has(id) ? 'downloading' : error ? 'error' : installedVersion ? 'installed' : 'idle',
+      ...(error ? { error } : {}) };
+  }
+  catalog() {
+    this.view ??= [...new Set([...this.items.keys(), ...this.records.keys(), ...this.inactive.keys(), ...this.cleanupPending.keys()])].map(id => this.get(id));
+    return { managed: this.managed, items: this.view, offline: !!this.offline, cachedAt: this.cachedAt || null,
+      mirrorAvailable: this.sources.hasMirror, localAvailable: !!this.sources.localDir,
+      refreshing: !!this.refreshing, error: this.error || '', source: this.sources.source, activeSource: this.sources.activeSource };
+  }
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit(id, action, removed) {
+    this.view = null;
+    const event = { id, action, item: this.get(id) ?? (removed && { id, type: removed.type, installed: false }) };
+    for (const listener of this.listeners) {
+      try { listener(event); } catch { /* A disconnected client cannot roll back a committed install. */ }
+    }
+  }
+  touch() {
+    if (this.autoRefresh && !this.refreshing && Date.now() - (this.lastAttempt || 0) > refreshInterval)
+      void this.refresh({ background: true });
+    return this.catalog();
+  }
+  async refresh({ background = false } = {}) {
+    await this.ready;
+    if (!this.refreshing && !this.controller.signal.aborted) {
+      this.lastAttempt = Date.now();
+      this.refreshing = this.sources.get(null, { validate: bytes => this.verifyNext(bytes) }).then(async next => {
+        const active = () => !this.controller.signal.aborted;
+        if (!active()) return;
+        await atomicWrite(join(await this.storage.open(), 'catalog.json'), JSON.stringify(next), active);
+        if (!active()) return;
+        this.useCatalog(next);
+        for (const [id, entry] of this.avatarPreviews) if (entry.until !== Infinity) this.avatarPreviews.delete(id);
+        this.cachedAt = new Date().toISOString();
+        this.error = '';
+        this.offline = false;
+      }).catch(error => {
+        this.offline = true;
+        const usableOffline = this.firstView?.enabled && [404, 503].includes(error.status);
+        this.error = background && usableOffline ? '' : message(error);
+        this.sources.activeSource = this.cachedAt ? 'cache' : 'bundled';
+      }).finally(() => { this.refreshing = null; this.emit(null, 'catalog'); });
+    }
+    await this.refreshing;
+    return this.catalog();
+  }
+  async chooseSource(source) {
+    check(['auto', 'github'].includes(source) || (source === 'cn' && this.sources.hasMirror), '工坊下载源无效');
+    await this.refreshing;
+    check(!this.controller.signal.aborted, '工坊已关闭', 503);
+    this.store?.setSetting('workshop.source', source);
+    this.sources.source = source;
+    this.sources.activeSource = this.cachedAt ? 'cache' : 'bundled';
+    return this.refresh();
+  }
+
+  dependencies(item) {
+    // Existing dependencies were already checked on activation. A replacement
+    // can introduce a cycle if any transitive dependency leads back to this ID.
+    const pending = Object.keys(item.dependencies), seen = new Set();
+    while (pending.length) {
+      const id = pending.pop();
+      check(id !== item.id, '工坊包依赖形成了循环', 409);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const record = this.records.get(id);
+      if (record) pending.push(...Object.keys(record.dependencies));
+    }
+    for (const [id, range] of Object.entries(item.dependencies)) {
+      const installed = this.get(id);
+      check(installed?.installed && !installed.repair && semver.satisfies(installed.installedVersion, range),
+        '请先安装兼容的依赖包 ' + id + ' ' + range, 409);
+    }
+    for (const other of this.records.values()) {
+      const range = other.dependencies[item.id];
+      check(!range || semver.satisfies(item.version, range), other.title + ' 仍需当前版本', 409);
+    }
+  }
+  async activate(record, payload, previous) {
+    if (record.type === 'plugin') await this.plugins.applyPackage(record, previous);
+    if (dataTypes.has(record.type)) await this.data.apply(record, payload, previous);
+  }
+  async deactivate(record) {
+    if (record.type === 'plugin') await this.plugins.removePackage(record.id);
+    if (dataTypes.has(record.type)) await this.data.remove(record);
+  }
+  async reactivate(previous) {
+    const { dir, manifest, ...item } = previous;
+    const { files } = await this.storage.readVersion(item);
+    const payload = await validateData(previous, previous.manifest, files);
+    await this.activate(previous, payload);
+  }
+  serialize(task) {
+    const next = this.switching.then(task);
+    this.switching = next.catch(() => {});
+    return next;
+  }
+  async ensure(id) {
+    await this.ready;
+    if (this.records.has(id) || this.tombstones.has(id) || this.localItems.has(id)) return this.get(id);
+    return this.install(id, { automatic: true });
+  }
+  async install(id, { version, sha256: digest, confirmed, automatic = false } = {}) {
+    await this.ready;
+    const item = this.items.get(id);
+    check(isId(id) && item, '找不到工坊包', 404);
+    check(!this.removing.has(id), '工坊包正在卸载，请稍后再试', 409);
+    check(!this.controller.signal.aborted && !this.localItems.has(id), '当前文件由源码工作区管理', 409);
+    check(!automatic || (artwork(item) && (item.type === 'world' || this.releaseItems.get(id)?.target.default)),
+      '仅允许自动下载官方默认美术资源', 403);
+    check((version === undefined || version === item.version) && (digest === undefined || digest === item.sha256),
+      '工坊条目已更新，请重新确认', 409);
+    if (needsConsent(item)) {
+      check(confirmed === true && version === item.version && digest === item.sha256,
+        '此插件以本机账号完整权限运行，请确认当前版本再安装', 403);
+    }
+    check(semver.satisfies(this.version, item.engine), '此工坊包与当前星港版本不兼容', 409);
+    const before = this.records.get(id);
+    const broken = this.inactive.get(id);
+    check(!broken || (broken.source === item.source && broken.type === item.type &&
+      (broken.sha256 === item.sha256 || semver.gt(item.version, broken.version))), '不能降级或替换同一版本的工坊包', 409);
+    if (before?.sha256 === item.sha256 || (automatic && (before || this.tombstones.has(id)))) return this.get(id);
+    check(!before || (semver.gt(item.version, before.version) && item.source === before.source &&
+      item.type === before.type), '不能降级或替换同一版本的工坊包', 409);
+    if (this.downloading.has(id)) return this.downloading.get(id);
+    this.dependencies(item);
+    this.errors.delete(id);
+    // Join an existing preview before waiting for an installation slot.
+    const shared = item.type === 'portrait' && this.portraitDownloads.has(item) ? this.portraitDownloads.take(item) : null;
+    shared?.catch(() => {});
+    const work = this.download(async () => {
+      const bytes = item.type === 'portrait' ? await (shared || this.portraitDownloads.take(item))
+        : await this.firstView?.archive(item) ?? await this.sources.get(item);
+      const pkg = await openPackage(bytes, item);
+      const payload = await validateData(item, pkg.manifest, pkg.files);
+      const record = await this.storage.stage(item, pkg);
+      try {
+        await this.serialize(async () => {
+          check(this.items.get(id)?.signature === item.signature && this.records.get(id) === before && this.inactive.get(id) === broken,
+            '工坊包已变更，请重试', 409);
+          this.dependencies(item);
+          await this.activate(record, payload, before);
+          try {
+            await this.storage.commit(id, { item, ...(needsConsent(item) ? { confirmedHash: item.sha256 } : {}) });
+          } catch (error) {
+            if (before) await this.reactivate(before);
+            else await this.deactivate(record);
+            throw error;
+          }
+          this.track(record);
+          this.tombstones.delete(id);
+          this.cleanupPending.delete(id);
+        });
+      } catch (error) {
+        await this.storage.discard(record).catch(() => {});
+        throw error;
+      }
+      if (before) await this.storage.discard(before).catch(() => {});
+    }).catch(error => {
+      this.errors.set(id, message(error));
+      throw failure(message(error), error.status || 400);
+    }).finally(() => {
+      this.downloading.delete(id);
+      this.emit(id, this.errors.has(id) ? 'error' : before ? 'update' : 'install');
+    }).then(() => this.get(id));
+    this.downloading.set(id, work);
+    this.emit(id, 'downloading');
+    return work;
+  }
+  async remove(id) {
+    await this.ready;
+    check(!this.controller.signal.aborted, '工坊已关闭', 503);
+    check(!this.downloading.has(id) && !this.removing.has(id), '工坊包正在安装，请稍后再试', 409);
+    this.removing.add(id);
+    this.emit(id, 'removing');
+    let removed;
+    try { await this.serialize(async () => {
+      const record = this.records.get(id);
+      const pending = this.cleanupPending.get(id);
+      const candidate = record || this.inactive.get(id) || pending;
+      check(candidate, '找不到已安装的工坊包', 404);
+      const { dir, manifest, ...listing } = candidate;
+      if (record) {
+        for (const other of this.records.values()) {
+          check(!Object.hasOwn(other.dependencies, id), '请先卸载依赖此包的 ' + other.title, 409);
+        }
+        await this.deactivate(record);
+      }
+      if (!pending) {
+        try { await this.storage.commit(id, { removed: true, cleanup: listing }); }
+        catch (error) {
+          if (record) await this.reactivate(record);
+          throw error;
+        }
+      }
+      if (record) this.untrack(record);
+      this.inactive.delete(id);
+      this.tombstones.add(id);
+      this.cleanupPending.set(id, listing);
+      removed = candidate;
+      if (listing.type === 'portrait') await this.invalidatePortraits(new Set([id]));
+      try {
+        await this.storage.discardInactive(listing);
+        await this.storage.commit(id, { removed: true });
+        this.cleanupPending.delete(id);
+        this.errors.delete(id);
+      } catch {
+        this.errors.set(id, cleanupError);
+        throw failure(cleanupError, 409);
+      }
+    }); } finally {
+      this.removing.delete(id);
+      this.emit(id, removed ? 'remove' : 'remove-settled', removed);
+    }
+  }
+  async close() {
+    clearInterval(this.timer);
+    this.controller.abort();
+    this.invalidatePortraits();
+    await this.ready;
+    for (;;) {
+      const switching = this.switching;
+      const cache = this.portraitCache.queue;
+      await Promise.allSettled([this.refreshing, ...this.downloading.values(), ...this.previews.values(),
+        ...[...this.portraitRequests.values()].map(request => request.work), switching]);
+      await this.portraitDownloads.drained();
+      await cache;
+      if (!this.refreshing && !this.downloading.size && !this.previews.size && !this.portraitRequests.size &&
+          switching === this.switching && cache === this.portraitCache.queue) break;
+    }
+    this.listeners.clear();
+  }
+}

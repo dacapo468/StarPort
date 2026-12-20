@@ -122,7 +122,7 @@ test('sidebar navigation, search and project view in isolated Edge', {
   const language = await evaluate("document.documentElement.lang");
   assert.ok(['en', 'zh-CN', 'zh'].includes(language));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.sidebar-nav-link')].map(button => button.id)"),
-    ['new-chat', 'sidebar-search-btn', 'sidebar-projects-btn', 'sidebar-plugins-btn']);
+    ['new-chat', 'sidebar-search-btn', 'sidebar-projects-btn', 'sidebar-plugins-btn', 'sidebar-workshop-btn']);
   for (const width of [248, 180, 520]) {
     const positions = await evaluate(`$('.app-shell').style.setProperty('--sidebar-width', '${width}px');
       [...document.querySelectorAll('.sidebar-nav-link svg, #groups .group-name, #groups .chat-text')].map(node => node.getBoundingClientRect().left)`);

@@ -206,3 +206,68 @@ test('gallery API isolates custom portraits and exports only selected custom art
   await json('world/companion-sync',{companionId:a,deleted:true});
   assert.equal((await request(file)).status,404);
 });
+
+test('portrait download approval requires a matching, nonempty digest', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'starport-portrait-confirm-'));
+  const hub = createHub({ dataDir, port: 0, mobilePort: 0, seedBuiltinWorkbenchCompanions: true,
+    registry: { list: async () => [], resolve: () => null }, workshopOptions: { managed: true, autoRefresh: false } });
+  t.after(async () => {
+    await hub.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const origin = 'http://127.0.0.1:' + await hub.listen();
+  const item = hub.workshop.get('portrait-chatgpt-apprentice-girl');
+  const installs = [];
+  hub.workshop.install = async (...args) => { installs.push(args); };
+  for (const sha256 of [undefined, '', 'f'.repeat(64)]) {
+    const response = await fetch(origin + '/api/world/portrait', {
+      method: 'POST',
+      headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json', Origin: origin },
+      body: JSON.stringify({
+        companionId: 'default_chatgpt', selection: 'builtin:' + item.entry.split('/').at(-1), allowDownload: true, sha256
+      })
+    });
+    assert.equal(response.status, 409);
+  }
+  assert.deepEqual(installs, []);
+});
+
+test('portrait uploads, deletion and bindings require local same-origin authorization in source mode', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'starport-portrait-auth-'));
+  const hub = createHub({ dataDir, port: 0, mobilePort: 0, seedBuiltinWorkbenchCompanions: true,
+    registry: { list: async () => [], resolve: () => null }, workshopOptions: { managed: false, autoRefresh: false } });
+  t.after(async () => {
+    await hub.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const origin = 'http://127.0.0.1:' + await hub.listen();
+  const request = (path, method, body, headers = { Origin: origin }) => fetch(origin + '/api/' + path, {
+    method, headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  await request('world/companions', 'GET');
+  const companionId = 'default_chatgpt';
+  const name = 'local.png';
+  const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+  const upload = { name, data, companionId };
+  for (const headers of [{}, { Origin: origin, 'X-Forwarded-Host': 'example.test' }]) {
+    const cases = [
+      ['world/portrait', 'POST', upload], ['world/portrait', 'DELETE', { name }],
+      ['world/portrait', 'POST', { companionId, selection: null }],
+      ['world/companion-sync', 'POST', { companionId, portrait: name }],
+      ['world/companion-sync', 'POST', { companionId, portraitBindings: { [companionId]: name } }],
+      ['workbench/roster/members/' + companionId + '/config', 'PATCH', { portrait: name }],
+      ['templates/companions/import', 'POST', { format: 'starport-companion-template', template: { portrait: name } }]
+    ];
+    for (const [path, method, body] of cases) assert.equal((await request(path, method, body, headers)).status, 403, path);
+    assert.equal((await request('world/companion-sync', 'POST', { companionId }, headers)).status, 200);
+  }
+  assert.equal((await request('world/portrait', 'POST', upload)).status, 201);
+  assert.equal((await request('world/companion-sync', 'POST', { companionId, portrait: name })).status, 200);
+  for (const input of [{ allowDownload: 'true' }, { sha256: 'not-a-digest' }]) {
+    assert.equal((await request('world/portrait', 'POST', { companionId, selection: null, ...input })).status, 400);
+  }
+  assert.equal((await request('world/portrait', 'GET', undefined, {})).status, 400);
+  assert.equal((await request('world/portrait?name=' + name, 'GET', undefined, {})).status, 200);
+  assert.equal((await request('world/portrait', 'DELETE', { name })).status, 200);
+});

@@ -433,7 +433,7 @@ export class ProviderRegistry {
   identity(id,runtime=this.resolve(id),watchFiles){
     if(id==='deepseek'&&runtime){
       const home=runtime.env?.DSH_HOME||process.env.DSH_HOME||join(homedir(),'.dsh');
-      const configs=[join(home,'settings.yaml'),...['desktop','sdk'].map(profile=>join(home,'profiles',profile,'cordis.patch.yml'))];
+      const configs=[join(home,'settings.yaml'),join(home,'cordis.patch.yml'),...['desktop','sdk'].map(profile=>join(home,'profiles',profile,'cordis.patch.yml'))];
       runtime={...runtime,identityFiles:[...(runtime.identityFiles||[]),...configs]};
     }
     if(!runtime&&isCustomAcpProviderId(id))return runtimeIdentity({configuration:this.configuration(id)});

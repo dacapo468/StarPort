@@ -25,6 +25,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Restore signed artwork for legacy art regression tests
+        run: npm run workshop:test-art
       - run: npm test
         env:
           STARPORT_TEST_SHARD: ${{ matrix.shard }}/6

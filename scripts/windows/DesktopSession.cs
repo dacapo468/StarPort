@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Management;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -166,6 +167,95 @@ internal sealed class DesktopSession : IDisposable
     [DllImport("kernel32.dll")]
     static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out int processId);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr CommandLineToArgvW(string command, out int count);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr LocalFree(IntPtr pointer);
+
+    // Only the installed launcher's local app window qualifies. A user's
+    // normal browser, an unrelated --app, and group windows do not match.
+    static bool IsLocalFallback(string command, string profile, int port)
+    {
+        if (String.IsNullOrEmpty(command)) return false;
+        int count;
+        var memory = CommandLineToArgvW(command, out count);
+        if (memory == IntPtr.Zero) return false;
+        try
+        {
+            int profiles = 0, apps = 0;
+            bool noSync = false, firstRun = false;
+            for (int i = 1; i < count; i++)
+            {
+                string arg = Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory, i * IntPtr.Size));
+                if (arg == "--disable-sync") noSync = true;
+                if (arg == "--no-first-run") firstRun = true;
+                if (arg.StartsWith("--type=", StringComparison.Ordinal)) return false;
+                if (arg.StartsWith("--user-data-dir", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!String.Equals(arg, "--user-data-dir=" + profile, StringComparison.OrdinalIgnoreCase)) return false;
+                    profiles++;
+                }
+                if (arg.StartsWith("--app=", StringComparison.Ordinal))
+                {
+                    if (arg != "--app=http://127.0.0.1:" + port) return false;
+                    apps++;
+                }
+            }
+            return profiles == 1 && apps == 1 && noSync && firstRun;
+        }
+        finally { LocalFree(memory); }
+    }
+
+    static bool CloseLocalFallback(string data, int port)
+    {
+        string profile = Path.GetFullPath(Path.Combine(data, "edge-window"));
+        if (!Directory.Exists(profile)) return true;
+        if ((File.GetAttributes(profile) & FileAttributes.ReparsePoint) != 0) return false;
+        const string relative = @"Microsoft\Edge\Application\msedge.exe";
+        string edge = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), relative);
+        string edge86 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), relative);
+        int session;
+        using (var self = Process.GetCurrentProcess()) session = self.SessionId;
+        var before = DateTime.UtcNow;
+        try
+        {
+            using (var search = new ManagementObjectSearcher(
+                "SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='msedge.exe' AND SessionId=" + session))
+            using (var results = search.Get())
+            foreach (ManagementObject row in results)
+            using (row)
+            {
+                if (!IsLocalFallback(row["CommandLine"] as string, profile, port)) continue;
+                try
+                {
+                    using (var process = Process.GetProcessById(Convert.ToInt32(row["ProcessId"])))
+                    {
+                        if (process.HasExited || process.StartTime.ToUniversalTime() > before) continue;
+                        string file = process.MainModule.FileName;
+                        if (!String.Equals(file, edge, StringComparison.OrdinalIgnoreCase) &&
+                            !String.Equals(file, edge86, StringComparison.OrdinalIgnoreCase)) continue;
+                        // Let Edge flush its own profile. Do not kill processes,
+                        // including if the window refuses or delays closing.
+                        var deadline = DateTime.UtcNow.AddSeconds(8);
+                        while (!process.HasExited && DateTime.UtcNow < deadline)
+                        {
+                            process.Refresh();
+                            if (process.MainWindowHandle != IntPtr.Zero) process.CloseMainWindow();
+                            if (process.WaitForExit(350)) break;
+                        }
+                        if (!process.HasExited) return false;
+                    }
+                }
+                catch (ArgumentException) { } // Exited before we opened the process.
+                catch (InvalidOperationException) { }
+            }
+        }
+        catch (ManagementException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        return true;
+    }
+
     internal static bool CloseInstalled()
     {
         string data = Environment.GetEnvironmentVariable("HARNESS_HUB_DATA");
@@ -175,6 +265,7 @@ internal sealed class DesktopSession : IDisposable
         int port = Count(config, "port");
         if (port <= 0) port = Count(ReadMap(Path.Combine(data, "package-port.json")), "port");
         if (port <= 0) return true;
+        if (!CloseLocalFallback(data, port)) return false;
         var name = InstanceName(data, port);
         using (var gate = new Mutex(false, "Local\\" + name + "-handoff"))
         using (var owner = new Mutex(false, "Local\\" + name))

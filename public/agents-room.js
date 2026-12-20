@@ -80,7 +80,11 @@ globalThis.StarportAgentsRoom = (() => {
       worldMeta.avatarBindings = { ...(meta.roomAvatarBindings || meta.avatarBindings) };
     }
     if (Array.isArray(meta.portraits)) worldMeta.portraits = meta.portraits;
-    if (meta.portraitGalleries) worldMeta.portraitGalleries = meta.portraitGalleries;
+    if (meta.portraitGalleries) {
+      worldMeta.portraitGalleries = meta.portraitGalleries;
+      globalThis.StarportWorkshop?.renderPortraitDetails?.();
+    }
+    if (Object.hasOwn(meta, 'worldArt')) worldMeta.worldArt = meta.worldArt;
     if (meta.portraitBindings && typeof meta.portraitBindings === 'object') {
       worldMeta.templatePortraitBindings = { ...meta.portraitBindings };
       worldMeta.portraitBindings = { ...(meta.roomPortraitBindings || meta.portraitBindings) };
@@ -136,7 +140,7 @@ globalThis.StarportAgentsRoom = (() => {
     const gallery = worldMeta.portraitGalleries[comp.id];
     if (gallery) return gallery.items.find(item => item.id === gallery.current)?.src || '';
     const filename = comp.portrait ?? worldMeta.portraitBindings?.[comp.id];
-    if (!filename && comp.portrait === undefined) return builtinPortraitUrl(comp);
+    if (!filename && comp.portrait === undefined && worldMeta.loaded) return builtinPortraitUrl(comp);
     if (!filename) return '';
     const meta = (worldMeta.portraits || []).find(pt => pt.filename === filename);
     return meta?.url || `/api/world/portrait?name=${encodeURIComponent(filename)}`;
@@ -160,7 +164,7 @@ globalThis.StarportAgentsRoom = (() => {
       class: 'companion-portrait-thumbnail', type: 'button', title: portraitName(item),
       onclick: () => onSelect(item.id)
     }, [
-      el('img', { src: item.src, alt: '', loading: 'lazy', draggable: 'false' }),
+      portraitThumbnail(item),
       el('span', { text: portraitName(item) })
     ]));
     const node = el('div', { class: 'companion-portrait-thumbnails', role: 'group', 'aria-label': tr('立绘库') }, buttons);
@@ -178,14 +182,70 @@ globalThis.StarportAgentsRoom = (() => {
     } };
   }
 
-  async function savePortraitSelection(companionId, selection, upload) {
-    const { gallery } = await api('/world/portrait', 'POST', { companionId, selection, upload });
-    if (!gallery) throw new Error(tr('未能保存立绘'));
-    if (worldMetaRefresh) worldMetaRefreshAgain = true;
-    worldMeta.portraitGalleries[companionId] = gallery;
-    broadcastWorldSync({ type: 'portrait-changed' });
-    scheduleRender();
-    return gallery;
+  function portraitThumbnail(item) {
+    const source = item.preview || item.src;
+    const placeholder = el('span', { 'aria-hidden': 'true', text: '◇' });
+    if (!source) return placeholder;
+    const image = el('img', { src: source, alt: '', loading: 'lazy', draggable: 'false' });
+    image.onerror = () => {
+      if (item.src && image.getAttribute('src') !== item.src) image.src = item.src;
+      else image.replaceWith(placeholder);
+    };
+    return image;
+  }
+
+  function refreshWorkshopArt(packet) {
+    if (packet && packet.action !== 'catalog' && !['portrait', 'world'].includes(packet.item?.type) &&
+        !/^(portrait-|planet-character-)/.test(packet.id || '')) return;
+    return refreshWorldMeta().finally(() => {
+      scheduleRender();
+      window.dispatchEvent(new Event('starport-portrait-gallery-changed'));
+    });
+  }
+
+  function workshopPortrait(packageId, target) {
+    const galleries = worldMeta.portraitGalleries;
+    const find = gallery => gallery?.items.find(item => item.packageId === packageId && !item.id.startsWith('legacy:'));
+    const direct = Object.hasOwn(galleries, target) ? find(galleries[target]) : undefined;
+    if (direct) return { companionId: target, portrait: direct, current: galleries[target].current };
+    for (const [companionId, gallery] of Object.entries(galleries)) {
+      const portrait = find(gallery);
+      if (portrait) return { companionId, portrait, current: gallery.current };
+    }
+  }
+
+  async function savePortraitSelection(companionId, selection, upload, chosen, confirmedDigest) {
+    const item = chosen || worldMeta.portraitGalleries[companionId]?.items.find(row => row.id === selection);
+    return StarportWorkshopPortrait.operate(item?.packageId, async () => {
+      const allowDownload = Boolean(selection && item?.packageId && item.downloadable && !item.src &&
+        confirmedDigest && item.sha256 === confirmedDigest);
+      let gallery;
+      try {
+        ({ gallery } = await api('/world/portrait', 'POST', {
+          companionId, selection, upload, allowDownload, sha256: allowDownload ? item.sha256 : undefined
+        }));
+      } catch (error) {
+        if (error.status === 409) await refreshWorkshopArt();
+        throw error;
+      }
+      if (!gallery) throw new Error(tr('未能保存立绘'));
+      if (allowDownload) StarportWorkshopPortrait.restorePreview(item.packageId);
+      if (worldMetaRefresh) worldMetaRefreshAgain = true;
+      worldMeta.portraitGalleries[companionId] = gallery;
+      globalThis.StarportWorkshop?.renderPortraitDetails?.();
+      broadcastWorldSync({ type: 'portrait-changed' });
+      scheduleRender();
+      window.dispatchEvent(new Event('starport-portrait-gallery-changed'));
+      return gallery;
+    });
+  }
+
+  async function removePortraitFiles(id) {
+    StarportWorkshopPortrait.suppressPreview(id);
+    return StarportWorkshopPortrait.operate(id, async () => {
+      try { return await api('/workshop/' + encodeURIComponent(id), 'DELETE'); }
+      finally { await refreshWorkshopArt(); }
+    });
   }
 
   // --- Current room & effective companion roster (100% locked with Little Planet) ------------
@@ -2069,7 +2129,7 @@ globalThis.StarportAgentsRoom = (() => {
     const portrait = gallery?.items.find(item => item.id === gallery.current);
     const pUrl = portraitUrlForCompanion(active);
     const sig = JSON.stringify([activeId, active?.name, active?.provider || curProv?.id, pUrl, portrait?.credit,
-      portrait?.source, globalThis.StarportI18n?.language]);
+      portrait?.source, portrait?.status, gallery?.items.length, globalThis.StarportI18n?.language]);
     if (stageEl.dataset.portraitSig === sig) return;
     if (sidebarResizeDrag?.target === sidebarPortrait) sidebarResizeDrag.cancel();
     stageEl.dataset.portraitSig = sig;
@@ -2079,14 +2139,17 @@ globalThis.StarportAgentsRoom = (() => {
       ? W.PROVIDER_LABELS[active.provider] || active.provider
       : curProv?.name || '';
 
-    if (pUrl) {
-      const label = tr('点击查看「{name}」大图立绘预览', { name: displayName });
-      const openPreview = () => import('/portrait-preview.js').then(mod => mod.openLargePortraitPreviewModal({
+    const openPreview = () => import('/portrait-preview.js').then(mod => mod.openLargePortraitPreviewModal({
         src: pUrl, companionName: displayName, subtitle: providerLabel,
         gallery: worldMeta.portraitGalleries[activeId],
-        saveSelection: selection => savePortraitSelection(activeId, selection),
+        readGallery: () => worldMeta.portraitGalleries[activeId],
+        saveSelection: (selection, item) => savePortraitSelection(activeId, selection, undefined, item,
+          item?.downloadable && !item.src ? item.sha256 : undefined),
+        removePortrait: removePortraitFiles,
         visitWorld: () => globalThis.StarportWorldDock.openForCompanion({ companionId: activeId }).catch(error => toast(error.message))
-      })).catch(error => toast(error.message));
+    })).catch(error => toast(error.message));
+    if (pUrl) {
+      const label = tr('点击查看「{name}」大图立绘预览', { name: displayName });
       const img = el('img', {
         id: 'companion-portrait-img',
         class: 'companion-portrait-img',
@@ -2105,7 +2168,7 @@ globalThis.StarportAgentsRoom = (() => {
       };
       img.onerror = () => {
         if (!img.isConnected) return;
-        renderPortraitFallback(stageEl, active);
+        renderPortraitFallback(stageEl, active, gallery?.items.length ? openPreview : null);
         updateSidebarLayout();
       };
       stageEl.replaceChildren(
@@ -2114,15 +2177,18 @@ globalThis.StarportAgentsRoom = (() => {
         ...[portraitCredit(portrait)].filter(Boolean)
       );
     } else {
-      renderPortraitFallback(stageEl, active);
+      renderPortraitFallback(stageEl, active, gallery?.items.length ? openPreview : null, portrait?.status);
     }
   }
 
-  function renderPortraitFallback(stageEl, active) {
+  function renderPortraitFallback(stageEl, active, openPreview, status) {
     if (sidebarResizeDrag?.target === sidebarPortrait) sidebarResizeDrag.cancel();
     stageEl.replaceChildren(
       el('div', { class: 'companion-portrait-empty' }, [
         active ? avatar(active, 'room-avatar large') : null,
+        status === 'downloading' ? el('span', { role: 'status', text: tr('正在下载立绘') }) : null,
+        openPreview ? el('button', { type: 'button', class: 'secondary-button small-action',
+          text: tr('立绘库'), onclick: openPreview }) : null,
         active ? el('button', {
           type: 'button',
           class: 'secondary-button small-action',
@@ -3082,7 +3148,7 @@ globalThis.StarportAgentsRoom = (() => {
         if (type === 'roster-changed' || type === 'sync-workflows') {
           Promise.all([W.load(), refreshWorldMeta()]).finally(() => scheduleRender());
         }
-        if (type === 'portrait-changed') refreshWorldMeta().finally(() => scheduleRender());
+        if (type === 'portrait-changed') void refreshWorkshopArt();
       };
     }
 
@@ -3172,13 +3238,16 @@ globalThis.StarportAgentsRoom = (() => {
     syncChatSnapshotBinding,
     bindChatCompanionOnServer,
     refreshWorldMeta,
+    refreshWorkshopArt,
     applyWorldMetaPayload,
     broadcastWorldSync,
     builtinPortraitUrl,
     portraitName,
     portraitCredit,
     portraitThumbnails,
+    workshopPortrait,
     savePortraitSelection,
+    removePortraitFiles,
     activeCompanion,
     runningChatCompanionId,
     captureDraftCompanion,

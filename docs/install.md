@@ -2,7 +2,11 @@
 
 Use the package for your operating system and architecture. The Node runtime and core dependencies are included. On a clean install the workbench, local history and settings can open offline.
 
+StarPort 0.4.0 uses a single installer. The 10 original default portraits, all 35 thumbnails and Little Planet scenes are available offline from first launch. Opening a large preview of one of the 25 optional portraits fetches its package and caches a preview. Download and apply the portrait to keep it available offline. Companions move into Little Planet after their first successful conversation. Open **Plugins** in the sidebar to manage installed plugins, or [Workshop](plugins.md) to install the five optional official plugins offline.
+
 ## Windows x64
+
+Run the installer on its own. If you have an extra offline Workshop directory, you can place `StarPort-Workshop` beside the installer before setup. It should contain `catalog.json`, `packages` and `previews`. **Auto** reuses verified files from that location. Moving the directory does not affect built-in content or previously installed packages.
 
 Run the installer as your own user. Setup uses Clear Sky in Windows light mode and Deep Space in dark mode. The default folder is `%LOCALAPPDATA%\Programs\StarPort`. Setup adds StarPort to Start. Creating a desktop shortcut and launching StarPort are checked by default on first installation. An upgrade keeps your installation folder and leaves a deleted desktop shortcut off unless you select it again.
 
@@ -14,7 +18,16 @@ Unsigned downloads may trigger SmartScreen. Verify the published SHA-256 and the
 
 ## macOS
 
-Extract the ZIP for Apple silicon or Intel and drag **StarPort.app** to Applications or your own Applications folder. On upgrade, wait for tasks to complete, quit StarPort, then replace the app at the same path. Launch again to load the new release. To uninstall, stop the service from Terminal and remove the app bundle.
+Extract the ZIP for Apple silicon or Intel. On a new installation drag **StarPort.app** to Applications or your own Applications folder. Before upgrading, wait for tasks to complete and quit StarPort. To uninstall, stop the service from Terminal and remove the app bundle.
+
+When upgrading from 0.3.x, keep the old app in place. Verify the new download and checksum, then use Terminal to copy the old plugins and artwork into your data directory. Adjust the paths if your current and new apps are elsewhere. **Replace the installed app only after both commands succeed.** If verification fails, keep your old application and data, repair the old installation and retry. Subsequent upgrades between Workshop releases can replace the app directly.
+
+```sh
+old="/Applications/StarPort.app/Contents/Resources/app"
+new="$HOME/Downloads/StarPort.app/Contents/Resources/app"
+"$old/runtime/node" "$old/scripts/package-control.mjs" stop &&
+  "$new/runtime/node" "$new/scripts/workshop-migrate.mjs" prepare "$old" "$new/src/workshop/legacy.json"
+```
 
 Choose **Starport → Create Desktop Alias** for a Finder shortcut. To keep the app in the Dock, Control-click its Dock icon and select **Options → Keep in Dock**.
 
@@ -55,6 +68,6 @@ The first Claude conversation or history import downloads the pinned Claude Agen
 
 ## Change a companion’s portrait
 
-Click the portrait in the right sidebar. Use the thumbnails or the left and right arrow keys to preview a picture, then click **Set portrait**. You can also choose a picture or upload your own in **Character settings** and click **Save companion**. Each companion has a separate gallery. Avatars and Little Planet characters stay the same. Click an artist’s name below a portrait to view the source.
+Click the portrait in the right sidebar. Use the thumbnails or the left and right arrow keys to browse. Default portraits are included. With an internet connection, you can open a temporary high-resolution preview of an alternate portrait. Choose **Download & set** or **Set portrait** to change the active portrait. Choose **Remove local files** to free space used by an optional portrait. You can also choose a picture or upload your own in **Character settings** and click **Save companion**. Each companion has a separate gallery. Avatars and Little Planet characters stay the same. Click an artist’s name below a portrait to view the source.
 
-Default portraits can change with each release. A manual choice stays in place until you choose **Restore default**. Earlier versions stored the same record for an automatic classic portrait and a manual selection of that identical file. To keep the classic portrait after upgrading, select **Classic** once.
+Default portraits can change with each release. Upgrades preserve installed portraits and your saved choices. If an alternate portrait you chose in an older release has no downloaded original, StarPort keeps that choice and temporarily displays the current release’s included high-resolution default. Choose **Restore default** to clear the saved choice.

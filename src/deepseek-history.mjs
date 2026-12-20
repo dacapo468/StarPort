@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { zstdDecompressSync } from 'node:zlib';
 import { parseDeepseekEvent } from './adapters/deepseek.mjs';
+import { computerToolIdentity } from './redacted-mcp.mjs';
 import { mergeActivity, settleActivity } from './activity.mjs';
 import { capInput, capText, finishRead, historyDate } from './antigravity-history.mjs';
 import { redact } from './process.mjs';
@@ -71,7 +72,24 @@ const textOf=(content,notices)=>(Array.isArray(content)?content:[]).map(block=>{
 // catalog and runtime snapshots arrive as user messages from other sources and stay behind,
 // as does reasoning. Tool calls become a record on the reply they belong to.
 export function convertDeepseekEvents(events,fallback=new Date().toISOString()){
-  const messages=[],calls=new Map(),state={};let assistant=null,pending=[],open=false,turnStart=0;
+  const messages=[],calls=new Map(),state={privateTools:new Map()},writes=new Set();
+  // Native logs can put a quoted argument or a restored result before its call.
+  for(const event of events){
+    if(event?.type!=='tool/call')continue;
+    const {name,callId,arguments:args}=event.data??{};
+    const tool=computerToolIdentity({name,args});
+    if(!tool)continue;
+    if(callId)state.privateTools.set(callId,{name:tool.name,server:tool.server});
+    const text=tool.input?.text;
+    if(tool.name==='computer_write_text'&&typeof text==='string'&&text){
+      writes.add(text);writes.add(text.replace(/\r\n?/g,'\n'));
+    }
+  }
+  const clean=value=>{
+    for(const text of writes)value=value.replaceAll(text,'[电脑操作文字已隐藏]');
+    return value;
+  };
+  let assistant=null,pending=[],open=false,turnStart=0;
   const closeReply=()=>{
     if(pending.length){messages.push({role:'assistant',content:'',status:'complete',created:messages.at(-1)?.created||fallback,details:{source:{provider:'deepseek',type:'activity'},activity:pending}});pending=[];}
     assistant=null;
@@ -86,7 +104,7 @@ export function convertDeepseekEvents(events,fallback=new Date().toISOString()){
     if(!reply)messages.push(reply={role:'assistant',content:'',status,created:messages.at(-1)?.created||fallback,details:{source:{provider:'deepseek',type:'turn/end'},activity:[]}});
     reply.status=status;
     const text=typeof reason.message==='string'&&reason.message.trim()?reason.message:kind;
-    (reply.details.notices??=[]).push('DeepSeek 本轮未正常结束：'+capText(redact(text),500));
+    (reply.details.notices??=[]).push('DeepSeek 本轮未正常结束：'+capText(redact(clean(text)),500));
   };
   for(const event of events){
     const data=event?.data||{},created=historyDate(event?.time,fallback);
@@ -100,7 +118,7 @@ export function convertDeepseekEvents(events,fallback=new Date().toISOString()){
       continue;
     }
     if(event?.type==='assistant/message'){
-      const content=(data.message?.content||[]).filter(b=>b?.type==='text'&&typeof b.text==='string').map(b=>b.text).join('').trim();
+      const content=clean((data.message?.content||[]).filter(b=>b?.type==='text'&&typeof b.text==='string').map(b=>b.text).join('')).trim();
       if(content){
         assistant={role:'assistant',content,status:data.interrupted?'interrupted':'complete',created,details:{source:{provider:'deepseek',itemId:data.message?.id,type:'assistant/message'},activity:pending}};
         messages.push(assistant);pending=[];
@@ -123,7 +141,7 @@ export function convertDeepseekEvents(events,fallback=new Date().toISOString()){
 }
 
 // Sessions live in ~/.dsh/sessions/<encoded folder>/<session id>/. Starport names its own
-// sessions hub-<uuid> and starts a new one for every turn, so those are fragments of Starport
+// sessions hub-<uuid> and can rotate them on grant changes, so those are fragments of Starport
 // chats, not conversations; subagent sessions belong to their parent. Neither is offered.
 export class DeepseekHistory {
   constructor(home=process.env.DSH_HOME||join(homedir(),'.dsh')){this.root=join(home,'sessions');this.cache=new Map();}

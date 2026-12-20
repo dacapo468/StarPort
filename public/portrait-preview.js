@@ -1,5 +1,6 @@
 let mediaLightboxDialog = null;
 let translateViewer;
+let disposeViewer;
 
 function ensureMediaLightboxDialog() {
   if (mediaLightboxDialog) return mediaLightboxDialog;
@@ -14,6 +15,8 @@ function ensureMediaLightboxDialog() {
   });
   mediaLightboxDialog.addEventListener('close', () => {
     if (!mediaLightboxDialog.open) {
+      disposeViewer?.();
+      disposeViewer = null;
       mediaLightboxDialog.onkeydown = null;
       translateViewer = null;
       mediaLightboxDialog.replaceChildren();
@@ -25,11 +28,21 @@ function ensureMediaLightboxDialog() {
 
 const tr = (text, values) => globalThis.StarportI18n?.t(text, values) || globalThis.t?.(text, values) || String(text).replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match);
 
-export function openLargePortraitPreviewModal({ src = '', title = '', companionName = '', subtitle = '', visitWorld, gallery, saveSelection, portrait } = {}) {
-  if (!src) return;
+export function openLargePortraitPreviewModal({ src = '', title = '', companionName = '', subtitle = '', visitWorld,
+  gallery, readGallery, saveSelection, removePortrait, portrait } = {}) {
+  if (!src && !gallery?.items.length && !portrait?.packageId) return;
   const dlg = ensureMediaLightboxDialog();
+  disposeViewer?.();
   if (dlg.open) dlg.close();
   dlg.onkeydown = null;
+  const workshop = globalThis.StarportWorkshopPortrait;
+  const previewViewer = workshop?.viewer();
+  const local = workshop?.local() ?? true;
+  let syncGallery;
+  disposeViewer = () => {
+    previewViewer?.reset();
+    if (syncGallery) window.removeEventListener('starport-portrait-gallery-changed', syncGallery);
+  };
 
   const shell = document.createElement('div');
   shell.className = 'companion-lightbox-shell';
@@ -58,7 +71,7 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
 
   const img = document.createElement('img');
   img.className = 'companion-lightbox-img';
-  img.src = src;
+  if (src) img.src = src;
   img.alt = companionName || title || tr('立绘预览');
   img.draggable = false;
 
@@ -195,9 +208,23 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
   };
   translateViewer();
 
-  stage.append(img, hint);
+  const placeholder = document.createElement('span');
+  placeholder.className = 'companion-preview-placeholder';
+  placeholder.setAttribute('role', 'status');
+  placeholder.hidden = Boolean(src);
+  img.onerror = () => {
+    img.hidden = true;
+    hint.hidden = true;
+    placeholder.hidden = false;
+    placeholder.textContent = tr('立绘预览读取失败');
+  };
+  stage.append(img, hint, placeholder);
   shell.append(head, stage);
   const room = globalThis.StarportAgentsRoom;
+  const previewStatus = document.createElement('span');
+  previewStatus.className = 'companion-gallery-status companion-preview-status';
+  previewStatus.setAttribute('role', 'status');
+  previewStatus.hidden = true;
   if (gallery?.items.length && saveSelection && room) {
     const footer = document.createElement('footer');
     footer.className = 'companion-gallery-footer';
@@ -218,9 +245,12 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
 
     function updatePhoto(reveal = false) {
       const item = gallery.items.find(item => item.id === selected);
-      if (item) img.src = item.src;
-      img.hidden = !item;
-      hint.hidden = !item;
+      const source = item?.src || item?.preview;
+      if (source) img.src = source;
+      else img.removeAttribute('src');
+      img.hidden = hint.hidden = !source;
+      placeholder.hidden = Boolean(source);
+      placeholder.textContent = tr(item?.downloadable ? '立绘待下载' : '立绘预览读取失败');
       scale = 1;
       panX = panY = 0;
       applyTransform();
@@ -230,6 +260,10 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       if (credit) caption.append(credit);
       thumbnails.select(selected, reveal);
       updateActions();
+      previewViewer?.show(item, img, previewStatus, () => {
+        img.hidden = hint.hidden = false;
+        placeholder.hidden = true;
+      });
     }
 
     function preview(id, reveal = false) {
@@ -246,19 +280,32 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       preview(gallery.items[next].id, true);
     }
 
-    async function save(selection) {
+    async function save(selection, remove = false) {
       saving = true;
+      removing = remove;
       status.textContent = '';
       updateActions();
       try {
-        gallery = await saveSelection(selection);
+        const item = gallery.items.find(item => item.id === selection);
+        if (remove) {
+          previewViewer?.reset();
+          await removePortrait(item.packageId);
+          gallery = readGallery() || gallery;
+        } else {
+          gallery = await saveSelection(selection, item);
+        }
         selected = gallery.current;
-        if (shell.isConnected) {
+        if (dlg.open && shell.isConnected) {
           drawThumbnails();
           updatePhoto(true);
         }
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = tr(error.message);
+        if (remove && dlg.open && shell.isConnected) {
+          gallery = readGallery() || gallery;
+          drawThumbnails();
+          updatePhoto();
+        }
       } finally {
         saving = false;
         updateActions();
@@ -273,11 +320,24 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       onclick: () => save(null) });
     const set = el('button', { type: 'button', class: 'primary-button small-action',
       onclick: () => save(selected) });
+    const remove = el('button', { type: 'button', class: 'room-text-action',
+      onclick: () => save(selected, true) });
+    let removing = false;
     function updateActions() {
-      restore.hidden = !gallery.explicit;
+      restore.hidden = !local || (!gallery.explicit && gallery.current === gallery.recommended);
       restore.disabled = saving;
-      set.disabled = saving || !selected || selected === gallery.explicit;
-      set.textContent = tr(selected && selected === gallery.explicit ? '当前立绘' : '设为立绘');
+      const item = gallery.items.find(item => item.id === selected);
+      const download = !item?.src && item?.downloadable;
+      const current = item?.src && selected === gallery.current;
+      const busy = item?.removing || item?.status === 'downloading' || workshop?.busy(item?.packageId);
+      set.hidden = !local;
+      set.disabled = saving || busy || !item || (!download && (!item.src || current));
+      set.textContent = saving && download ? tr('正在下载立绘') : download ? workshop?.downloadLabel(item.bytes) || tr('下载并设为立绘')
+        : tr(current ? '当前立绘' : '设为立绘');
+      remove.hidden = !local || !removePortrait || !item?.removable;
+      remove.disabled = saving || busy;
+      remove.textContent = tr(saving && removing ? '正在卸载…' : '移除本地文件');
+      if (!saving) removing = false;
       back.disabled = next.disabled = saving || gallery.items.length < 2;
       back.hidden = next.hidden = gallery.items.length < 2;
     }
@@ -298,8 +358,21 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       event.preventDefault();
       step(event.key === 'ArrowLeft' ? -1 : 1);
     };
-    actions.append(status, restore, set);
-    footer.append(caption, controls, actions);
+    syncGallery = () => {
+      const snapshot = readGallery?.();
+      if (!snapshot?.items.length) return;
+      const before = gallery.items.find(item => item.id === selected);
+      gallery = snapshot;
+      const after = gallery.items.find(item => item.id === selected);
+      if (before?.installed && !after?.installed) workshop?.suppressPreview(before.packageId);
+      if (!after || (before?.installed && !after.installed)) selected = gallery.current;
+      if (saving) return;
+      drawThumbnails();
+      updatePhoto();
+    };
+    window.addEventListener('starport-portrait-gallery-changed', syncGallery);
+    actions.append(status, restore, remove, set);
+    footer.append(caption, controls, previewStatus, actions);
     shell.append(footer);
     drawThumbnails();
     updatePhoto();
@@ -313,6 +386,11 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       translateGallery = () => caption.replaceChildren(room.portraitCredit(portrait));
       shell.append(caption);
     }
+    shell.append(previewStatus);
+    previewViewer?.show(portrait, img, previewStatus, () => {
+      img.hidden = hint.hidden = false;
+      placeholder.hidden = true;
+    });
   }
   dlg.replaceChildren(shell);
   dlg.showModal();
