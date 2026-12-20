@@ -251,6 +251,9 @@ test('phone history prepends keep their anchor and refresh preserves the paged o
     assert.ok(tail > 0 && tail < 36);
     await until(() => evaluate('!!document.querySelector("#messages > .message")'), 'Initial history did not render');
 
+    // Measure after deferred scripts and the initial layout have settled.
+    await until(() => evaluate('document.readyState === "complete"'), 'Workbench scripts did not finish');
+    await evaluate('document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))');
     const prepend = await evaluate(`(async () => {
       const box = document.querySelector('#conversation');
       box.scrollTo({ top: 90, behavior: 'instant' });

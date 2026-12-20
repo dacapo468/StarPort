@@ -356,7 +356,7 @@ for (const [scenario, companion, delisted] of [
   });
   await call('Network.enable');
   await call('Page.navigate', { url: origin });
-  await wait('typeof state !== "undefined" && state.loaded && StarportWorkflows?.status === "ready"');
+  await wait('typeof state !== "undefined" && state.loaded && globalThis.StarportWorkflows?.status === "ready" && !!globalThis.StarportAgentsRoom');
   await evaluate("applyLanguage('zh'); document.querySelector('.first-theme-dialog [data-theme-choice]')?.click()");
   await evaluate('StarportAgentsRoom.refreshWorldMeta()');
   assert.equal(await evaluate(`!!StarportAgentsRoom.workshopPortrait('${item.id}')`), companion === 'default_chatgpt');
@@ -777,6 +777,7 @@ test('late LaTeX key bindings update open settings, and Workshop player packets 
     } finally { channel.close(); }
   })()`), [true, true]);
   await wait("$('.settings-latex-record kbd').textContent === 'F8'");
+  await wait('!!globalThis.StarportAgentsRoom && !!globalThis.StarportWorldPlayerSkins');
 
   assert.deepEqual(await evaluate(`(async () => {
     const originalReload = StarportWorldPlayerSkins.reloadWorkshopPlayerSkins;

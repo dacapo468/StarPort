@@ -1,6 +1,7 @@
 """Export an explicit list of Git blobs and scan public trees before distribution."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -8,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = 'scripts/release/public-files.txt'
@@ -44,12 +46,36 @@ def path_safe(name):
     )
 
 
+def bundled_plugins():
+    # This runs on clean machines without Node. Pin the same repository catalog
+    # verified at build time, never an allowlist read from the installation.
+    catalog = json.loads((ROOT / 'src/workshop/catalog.json').read_bytes())
+    return {f"first-view/{item['id']}.zip": item for item in catalog['items']
+            if item['type'] == 'plugin' and item['source'] == 'official'
+            and re.fullmatch(r'[a-z0-9-]+', item['id'])}
+
+
+def inspect_plugin(data, item):
+    if len(data) != item['bytes'] or hashlib.sha256(data).hexdigest() != item['sha256']:
+        raise ValueError('differs from the approved Workshop package')
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 1500 or sum(e.file_size for e in entries) > 160 * 1024**2:
+            raise ValueError('oversize Workshop package')
+        for entry in entries:
+            if not path_safe(entry.filename) or entry.is_dir() or entry.file_size > 40 * 1024**2:
+                raise ValueError('excluded path or oversize file in Workshop package')
+            yield entry.filename.encode()
+            yield archive.read(entry)
+
+
 def scan(directory, private_markers=(), installed=False, inno_installed=False):
     rules = {key: re.compile(value.encode()) for key, value in RULES.items()}
     if private_markers:
         rules['private identity'] = re.compile('|'.join(map(re.escape, private_markers)).encode(), re.I)
     findings = []
     rows = []
+    plugins = bundled_plugins() if installed else {}
     excluded_art = re.compile(r'^public/world/(?:assets|companion-avatars|companion-portraits)/.+\.(?:png|webp|jpg|jpeg|gif)$', re.I)
     for parent, dirs, files in os.walk(directory):
         dirs.sort()
@@ -64,7 +90,7 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
         for name in [*dirs, *files]:
             path = Path(parent, name)
             rel = path.relative_to(directory).as_posix()
-            if path.is_symlink() or path.is_junction() or not path_safe(rel):
+            if path.is_symlink() or path.is_junction() or not (path_safe(rel) or rel in plugins):
                 findings.append(f'{rel}: excluded path or link')
             if excluded_art.fullmatch(rel):
                 findings.append(f'{rel}: artwork belongs in a separate signed package')
@@ -75,8 +101,15 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             rel = path.relative_to(directory).as_posix()
             data = path.read_bytes()
             views = [rel.encode(), data]
-            if b'\0' in data:
-                views.append(data.replace(b'\0', b''))
+            if installed and rel in ('src/workshop/catalog.json', 'src/workshop/keys.json'):
+                if data != (ROOT / rel).read_bytes():
+                    findings.append(f'{rel}: differs from the approved Workshop metadata')
+            if rel in plugins:
+                try:
+                    views.extend(inspect_plugin(data, plugins[rel]))
+                except (ValueError, RuntimeError, zipfile.BadZipFile) as error:
+                    findings.append(f'{rel}: {error}')
+            views += [view.replace(b'\0', b'') for view in views if b'\0' in view]
             for label, rule in rules.items():
                 candidates = views
                 if label == 'local path' and rel in (
@@ -103,7 +136,7 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             'src/plugins/world.mjs', 'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs',
             'src/plugins/prompt-snippets.mjs',
         }
-        for name in sorted(required - present):
+        for name in sorted((required | set(plugins)) - present):
             findings.append(f'{name}: missing')
         for name in sorted(present):
             if (name.startswith('src/plugins/') and name not in required) or name.startswith((
