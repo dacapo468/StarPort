@@ -7,9 +7,7 @@ function ensureMediaLightboxDialog() {
   mediaLightboxDialog = document.createElement('dialog');
   mediaLightboxDialog.className = 'companion-media-lightbox sp-dialog sp-dialog-standard';
   window.addEventListener('starport-language-changed', () => translateViewer?.());
-  window.addEventListener('storage', event => {
-    if (event.key === 'starport-theme' || event.key === null) translateViewer?.();
-  });
+  globalThis.StarportTheme?.subscribe(() => translateViewer?.());
   mediaLightboxDialog.addEventListener('click', e => {
     if (e.target === mediaLightboxDialog) mediaLightboxDialog.close();
   });

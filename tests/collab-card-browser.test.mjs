@@ -682,11 +682,12 @@ test('Edge keeps folded collaboration formulas from extending the conversation',
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200}));
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:760,deviceScaleFactor:1,mobile:false});
   await call('Page.navigate',{url:'http://127.0.0.1:'+await hub.listen()});
-  await until(()=>evaluate('typeof openChat==="function" && state.chats.length'),'Desktop boot');
+  await until(()=>evaluate('typeof openChat==="function" && state.chats.length && globalThis.StarportWorkflows?.status==="ready"'),'Desktop boot');
   await evaluate(`openChat(${JSON.stringify(chat.id)})`);
   const card='[data-run-id="collab_math"]';
   const reply=card+' .wf-step:last-of-type .wf-step-output';
   const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  await until(()=>evaluate(`!!document.querySelector(${JSON.stringify(card+' .wf-card-head')})`),'Collaboration header');
   await click(card+' .wf-card-head');
   await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(reply+' .katex-mathml')}).length===2`),
     'The last reply renders both KaTeX formulas');

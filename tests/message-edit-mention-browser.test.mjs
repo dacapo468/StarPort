@@ -47,7 +47,7 @@ test('editing and resending mentions in Edge preserves the selected recipients a
     const q=JSON.stringify;
     await browser.viewport(1280,780);
     await call('Page.navigate',{url:origin});
-    await wait('typeof state!=="undefined" && state.loaded && StarportWorkflows.status==="ready"');
+    await wait('typeof state!=="undefined" && state.loaded && globalThis.StarportWorkflows?.status==="ready" && !!globalThis.StarportAgentsRoom');
     await evaluate(`applyLanguage('zh'); openChat(${q(chat.id)})`);
     await wait(`state.chat?.id===${q(chat.id)} && !StarportWorkflows.chatBusy(state.chat.id)`);
     await evaluate(`StarportAgentsRoom.setCollabMode(${q(chat.id)},${q(mount.collabId)})`);

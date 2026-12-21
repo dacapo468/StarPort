@@ -686,7 +686,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   workflows.movePersonalMember(expected[2], expected[3], { baseOrder: winner, expectedCustom: true });
   await wait(expectedOrder, 'Global roster order did not render in the other project');
   await call('Page.reload');
-  await wait('typeof state !== "undefined" && StarportWorkflows?.status === "ready" && ' + expectedOrder,
+  await wait('typeof state !== "undefined" && globalThis.StarportWorkflows?.status === "ready" && ' + expectedOrder,
     'Global roster order did not render after reload');
 
   await evaluate('applyLanguage("zh"); newChat()');

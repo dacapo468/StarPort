@@ -29,6 +29,15 @@ test('Edge updates the mounted host screen and paints the new theme on the first
         addEventListener('storage', event => {
           if (window.deferThemeStorage && event.key === 'starport-theme') event.stopImmediatePropagation();
         }, true);
+        // Keep both sync channels delayed until reveal, including the new server-side theme event.
+        window.EventSource = class extends EventSource {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener('themes', event => {
+              if (window.deferThemeStorage) event.stopImmediatePropagation();
+            });
+          }
+        };
         import(${JSON.stringify(scenePath)}).then(({ LivingRoomScene }) => {
           const render = LivingRoomScene.prototype.render;
           LivingRoomScene.prototype.render = function (...args) {

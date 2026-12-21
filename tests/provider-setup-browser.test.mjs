@@ -200,7 +200,7 @@ test('first contact in five isolated tool environments', { skip: !existsSync(edg
       await wait('!state.chat && currentId() === "claude"');
       ready.loggedIn = false;
       await call('Page.reload');
-      await wait('typeof state !== "undefined" && state.loaded && StarportWorkflows.status === "ready" && currentId() === "claude"');
+      await wait('typeof state !== "undefined" && state.loaded && globalThis.StarportWorkflows?.status === "ready" && currentId() === "claude"');
       await wait('$("#welcome-providers [data-companion-id=default_claude]")?.dataset.readiness === "login"');
     }
 

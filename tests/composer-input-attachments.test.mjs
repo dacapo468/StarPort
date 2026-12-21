@@ -255,6 +255,8 @@ test('composer grows with text and keeps a single compact attachment strip', {
     await viewport(390, 844, true);
     await call('Emulation.setTouchEmulationEnabled', { enabled: true });
     await until(() => evaluate('matchMedia("(hover: none), (pointer: coarse)").matches && !$("#prompt").getAnimations().length'), 'Touch viewport did not settle');
+    // The empty new-chat hint can wrap. Measure dragging with a one-line draft.
+    await evaluate("$('#prompt').value = 'Hi'; $('#prompt').dispatchEvent(new Event('input', { bubbles: true }))");
     await waitForHeight(evaluate, 32);
     const touch = (type, touchPoints) => call('Input.dispatchTouchEvent', { type, touchPoints });
     const startTouch = await point();
@@ -270,7 +272,11 @@ test('composer grows with text and keeps a single compact attachment strip', {
     await waitForHeight(evaluate, 160);
     assert.equal(await evaluate('getComputedStyle($("#prompt")).overflowY'), 'auto');
     await grow(evaluate, 0);
-    await waitForHeight(evaluate, 32);
+    await until(() => evaluate(`(() => {
+      const field = $('#prompt');
+      return !field.getAnimations().length && field.offsetHeight >= 32 && field.offsetHeight < 160
+        && field.scrollHeight <= field.clientHeight + 1;
+    })()`), 'The empty prompt fits its placeholder after shrinking');
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await viewport(768, 850);
   });

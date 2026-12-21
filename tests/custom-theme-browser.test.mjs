@@ -77,6 +77,7 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   };
   const start = async (page, url = origin) => {
     await page.viewport(1440, 900);
+    await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     const navigation = await page.call('Page.navigate', { url });
     assert.equal(navigation.errorText, undefined);
     try {
@@ -333,7 +334,7 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   assert.equal(await second.evaluate('document.querySelector("#theme-wallpaper-layer video").muted'), true);
   await second.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await second.wait('!!document.querySelector("#theme-wallpaper-layer img") && !document.querySelector("#theme-wallpaper-layer video")');
-  await second.call('Emulation.setEmulatedMedia', { features: [] });
+  await second.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await second.wait('!!document.querySelector("#theme-wallpaper-layer video")');
   await second.evaluate('document.querySelector("#theme-wallpaper-layer video").dispatchEvent(new Event("error"))');
   await second.wait('!!document.querySelector("#theme-wallpaper-layer img") && !document.querySelector("#theme-wallpaper-layer video")');

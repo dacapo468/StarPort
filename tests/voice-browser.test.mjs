@@ -88,6 +88,7 @@ test('dictation progress preserves the sweep across status updates and interpola
     const browser = await startEdge(join(dir, 'edge'));
     clients.push(browser);
     const { evaluate: js, wait, call } = browser;
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await call('Page.navigate', { url });
     await wait('typeof state !== "undefined" && state.loaded && !!window.StarportVoice');
     await js('document.querySelector(".first-theme-dialog[open] button")?.click();StarportVoiceSettings.open()');
@@ -253,7 +254,7 @@ test('setup in this dialog offers Start dictation only when ready, returns focus
       'navigator.mediaDevices.getUserMedia = async () => { micCalls++; throw new DOMException("fixture", "NotAllowedError"); };'
     ].join('\n') });
     await call('Page.navigate', { url });
-    await wait('typeof state !== "undefined" && state.loaded && !!StarportVoice');
+    await wait('typeof state !== "undefined" && state.loaded && !!globalThis.StarportVoice && !!globalThis.StarportVoiceSettings');
     await js('document.querySelector(".first-theme-dialog[open] button")?.click()');
     await wait('!document.querySelector("dialog[open]") && $("#voice-mic").getClientRects().length > 0');
     await js('StarportVoiceSettings.open()');

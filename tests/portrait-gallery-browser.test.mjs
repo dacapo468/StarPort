@@ -169,7 +169,8 @@ test('portrait viewer and character settings share previews and explicit saves',
   await loaded(preview,'glm-apprentice-fox-chibi.png');
   for (const [theme,lang,width,height] of [['deep-space','zh',1440,900],['light','en',320,700],['sea','zh',390,850],['port','en',870,540]]) {
     await viewport(width,height);
-    await evaluate('StarportTheme.set('+q(theme)+');applyLanguage('+q(lang)+')');
+    await evaluate('applyLanguage('+q(lang)+')');
+    assert.equal(await evaluate('StarportTheme.set('+q(theme)+')'), true);
     await frames();
     await key('ArrowRight');
     await loaded(preview,'glm-winter.png');

@@ -1368,6 +1368,12 @@ function setHostHidden(hidden) {
     store.suspendRefresh();
   } else {
     const theme = globalThis.StarportTheme;
+    // A suspended frame can miss storage and server events. Paint the host's
+    // committed theme on the first frame while refreshing from the server.
+    const hostTheme = isEmbedded && window.parent.StarportTheme;
+    if (theme && hostTheme && !hostTheme.previewing && hostTheme.revision > theme.revision) {
+      theme.accept({ activeId: hostTheme.activeId, revision: hostTheme.revision, theme: structuredClone(hostTheme.config) });
+    }
     void theme?.pull();
     app.theme = theme?.theme ?? app.theme;
     readLandmarkColors();

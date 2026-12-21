@@ -510,7 +510,7 @@ test('Edge preserves each conversation’s next companion through navigation and
       const chat = chats.Race;
       const watcher = await browser.newWindow();
       await watcher.call('Page.navigate', { url: origin });
-      await watcher.wait('typeof state !== "undefined" && state.chats.length && StarportWorkflows.status === "ready"');
+      await watcher.wait('typeof state !== "undefined" && state.chats.length && globalThis.StarportWorkflows?.status === "ready"');
       await watcher.evaluate('openChat(' + value(chat.id) + ')');
       await open(chat); await expectSelection(old);
       await evaluate(`window.staleResponse = false;
