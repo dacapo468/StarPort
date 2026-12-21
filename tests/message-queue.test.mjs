@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import vm from 'node:vm';
@@ -104,12 +104,16 @@ test('queue moves persist through reopen and backup, including rows from the old
   const second=store.queue.add(chat.id,{text:'second',clientId:'second'});
   const restored=new Store(':memory:');
   try{
+    store.queue.change(store.queue.list(other.id)[0],'held',{error:'当前任务已停止，请确认后继续发送。'});
     // Emulate a database written before ordering was supported.
     if(store.db.prepare('PRAGMA table_info(queued_messages)').all().some(row=>row.name==='position'))
       store.db.exec('ALTER TABLE queued_messages DROP COLUMN position');
+    store.db.exec('ALTER TABLE queue_versions DROP COLUMN paused; ALTER TABLE queue_versions DROP COLUMN pause_reason');
     store.close();
     store=new Store(file);
     const version=store.queue.snapshot(chat.id).queueVersion;
+    assert.equal(store.queue.snapshot(other.id).queuePauseReason,'服务已重新启动');
+    assert.equal(store.queue.list(other.id)[0].details.error,undefined);
     assert.deepEqual(store.queue.list(chat.id).map(row=>row.id),[first.id,second.id]);
     store.queue.move(chat.id,{id:second.id,overId:first.id,queueVersion:version});
     assert.equal(store.queue.snapshot(chat.id).queueVersion,version+1);
@@ -123,7 +127,7 @@ test('queue moves persist through reopen and backup, including rows from the old
     restored.import(backup);
     const chats=restored.db.prepare('SELECT id FROM chats').all();
     assert.ok(chats.some(({id})=>JSON.stringify(contents(restored,id))===JSON.stringify(['second','first','third'])));
-  }finally{store.close();restored.close();}
+  }finally{store.close();restored.close();await rm(folder,{recursive:true,force:true});}
 });
 
 test('queue order route rejects stale and blocked moves and dispatches each message in saved order',async()=>{
@@ -205,7 +209,7 @@ for(const provider of ['codex','claude'])test('only explicit steer sends a queue
   }finally{await f.close();}
 });
 
-test('removing a paused queue head resumes remaining ready messages after completion',async()=>{
+test('removing a queue head being edited lets remaining ready messages send after completion',async()=>{
   const f=fixture();
   try{
     await f.runner.start(f.chat.id,'initial');await until(()=>f.calls.length);const head=add(f,'paused');add(f,'next');
@@ -233,12 +237,35 @@ test('in-flight steering is protected against delete/edit while a completion rac
   }finally{ack.resolve();release.resolve();await runner.close();store.close();}
 });
 
+test('failed steering pauses the remaining queue and keeps the error on that message',async()=>{
+  const f=fixture(),{store,runner,chat:{id}}=f;
+  try{
+    const run=await runner.start(id,'initial');
+    await until(()=>runner.state(id).inputReady);
+    runner.active.get(id).control.steer=async()=>{throw Error('native input unavailable');};
+    const first=add(f,'steer me');
+    add(f,'later');
+    await assert.rejects(runner.steerQueued(id,first.id,{revision:first.revision,runId:run.id}),/native input unavailable/);
+    const snapshot=store.queue.snapshot(id);
+    assert.equal(snapshot.queuePauseReason,'引导未送达');
+    assert.deepEqual(snapshot.queue.map(row=>[row.state,row.details.error]),[['held','native input unavailable'],['held',undefined]]);
+    const done=runner.active.get(id).done;
+    f.release.resolve();await done;
+    assert.equal(f.calls.length,1);
+  }finally{await f.close();}
+});
+
 for(const failure of [false,true])test((failure?'failure':'stop')+' holds queued drafts instead of starting more work',async()=>{
   const f=fixture('codex',failure);
   try{
     await f.runner.start(f.chat.id,'initial');await until(()=>f.calls.length);const row=add(f,'keep queued');const run=f.runner.active.get(f.chat.id);
     if(failure)f.release.resolve();else await f.runner.stop(f.chat.id);await run.done;
     assert.equal(f.calls.length,1);assert.equal(f.store.queue.get(f.chat.id,row.id).state,'held');assert.equal(f.store.messages(f.chat.id).length,2);
+    const snapshot=f.store.queue.snapshot(f.chat.id);
+    assert.equal(snapshot.queuePaused,true);
+    assert.equal(snapshot.queuePauseReason,failure?'当前任务已失败':'当前任务已停止');
+    assert.equal(snapshot.queue[0].details.error,undefined);
+    if(!failure)assert.equal(snapshot.queueVersion,2,'stop and finalization pause only once');
     await f.runner.dispatchQueue(f.chat.id);assert.equal(f.calls.length,1);
     const held=f.store.queue.get(f.chat.id,row.id);await f.runner.dispatchQueue(f.chat.id,row.id,held.revision);await until(()=>f.calls.length===2&&!f.runner.active.has(f.chat.id));assert.equal(f.store.queue.list(f.chat.id).length,0);
   }finally{await f.close();}
@@ -255,6 +282,172 @@ test('stop while editing keeps the updated draft held and never resumes it impli
   }finally{await f.close();}
 });
 
+test('queue pause and resume routes drain in order whether the conversation is idle or running',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'starport-queue-pause-'));
+  const gates=[gate(),gate(),gate()];
+  let nativeCalls=0;
+  const hub=createHub({port:0,dataDir:folder,registry,muteAlerts:true,implementations:{
+    codex:async({emit,setControl})=>{
+      const block=gates[nativeCalls++];
+      setControl({inputMode:'queue',stop:()=>block?.resolve()});
+      if(block)await block.promise;
+      emit({type:'replace',text:'Done'});
+    }
+  }});
+  try{
+    const {store,runner}=hub;
+    const base='http://127.0.0.1:'+await hub.listen();
+    const {id}=store.newChat({provider:'codex',workspace:folder,options:selected()});
+    const route=base+'/api/chats/'+id+'/queue';
+    const post=(action,headers={})=>fetch(route+'/'+action,{method:'POST',headers:{'X-Hub-Token':hub.token,...headers}});
+    const press=async action=>{const result=await post(action);assert.equal(result.status,200);return result.json();};
+    const users=()=>store.messages(id).filter(row=>row.role==='user').map(row=>row.content);
+    const enqueue=(text,run)=>runner.enqueue(id,{text,clientId:text,runId:run.id}).queued;
+    assert.equal((await post('pause',{'X-Hub-Token':''})).status,401);
+    assert.equal((await post('resume',{Origin:'https://example.invalid'})).status,403);
+    await runner.stop(id);
+    assert.equal(store.queue.meta(id),undefined);
+    const first=await runner.start(id,'initial');
+    await until(()=>nativeCalls===1);
+    enqueue('one',first);enqueue('two',first);
+    const paused=await press('pause');
+    assert.equal(paused.queuePaused,true);
+    assert.equal(paused.queuePauseReason,null);
+    assert.equal((await press('pause')).queueVersion,paused.queueVersion);
+    assert.equal(runner.state(id).id,first.id);
+    const firstDone=runner.active.get(id).done;
+    gates[0].resolve();await firstDone;
+    assert.deepEqual(users(),['initial']);
+    const resumed=await press('resume');
+    assert.equal(resumed.queuePaused,false);
+    assert.deepEqual(users(),['initial','one']);
+    await until(()=>nativeCalls===2);
+    assert.equal((await press('pause')).queuePaused,true);
+    assert.equal((await press('resume')).queuePaused,false);
+    assert.deepEqual(users(),['initial','one']);
+    gates[1].resolve();await until(()=>nativeCalls===3);
+    gates[2].resolve();await until(()=>!runner.waiting(id));
+    assert.deepEqual(users(),['initial','one','two']);
+    assert.equal(store.queue.snapshot(id).queue.length,0);
+  }finally{
+    for(const gate of gates)gate.resolve();
+    await hub.close();
+    await rm(folder,{recursive:true,force:true});
+  }
+});
+
+test('new tasks, reordering and queue edits preserve the paused state until an explicit resume',async()=>{
+  const f=fixture();
+  const {store,runner,chat:{id}}=f;
+  const queue=store.queue;
+  const users=()=>store.messages(id).filter(row=>row.role==='user').map(row=>row.content);
+  try{
+    const first=await runner.start(id,'first');
+    await until(()=>f.calls.length===1);
+    const one=add(f,'one'),two=add(f,'two'),extra=add(f,'extra');
+    queue.hold(id,'当前任务已停止');
+    const firstDone=runner.active.get(id).done;
+    f.release.resolve();await firstDone;
+    const another=await runner.start(id,'another');
+    const three=runner.enqueue(id,{text:'three',clientId:'three',runId:another.id}).queued;
+    assert.equal(three.state,'held');
+    await until(()=>!runner.waiting(id));
+    assert.deepEqual(users(),['first','another']);
+    const assertPaused=()=>{
+      const snapshot=queue.snapshot(id);
+      assert.equal(snapshot.queuePaused,true);
+      assert.equal(snapshot.queuePauseReason,'当前任务已停止');
+    };
+    assertPaused();
+    runner.moveQueued(id,{id:two.id,overId:one.id,queueVersion:queue.snapshot(id).queueVersion});
+    const {revision:rev}=queue.get(id,one.id);
+    const edited=queue.beginEdit(id,one.id,rev);
+    runner.editQueued(id,one.id,{revision:edited.revision,text:'updated one'});
+    const editing=queue.beginEdit(id,extra.id,queue.get(id,extra.id).revision);
+    runner.cancelQueuedEdit(id,extra.id,{revision:editing.revision});
+    runner.deleteQueued(id,extra.id,{revision:queue.get(id,extra.id).revision});
+    assertPaused();
+    const head=queue.beginEdit(id,two.id,queue.get(id,two.id).revision);
+    assert.equal(runner.pauseQueue(id).queue[0].revision,head.revision);
+    const resumed=await runner.resumeQueue(id);
+    assert.equal(resumed.queuePaused,false);
+    assert.equal(resumed.queue[0].state,'editing');
+    assert.deepEqual(users(),['first','another']);
+    runner.editQueued(id,two.id,{revision:head.revision,text:'updated two'});
+    await until(()=>users().length===5&&!runner.waiting(id));
+    assert.deepEqual(users(),['first','another','updated two','updated one','three']);
+    const last=queue.add(id,{text:'last',clientId:'last'});
+    const lastEdit=queue.beginEdit(id,last.id,last.revision);
+    const paused=runner.pauseQueue(id);
+    assert.equal(paused.queuePaused,true);
+    assert.equal(paused.queue[0].state,'editing');
+    assert.equal(paused.queue[0].revision,lastEdit.revision);
+    runner.deleteQueued(id,last.id,{revision:lastEdit.revision});
+    assert.equal(queue.meta(id).paused,0);
+    assert.equal(queue.snapshot(id).queuePauseReason,null);
+    const offline=runner.enqueue(id,{text:'new queue',clientId:'new-queue'},{offlineText:true});
+    assert.equal(offline.queued.state,'queued');
+    await until(()=>users().at(-1)==='new queue'&&!runner.waiting(id));
+  }finally{await f.close();}
+});
+
+test('failed claims preserve concurrent pauses and explicit retries suppress duplicate failure notifications',async()=>{
+  const f=fixture(),{store,runner,chat:{id}}=f;
+  const queue=store.queue,notices=[];
+  runner.onFinished=notice=>notices.push(notice);
+  const change=queue.change.bind(queue);
+  try{
+    queue.add(id,{text:'issue',clientId:'issue',workflow:{mountId:'missing'}});
+    queue.add(id,{text:'wait',clientId:'wait'});
+    queue.change=(row,state,...args)=>{
+      if(state==='dispatching')queue.pause(id);
+      return change(row,state,...args);
+    };
+    await assert.rejects(runner.dispatchQueue(id),{status:409});
+    assert.equal(notices.length,0);
+    assert.equal(queue.snapshot(id).queuePauseReason,null);
+    assert.ok(queue.list(id).every(row=>!row.details.error));
+    queue.change=change;
+    await assert.rejects(runner.resumeQueue(id),/工作流已卸下/);
+    const failed=queue.snapshot(id);
+    assert.equal(failed.queuePaused,true);
+    assert.equal(failed.queuePauseReason,'上一条未发送成功');
+    assert.match(failed.queue[0].details.error,/工作流已卸下/);
+    assert.equal(failed.queue[1].details.error,undefined);
+    assert.equal(notices.length,0);
+    runner.editQueued(id,failed.queue[0].id,{revision:failed.queue[0].revision,text:'fixed',target:{provider:'codex'}});
+    assert.equal(queue.snapshot(id).queuePaused,true);
+    f.release.resolve();await runner.resumeQueue(id);
+    await until(()=>f.calls.length===2&&!runner.waiting(id));
+    assert.deepEqual(store.messages(id).filter(row=>row.role==='user').map(row=>row.content),['fixed','wait']);
+  }finally{await f.close();}
+});
+
+test('stopping during queued provider startup keeps the stop reason and unsent drafts',async()=>{
+  const store=new Store(':memory:'),probing=gate(),probed=gate(),notices=[];
+  const runner=new Runner(store,{...registry,probe:async()=>{
+    probing.resolve();
+    await probed.promise;
+    return {loggedIn:true};
+  }},()=>{},{});
+  runner.onFinished=notice=>notices.push(notice);
+  try{
+    const {id}=store.newChat({provider:'codex',workspace:process.cwd(),options:selected()});
+    store.queue.add(id,{text:'starting',clientId:'starting'});
+    store.queue.add(id,{text:'waiting',clientId:'waiting'});
+    const dispatch=assert.rejects(runner.dispatchQueue(id),{name:'AbortError'});
+    await probing.promise;
+    await runner.stop(id);
+    probed.resolve();
+    await dispatch;
+    const snapshot=store.queue.snapshot(id);
+    assert.equal(snapshot.queuePauseReason,'当前任务已停止');
+    assert.deepEqual(snapshot.queue.map(row=>[row.state,row.details.error]),[['held',undefined],['held',undefined]]);
+    assert.deepEqual(notices,[]);
+    assert.equal(store.messages(id).length,0);
+  }finally{probed.resolve();await runner.close();store.close();}
+});
+
 test('queue survives reopening and backups while cancelled drafts and unrelated chats stay separate',async()=>{
   const folder=await mkdtemp(join(tmpdir(),'starport-queue-')),file=join(folder,'hub.sqlite');let store=new Store(file);
   const chat=store.newChat({provider:'codex',workspace:process.cwd()}),other=store.newChat({provider:'claude',workspace:process.cwd()});
@@ -262,11 +455,18 @@ test('queue survives reopening and backups while cancelled drafts and unrelated 
   store.close();store=new Store(file);const restored=new Store(':memory:');
   try{
     assert.equal(store.queue.get(chat.id,row.id).state,'held');assert.equal(store.queue.get(other.id,row.id),null);
+    assert.equal(store.queue.snapshot(chat.id).queuePauseReason,'服务已重新启动');
+    assert.equal(store.queue.get(chat.id,row.id).details.error,undefined);
     restored.import(store.export());assert.equal(restored.queue.db.prepare('SELECT count(*) AS n FROM queued_messages').get().n,2);
     assert.ok(restored.queue.db.prepare("SELECT count(*) AS n FROM queued_messages WHERE state!='held'").get().n===0);
+    for(const {chat_id} of restored.db.prepare('SELECT DISTINCT chat_id FROM queued_messages').all()){
+      const snapshot=restored.queue.snapshot(chat_id);
+      assert.equal(snapshot.queuePauseReason,'已从备份恢复');
+      assert.equal(snapshot.queue[0].details.error,undefined);
+    }
     store.queue.remove(chat.id,row.id,store.queue.get(chat.id,row.id).revision);assert.equal(store.queue.get(other.id,otherRow.id).content,'other draft');
     store.deleteChat(other.id);assert.equal(store.queue.list(other.id).length,0);assert.equal(store.queue.snapshot(other.id).queueVersion,0);
-  }finally{store.close();restored.close();}
+  }finally{store.close();restored.close();await rm(folder,{recursive:true,force:true});}
 });
 
 test('an edited queued request is idempotent even after automatic delivery',async()=>{
@@ -286,8 +486,12 @@ test('dispatch failure retains a queued draft, rolls back switched provider, and
   const runner=new Runner(store,localRegistry,()=>{},{});
   try{
     const chat=store.newChat({provider:'codex',workspace:process.cwd(),options:selected()}),row=store.queue.add(chat.id,{text:'keep',clientId:'keep'});
+    store.queue.add(chat.id,{text:'after',clientId:'after'});
     await assert.rejects(()=>runner.dispatchQueue(chat.id),/offline/);
     assert.equal(store.queue.get(chat.id,row.id).state,'held');
+    const snapshot=store.queue.snapshot(chat.id);
+    assert.equal(snapshot.queuePauseReason,'上一条未发送成功');
+    assert.deepEqual(snapshot.queue.map(row=>[row.state,row.details.error]),[['held','offline'],['held',undefined]]);
     assert.equal(store.messages(chat.id).length,0);
     store.updateChat(chat.id,{provider:'claude'});
     store.setSetting('world.chatCompanions',{[chat.id]:'c_claude'});
@@ -301,6 +505,52 @@ test('dispatch failure retains a queued draft, rolls back switched provider, and
     assert.equal(store.queue.get(chat.id,row.id).state,'held');
     assert.equal(store.chat(chat.id).provider,'claude');
     assert.equal(store.setting('world.chatCompanions')[chat.id],'c_claude');
+  }finally{await runner.close();store.close();}
+});
+
+for(const provider of ['codex','claude'])test('a placeholder survives failed queued '+provider+' launch and clears on acceptance',async()=>{
+  const store=new Store(':memory:');
+  let offline=true;
+  const runner=new Runner(store,{...registry,probe:async id=>{
+    assert.equal(id,provider);
+    assert.equal(store.chat(chat.id).options.placeholderProvider,undefined);
+    if(offline)throw Error('fixture offline');
+    return {loggedIn:true};
+  }},()=>{},{[provider]:async({emit})=>emit({type:'replace',text:'Queued reply'})});
+  const original={placeholderProvider:true,...selected(provider)};
+  const chat=store.newChat({provider:'codex',project_bound:1,workspace:process.cwd(),options:original});
+  try{
+    // No option changes are needed when the selected queue target is the placeholder's own provider.
+    const row=store.queue.add(chat.id,{provider,text:'Queued direct turn',clientId:'first-direct'});
+    await assert.rejects(runner.dispatchQueue(chat.id),/fixture offline/);
+    assert.equal(store.chat(chat.id).provider,'codex');
+    assert.deepEqual(store.chat(chat.id).options,original);
+    assert.deepEqual(store.messages(chat.id),[]);
+    const held=store.queue.get(chat.id,row.id);
+    assert.equal(held.state,'held');
+    offline=false;
+    const accepted=await runner.dispatchQueue(chat.id,held.id,held.revision);
+    await accepted.done;
+    assert.equal(store.chat(chat.id).provider,provider);
+    assert.equal(store.chat(chat.id).options.placeholderProvider,undefined);
+    assert.equal(store.messages(chat.id).at(-1).content,'Queued reply');
+    assert.deepEqual(store.queue.list(chat.id),[]);
+  }finally{await runner.close();store.close();}
+});
+
+test('a first direct turn clears its placeholder without a companion gear',async()=>{
+  const store=new Store(':memory:');
+  const runner=new Runner(store,registry,()=>{},{codex:async({emit})=>emit({type:'replace',text:'Direct reply'})});
+  try{
+    const chat=store.newChat({provider:'codex',project_bound:1,workspace:process.cwd(),
+      options:{placeholderProvider:true,...selected()}});
+    const background=await runner.start(chat.id,'Background turn',[],{background:true});
+    await background.done;
+    assert.equal(store.chat(chat.id).options.placeholderProvider,true);
+    const direct=await runner.start(chat.id,'Direct turn');
+    await direct.done;
+    assert.equal(store.chat(chat.id).options.placeholderProvider,undefined);
+    assert.equal(store.messages(chat.id).at(-1).content,'Direct reply');
   }finally{await runner.close();store.close();}
 });
 
@@ -394,6 +644,26 @@ test('late queue snapshots cannot restore deleted entries and queued question an
   assert.equal(state.queue.length,0);assert.equal(context.StarportQuestions.latest(state).questions.length,1);
 });
 
+test('live queue state tracks metadata-only pauses and ignores stale snapshots',async()=>{
+  const context=vm.createContext({});
+  vm.runInContext(await readFile(new URL('../public/live.js',import.meta.url),'utf8'),context);
+  const state={chat:{id:'chat'},messages:[],queue:[],queueVersion:0};
+  const queue=[{id:'q',state:'editing'}];
+  const apply=(queueVersion,metadata)=>context.StarportLive.applyUpdate(state,{chatId:'chat',queue,queueVersion,...metadata});
+  apply(1,{queuePaused:false});
+  assert.equal(apply(2,{queuePaused:true,queuePauseReason:'当前任务已停止'}).currentChanged,true);
+  apply(1,{queuePaused:false,queuePauseReason:null});
+  assert.equal(state.queuePaused,true);
+  assert.equal(state.queuePauseReason,'当前任务已停止');
+  assert.equal(apply(3,{queuePaused:false}).currentChanged,true);
+  assert.equal(state.queuePauseReason,null);
+  apply(2,{queuePaused:true,queuePauseReason:'当前任务已停止'});
+  assert.equal(state.queuePaused,false);
+  context.StarportLive.applyUpdate(state,{chatId:'chat',queue:[{id:'q',state:'held'}],queueVersion:4});
+  assert.equal(state.queuePaused,true);
+  assert.equal(state.queuePauseReason,null);
+});
+
 test('queue UI collapses to a single preview header bar and persists collapsed state across updates',async()=>{
   const store=new Map();
   const makeNode=(tag,attrs={},children=[])=>{
@@ -425,23 +695,24 @@ test('queue UI collapses to a single preview header bar and persists collapsed s
   const t=(s,v={})=>s.replace(/\{(\w+)\}/g,(_,k)=>String(v[k]??''));
   const state={chat:{id:'c1'},run:{id:'r1',inputMode:'queue',inputReady:false},queue:[{id:'q1',state:'queued',revision:0,content:'第一条排队消息',details:{attachments:[{id:'a1'}]}}]};
   const opts={state,el:makeNode,t,language:'zh',action:async()=>{},onError:()=>{}};
+  const toggle=()=>root.children[0].children.find(node=>node.attrs.class==='queue-toggle');
   context.StarportQueue.render(root,opts);
   assert.equal(root.hidden,false);
   assert.equal(root.classList.has('collapsed'),false);
   assert.equal(root.querySelectorAll('.queue-item').length,1);
-  assert.equal(root.children[0].getAttribute('aria-expanded'),'true');
-  root.children[0].onclick();
+  assert.equal(toggle().getAttribute('aria-expanded'),'true');
+  toggle().onclick();
   assert.equal(root.classList.has('collapsed'),true);
   assert.equal(store.get('starport-queue-collapsed'),'1');
   assert.equal(root.querySelectorAll('.queue-item').length,0);
-  assert.equal(root.children[0].getAttribute('aria-expanded'),'false');
-  const preview=root.children[0].children[0].children.find(n=>n.attrs?.class==='queue-preview');
+  assert.equal(toggle().getAttribute('aria-expanded'),'false');
+  const preview=toggle().children[0].children.find(n=>n.attrs?.class==='queue-preview');
   assert.match(preview.textContent,/第一条排队消息.*1 个附件/);
   state.queue=[...state.queue,{id:'q2',state:'queued',revision:0,content:'第二条排队消息',details:{}}];
   context.StarportQueue.render(root,opts);
   assert.equal(root.classList.has('collapsed'),true);
   assert.equal(root.querySelectorAll('.queue-item').length,0);
-  root.children[0].onclick();
+  toggle().onclick();
   assert.equal(root.classList.has('collapsed'),false);
   assert.equal(root.querySelectorAll('.queue-item').length,2);
 
@@ -455,7 +726,7 @@ test('queue UI collapses to a single preview header bar and persists collapsed s
   assert.ok(!labels(firstItem).includes('当前协作完成后发送'));
   state.collabRunning=false;
   context.StarportQueue.render(root,opts);
-  assert.ok(labels(root.querySelectorAll('.queue-item')[0]).includes('发送'));
+  assert.ok(!labels(root.querySelectorAll('.queue-item')[0]).includes('发送'));
   assert.ok(!labels(root.querySelectorAll('.queue-item')[0]).includes('引导'));
 });
 

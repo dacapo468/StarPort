@@ -130,16 +130,22 @@ export class CitationService {
   chat(id) {
     if (!id) return null;
     if (typeof id !== 'string' || !/^[\w-]{1,100}$/.test(id)) throw fail('对话无效');
-    const chat = this.store.chat(id);
+    let chat = this.store.chat(id);
+    if (!chat) {
+      const ownerId = this.store.setting('latex.links', {})?.[id]?.owner;
+      const owner = ownerId && this.store.chat(ownerId);
+      if (owner) chat = { ...owner, id };
+    }
     if (!chat || chat.options?.desk) throw fail('找不到对话', 404);
     return chat;
   }
 
   async latexProject(chat) {
-    if (!chat?.workspace) return null;
-    const linked = this.store.setting('latex.links', {})?.[chat.id]?.root;
-    if (!linked) return null;
-    const root = await resolveInside(chat.workspace, linked).catch(() => null);
+    if (!chat) return null;
+    const link = this.store.setting('latex.links', {})?.[chat.id];
+    const workspace = link?.workspace || chat.workspace;
+    if (!link?.root || !workspace) return null;
+    const root = await resolveInside(workspace, link.root).catch(() => null);
     return root ? { workspace: root.root, rootRel: root.rel } : null;
   }
 
@@ -209,12 +215,16 @@ export class CitationService {
   }
 
   async start(input) {
-    const chat = this.chat(input.chatId);
     if (!['latex', 'pdf'].includes(input.mode)) throw fail('请选择 LaTeX 或 PDF 文档');
+    const priorLatex = input.mode === 'latex' && input.fromRunId ? this.get(input.fromRunId) : null;
+    if (priorLatex && (priorLatex.mode !== 'latex' || !priorLatex.workspace)) throw fail('找不到历史 LaTeX 文稿', 404);
+    const chat = this.chat(priorLatex ? priorLatex.chatId : input.chatId);
     let workspace = '', path = '', manuscript = null, docKey;
     if (input.mode === 'latex') {
-      const project = input.rootRel && chat?.workspace
-        ? { workspace: chat.workspace, rootRel: input.rootRel } : await this.latexProject(chat);
+      let project;
+      if (priorLatex) project = { workspace: priorLatex.workspace, rootRel: priorLatex.path };
+      else if (input.rootRel) project = chat?.workspace && { workspace: chat.workspace, rootRel: input.rootRel };
+      else project = await this.latexProject(chat);
       if (!project) throw fail('对话尚未关联 LaTeX 工程');
       const target = await resolveInside(project.workspace, project.rootRel);
       workspace = target.root;
@@ -464,6 +474,17 @@ export class CitationService {
       return readPdf(join(this.dataDir, 'papers', ref.paperKey, 'source-' + ref.sourceHash + '.pdf'), signal);
     }
     throw fail('所选 PDF 暂不可用', 404);
+  }
+
+  async revealTarget(runId, claimId) {
+    const run = this.get(runId), claim = run.claims.find(item => item.id === claimId);
+    if (run.mode !== 'latex' || !claim?.file || !run.chatId) throw fail('文件不存在', 404);
+    const chat = this.chat(run.chatId);
+    const link = this.store.setting('latex.links', {})?.[chat.id];
+    const workspace = link?.workspace || chat.workspace;
+    const directory = link?.root && workspace && await realpath(workspace).catch(() => null);
+    if (!directory || directory !== run.workspace) throw fail('当前 TeX 项目与这条核查记录的目录不同。', 409);
+    return { chatId: chat.id, workspace, path: claim.file, line: claim.line };
   }
 
   async synctex(runId, claimId) {

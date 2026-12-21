@@ -177,7 +177,8 @@
     const page = data.page || data.messagePage;
     const entry = {
       chat: data.chat, messages: data.messages, queue: data.queue,
-      queueVersion: data.queueVersion, context: data.context, seenAt: Date.now(),
+      queueVersion: data.queueVersion, queuePaused: data.queuePaused, queuePauseReason: data.queuePauseReason,
+      context: data.context, seenAt: Date.now(),
       ...(page ? { page: {
         hasOlder: page.hasOlder, olderCount: page.olderCount, totalCount: page.totalCount, oldestId: page.oldestId
       } } : {})

@@ -8,8 +8,9 @@ import sharp from 'sharp';
 import { PluginHost } from '../src/plugins.mjs';
 import { Workshop } from '../src/workshop/manager.mjs';
 import { handleWorkshop } from '../src/workshop/http.mjs';
-import { mirrorName } from '../src/workshop/sources.mjs';
-import { publisher, confirmation } from './fixtures/workshop.mjs';
+import { mirrorName, WorkshopSources } from '../src/workshop/sources.mjs';
+import { verifyCatalog } from '../src/workshop/format.mjs';
+import { publisher, confirmation, currentCatalog } from './fixtures/workshop.mjs';
 
 async function fixture(t, p, items) {
   const dataDir = await mkdtemp(join(tmpdir(), 'starport-workshop-transaction-'));
@@ -24,7 +25,7 @@ async function fixture(t, p, items) {
     f.requests.push(url.pathname);
     assert.equal(init.redirect, 'manual');
     if (f.offline || url.hostname !== '127.0.0.1') throw Error('unavailable');
-    if (url.pathname === '/catalog.json') return Response.json(f.remote);
+    if (url.pathname === '/' + currentCatalog) return Response.json(f.remote);
     if (f.gate) await f.gate;
     const bytes = p.packets.get(url.pathname);
     return bytes ? new Response(bytes) : new Response('', { status: 404 });
@@ -50,6 +51,26 @@ async function fixture(t, p, items) {
   await f.open();
   return f;
 }
+
+test('three proxy failures skip additional remote sources and still verify the signed local directory', async t => {
+  const p = publisher(), item = p.release(), catalog = p.catalog([item]);
+  const localDir = await mkdtemp(join(tmpdir(), 'starport-workshop-offline-'));
+  t.after(() => rm(localDir, { recursive: true, force: true }));
+  const name = join(localDir, 'catalog.json');
+  const validate = bytes => verifyCatalog(JSON.parse(bytes), p.keys);
+  for (const reason of ['proxy_auth', 'proxy_unreachable', 'proxy_unsupported']) {
+    const attempts = [];
+    const sources = new WorkshopSources({ localDir, mirror: 'https://mirror.test/', preferChina: true,
+      fetcher: async url => { attempts.push(url.hostname); throw Object.assign(Error('fixture'), { reason }); } });
+    await writeFile(name, JSON.stringify(catalog));
+    assert.deepEqual(await sources.get(null, { validate }), catalog);
+    assert.deepEqual(attempts, ['mirror.test']);
+    assert.equal(sources.activeSource, 'local');
+    await writeFile(name, JSON.stringify({ ...catalog, sequence: catalog.sequence + 1 }));
+    await assert.rejects(sources.get(null, { validate }));
+    assert.equal(attempts.length, 2);
+  }
+});
 
 test('community code requires local explicit consent for the exact digest, including upgrade and reinstall', async t => {
   const p = publisher(), one = p.release(), two = p.release({ version: '1.0.1' });
@@ -145,7 +166,7 @@ test('the sidecar reuses local bytes, finds new online releases and never masks 
   const f = await fixture(t, p, [one]), w = f.workshop;
   w.sources.localDir = f.dataDir;
   await mkdir(join(f.dataDir, 'packages'), { recursive: true });
-  await writeFile(join(f.dataDir, 'catalog.json'), JSON.stringify(p.catalog([one])));
+  await writeFile(join(f.dataDir, currentCatalog), JSON.stringify(p.catalog([one])));
   await writeFile(join(f.dataDir, mirrorName(one)), p.packets.get('/' + mirrorName(one)));
   await w.install(one.id, confirmation(one));
   assert.deepEqual(f.requests, []);
@@ -237,7 +258,7 @@ test('untrusted catalogs cannot replace the cache and a removed package stays re
   await f.publish([item]);
   await f.workshop.install(item.id, confirmation(item));
   await f.workshop.remove(item.id);
-  const cached = join(f.dataDir, 'packages', 'catalog.json');
+  const cached = join(f.dataDir, 'packages', currentCatalog);
   const good = await readFile(cached);
   f.remote = { ...p.catalog([], 3), sequence: 8 };
   const response = await f.workshop.refresh();

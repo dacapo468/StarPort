@@ -672,19 +672,25 @@ test('Edge starts fresh after changing, continuing or cancelling a queue entry w
         await workflows.runs.get(result.run)?.promise;
         await browser.wait("state.messages.some(m=>m.content==='另一个窗口改为 B')");
       }else{
-        if(action==='send-held'||action==='refresh-seats'){
-          store.queue.change(row,'held',{...row.details,...action==='refresh-seats'?{seatSnapshotInvalid:true}:{}});
+        if(action==='refresh-seats'){
+          store.queue.change(row,'held',{...row.details,seatSnapshotInvalid:true});
           runner.broadcast('message',runner.packet(chat.id));
-          await browser.wait("state.queue.some(item=>item.state==='held')");
+        }else if(action==='send-ready'){
+          await browser.wait("document.querySelector('.queue-pause-toggle')?.textContent==='暂停队列'");
+          await browser.evaluate("document.querySelector('.queue-pause-toggle').click()");
+        }else{
+          runner.pauseQueue(chat.id);
         }
+        await browser.wait("state.queuePaused && document.querySelector('.queue-pause-toggle')?.textContent==='继续发送'");
         if(action==='refresh-seats'){
           await button('改用当前席位');
           await browser.wait("state.queue.some(item=>!item.details.seatSnapshotInvalid)");
           await assertRetired();
         }
-        await browser.wait("!![...document.querySelectorAll('.queue-action')].find(button=>button.textContent==='发送'&&!button.disabled)");
-        await button('发送');
+        await browser.wait("!document.querySelector('.queue-pause-toggle')?.disabled");
+        await browser.evaluate("document.querySelector('.queue-pause-toggle').click()");
         await until(()=>count(text)===1,'manually sent queue entry started');
+        await until(async()=>!await browser.evaluate(pendingExpression),'resume retires the exact request');
       }
       await until(()=>!workflows.runs.size&&!runner.dispatching.has(chat.id),'the queue operation has settled');
       await browser.wait('!state.queue.length && !StarportWorkflows.chatBusy('+q(chat.id)+')');

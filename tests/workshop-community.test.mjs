@@ -85,7 +85,7 @@ function codeRelease(p, id, version, registration = '') {
 }
 
 test('community HTTP install binds review and consent to the exact ZIP, then hot updates, toggles and removes it', async t => {
-  const p = publisher();
+  const p = publisher('^0.4.0');
   const first = codeRelease(p, 'community-notes', '1.0.0');
   const second = codeRelease(p, first.id, '1.1.0');
   const f = await fixture(t, p, [first]);
@@ -146,7 +146,7 @@ test('community HTTP install binds review and consent to the exact ZIP, then hot
 });
 
 test('community Cordis registration rejects a foreign route and disposes partial activation', async t => {
-  const p = publisher();
+  const p = publisher('^0.4.0');
   const foreignRoute = '/api/user-plugins/other-fixture/version';
   const item = codeRelease(p, 'community-bad-namespace', '1.0.0',
     '  ctx.routes.add(' + JSON.stringify(foreignRoute) + ', () => ({ data: "incorrect" }));');
@@ -161,7 +161,7 @@ test('community Cordis registration rejects a foreign route and disposes partial
 });
 
 test('community workflow, companion, player and portrait have isolated data lifecycles over HTTP', async t => {
-  const p = publisher();
+  const p = publisher('^0.4.0');
   const blue = await png('#335599');
   const green = await png('#557744');
   const tagged = await sharp(blue).withExif({ IFD0: { Artist: 'Private fixture name' } }).webp().toBuffer();

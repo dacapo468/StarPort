@@ -33,6 +33,10 @@ export function registerCitationCheck(ctx, { fetchImpl } = {}) {
     review: { POST: async ({ read }) => service.review(await read(4096)) },
     upload: { POST: async ({ read }) => service.upload(await read(48 * 1024 * 1024)) },
     reaudit: { POST: async ({ read }) => service.reaudit(await read(16384)) },
+    reveal: { POST: async ({ read }) => {
+      const { runId, claimId } = await read(4096);
+      return service.revealTarget(runId, claimId);
+    } },
     synctex: { POST: async ({ read }) => {
       const { runId, claimId } = await read(4096);
       return service.synctex(runId, claimId);

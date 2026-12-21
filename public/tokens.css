@@ -1,5 +1,7 @@
 :root,
 html[data-theme=sea] {
+  --custom-wallpaper-opacity: 0;
+  --custom-wallpaper-blur: 0px;
   --theme-swatch-sea: #091322 url('/assets/star-sea.webp') center 60% / cover no-repeat;
   --theme-swatch-port: #03050a url('/assets/spaceport.webp') 64% 52% / cover no-repeat;
   --theme-swatch-light: linear-gradient(90deg, #f0efec 28%, #faf9f7 28% 75%, #f0efec 75%);
@@ -324,6 +326,8 @@ html[data-theme=deep-space] {
 }
 
 html[data-theme=light] {
+  --custom-wallpaper-opacity: 0;
+  --custom-wallpaper-blur: 0px;
   --settings-tab-surface: var(--surface-selection);
   --settings-tab-ink: var(--ink);
   --segment-active-surface: #c5e0fa;

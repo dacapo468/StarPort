@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { bounds, check, failure, sha256 } from './archive.mjs';
+import { proxyFetch } from '../net-proxy.mjs';
 
 // Only release assets and the two immutable publisher namespaces are used.
 // The static mirror layout is also suitable for a CDN or an offline directory.
@@ -35,7 +36,7 @@ async function download(url, limit, fetcher, signal, kind, watchdog) {
   let response;
   for (let i = 0; i < 5; i++) {
     response = await fetcher(next, {
-      signal, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer',
+      signal, redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer', refreshProxy: i === 0,
       headers: { Accept: kind === 'catalog' ? 'application/json, application/octet-stream' : 'application/octet-stream, image/webp' },
     });
     if (response.status === 200) break;
@@ -44,7 +45,8 @@ async function download(url, limit, fetcher, signal, kind, watchdog) {
     const location = response.headers.get('location');
     check([301, 302, 303, 307, 308].includes(response.status) && location, '下载源暂时不可用', 502);
     const target = checkOrigin(new URL(location, next));
-    check(redirectAllowed(next, target), '工坊下载源重定向被拒绝', 403);
+    check((target.protocol === 'https:' || next.protocol === 'http:' && target.origin === next.origin) &&
+      redirectAllowed(next, target), '工坊下载源重定向被拒绝', 403);
     next = target;
   }
   check(response?.status === 200 && response.body, '工坊下载未完成', 502);
@@ -84,8 +86,14 @@ async function localBytes(directory, name, limit) {
   '本地工坊目录包含无效文件');
   return readFile(path);
 }
+const proxyErrors = new Map([
+  ['proxy_unsupported', '当前代理配置不受支持，请检查代理后重试。'],
+  ['proxy_auth', '代理认证失败，请检查代理后重试。'],
+  ['proxy_unreachable', '无法连接代理，请检查代理后重试。']
+]);
+
 export class WorkshopSources {
-  constructor({ fetcher = fetch, mirror = process.env.STARPORT_WORKSHOP_MIRROR, localDir, gitee = false,
+  constructor({ fetcher = proxyFetch, mirror = process.env.STARPORT_WORKSHOP_MIRROR, localDir, gitee = false,
     preferChina = mainland(), source = 'auto', signal } = {}) {
     this.fetcher = fetcher;
     this.localDir = localDir && isAbsolute(localDir) && !/^[\\/]{2}/.test(localDir) ? localDir : null;
@@ -98,12 +106,13 @@ export class WorkshopSources {
     this.signal = signal;
     this.activeSource = 'bundled';
   }
-  locations(file, preview = false) {
-    const name = file ? mirrorName(file, preview) : 'catalog.json';
+  locations(file, preview = false, edition = 'catalog.json') {
+    check(edition === 'catalog.json' || edition === 'catalog-v2.json');
+    const name = file ? mirrorName(file, preview) : edition;
     const targets = {
-      github: file?.url ?? originCatalog,
+      github: file?.url ?? originCatalog.replace('catalog.json', edition),
       cn: this.mirror ? new URL(name, this.mirror).href : file ?
-        'https://gitee.com/' + mirrorProject + '/releases/download/assets-' + file.sha256.slice(0, 1) + '/' + name.split('/')[1] : chinaCatalog,
+        'https://gitee.com/' + mirrorProject + '/releases/download/assets-' + file.sha256.slice(0, 1) + '/' + name.split('/')[1] : chinaCatalog.replace('catalog.json', edition),
     };
     const preferred = this.source === 'auto'
       ? (['cn', 'github'].includes(this.activeSource) ? this.activeSource : this.preferChina || this.mirror ? 'cn' : 'github')
@@ -119,12 +128,13 @@ export class WorkshopSources {
     }
     return list;
   }
-  async get(file, { preview = false, validate, signal } = {}) {
+  async get(file, { preview = false, validate, signal, edition } = {}) {
     const limit = file?.bytes ?? bounds.catalog;
     const kind = !file ? 'catalog' : preview ? 'preview' : 'package';
-    let invalid, missing = 0, remote = 0;
-    for (const location of this.locations(file, preview)) {
+    let invalid, proxyFailure, missing = 0, remote = 0;
+    for (const location of this.locations(file, preview, edition)) {
       if (this.signal?.aborted || signal?.aborted) throw failure('工坊下载已取消', 503);
+      if (!location.name && proxyFailure) continue;
       if (!location.name) remote++;
       try {
         const bytes = location.name ? await localBytes(this.localDir, location.name, limit) :
@@ -134,12 +144,17 @@ export class WorkshopSources {
         if (kind === 'catalog') this.activeSource = location.source;
         return result;
       } catch (error) {
+        if (!location.name && proxyErrors.has(error.reason)) {
+          proxyFailure = failure(proxyErrors.get(error.reason), 503);
+          continue;
+        }
         if (!location.name && error.status === 404) missing++;
         if ([400, 403, 409, 413, 422].includes(error.status)) invalid ??= error;
       }
     }
     if (this.signal?.aborted || signal?.aborted) throw failure('工坊下载已取消', 503);
     if (invalid) throw invalid;
+    if (proxyFailure) throw proxyFailure;
     if (remote && missing === remote) throw failure(kind === 'catalog'
       ? '在线目录尚未发布' : '下载源中没有这个版本，请稍后刷新目录。', 404);
     throw failure(this.hasMirror ? '暂时无法连接工坊，请检查网络或切换下载源后重试'

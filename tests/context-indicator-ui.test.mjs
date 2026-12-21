@@ -12,7 +12,7 @@ function ui(api, providerId='codex'){
   const tool={name:providerId};
   const translate=(value,args)=>args?value.replace(/\{(\w+)\}/g,(_,key)=>args[key]):value;
   const context=vm.createContext({state,opts:()=>state.options,currentId:()=>providerId,provider:()=>tool,currentProvider:()=>tool,
-    el,$:selector=>nodes[selector]||all(nodes['#context-dialog']).find(n=>'#'+n.id===selector),
+    isDraftModelReady:()=>!!state.options.model?.trim(),el,$:selector=>nodes[selector]||all(nodes['#context-dialog']).find(n=>'#'+n.id===selector),
     t:translate,i18n:{locale:'en'},StarportI18n:{locale:'en',t:translate},toast:()=>{},api,document:{hidden:false,
       createElementNS:(ns,tag)=>el(tag,{namespaceURI:ns})},setInterval:callback=>timer=callback});
   vm.runInContext(readFileSync(new URL('../public/prompt-cache.js',import.meta.url),'utf8'),context);
@@ -37,6 +37,20 @@ test('built-in ACP providers wait for usage and custom providers appear once mea
     assert.doesNotMatch(text,/Codex 最近一次/);
   }
 });
+test('removing the draft model hides the indicator and closes its dialog', () => {
+  const f = ui(async () => null, 'ollama');
+  const button = f.nodes['#context-indicator'], dialog = f.nodes['#context-dialog'];
+  assert.equal(button.hidden, false);
+  button.onclick();
+  assert.equal(dialog.open, true);
+  f.state.options.model = '';
+  f.context.StarportContext.render();
+  assert.equal(button.hidden, true);
+  assert.equal(dialog.open, false);
+  button.onclick();
+  assert.equal(dialog.open, false);
+});
+
 test('context details separate native usage, compaction and handoff, including with the previous backend',async()=>{
   let value,calls=[];const f=ui(async path=>{calls.push(path);return value;});
   f.state.chat={id:'fictional-chat',workspace:f.state.workspace};

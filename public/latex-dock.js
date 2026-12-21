@@ -32,6 +32,8 @@ globalThis.StarportLatexDock = (() => {
     path: cursor.path, line: cursor.line || 1, column: cursor.column || 0
   }) : '';
   const post = message => channel?.postMessage(message);
+  const referenceHash = request => '#' + new URLSearchParams({ open: JSON.stringify(request) });
+  const canOpenReference = id => enabled && !!id;
 
   function setPref(id, value) {
     if (value) prefs[id] = value; else delete prefs[id];
@@ -114,13 +116,112 @@ globalThis.StarportLatexDock = (() => {
       return;
     }
     if (frameChat !== id || cursor?.path) {
-      frame.src = url(id, place === 'left' ? 'left' : 'right') + cursorHash(cursor);
+      frame.src = url(id, place === 'left' ? 'left' : 'right') + (cursor?.reference ? referenceHash(cursor) : cursorHash(cursor));
       frameChat = id;
       frame.dataset.place = place;
     }
     else if (frame.dataset.place !== place) { frame.dataset.place = place; post({ type: 'placed', chatId: id, place }); }
     fit();
     return true;
+  }
+
+  let choosingReference = false;
+  function chooseReferenceFolder(folder) {
+    return new Promise(resolve => {
+      const previous = document.activeElement;
+      const dialog = el('dialog', { class: 'file-choice-dialog sp-dialog sp-dialog-standard', 'aria-labelledby': 'tex-reference-heading' });
+      const close = result => {
+        dialog.close(); dialog.remove();
+        if (previous?.isConnected) previous.focus({ preventScroll: true });
+        resolve(result);
+      };
+      const cancel = el('button', { type: 'button', class: 'secondary-button', text: t('取消'), onclick: () => close(null) });
+      dialog.append(
+        el('div', { class: 'dialog-heading' }, [el('h2', { id: 'tex-reference-heading', text: t('这个文件位于另一个 TeX 项目文件夹') })]),
+        el('div', { class: 'dialog-body' }, [
+          el('p', { class: 'file-choice-reference', text: folder }),
+          el('p', { class: 'muted', text: t('可以切换此对话的 TeX 项目，也可以另开窗口并保留当前项目。') })
+        ]),
+        el('div', { class: 'dialog-footer' }, [cancel,
+          el('button', { type: 'button', class: 'secondary-button', text: t('新开编辑器'), onclick: () => {
+            // Reserve the popup during the click, before the request to create the editor.
+            const popup = window.open('about:blank', '_blank', 'popup=yes,width=1280,height=860');
+            if (popup) popup.opener = null;
+            close({ mode: 'new', popup });
+          } }),
+          el('button', { type: 'button', class: 'primary-button', text: t('切换到这个文件夹'), onclick: () => close({ mode: 'switch' }) })
+        ])
+      );
+      dialog.addEventListener('cancel', event => { event.preventDefault(); close(null); });
+      document.body.append(dialog);
+      dialog.showModal(); cancel.focus();
+    });
+  }
+
+  function referenceWindow(id) {
+    if (!channel) return null;
+    const requestId = crypto.randomUUID();
+    return new Promise(resolve => {
+      const finish = value => { clearTimeout(timer); channel.removeEventListener('message', receive); resolve(value); };
+      const receive = ({ data }) => {
+        if (data?.type === 'here' && data.requestId === requestId && data.chatId === id && data.place === 'window') finish(data.windowId);
+      };
+      const timer = setTimeout(() => finish(null), 200);
+      channel.addEventListener('message', receive);
+      post({ type: 'where', chatId: id, requestId });
+    });
+  }
+
+  async function openReference(id, plan, location) {
+    if (chatId() !== id || choosingReference) return;
+    choosingReference = true;
+    try {
+      const choice = plan.choice ? await chooseReferenceFolder(plan.folder) : { mode: 'current' };
+      if (!choice || chatId() !== id) { choice?.popup?.close(); return; }
+      const request = { mode: choice.mode, expected: plan.expected, target: plan.path,
+        reference: encodeURIComponent(plan.path), line: location.line, column: location.column == null ? 0 : location.column - 1 };
+      const popupBlocked = '浏览器可能拦截了独立 TeX 窗口，请允许弹窗后重试';
+      if (choice.mode === 'new') {
+        if (!choice.popup) throw Error(t(popupBlocked));
+        try {
+          const { editorId } = await api('/latex/open-reference', 'POST', { chatId: id, ...request });
+          const path = plan.path.split(/[\\/]/).pop();
+          choice.popup.location.replace(url(editorId, 'window') + '&standalone=1' + cursorHash({ ...request, path }));
+        } catch (error) { choice.popup.close(); throw error; }
+        return;
+      }
+      const pref = prefs[id];
+      const frame = $('#latex-frame');
+      if (frameChat === id) {
+        const side = frame.dataset.place === 'left' ? 'left' : 'right';
+        setPref(id, { open: true, place: side });
+        sync();
+        const send = () => {
+          if (frameChat === id && chatId() === id) frame.contentWindow?.postMessage({ type: 'starport-tex-reference', chatId: id, request }, window.location.origin);
+        };
+        if (frame.contentDocument?.readyState === 'complete' && frame.contentDocument.URL !== 'about:blank') send();
+        else watch(frame, 'load', send, { once: true });
+        return;
+      }
+      const windowId = await referenceWindow(id);
+      if (chatId() !== id) return;
+      if (windowId) {
+        setPref(id, { open: true, place: 'window' });
+        sync();
+        post({ type: 'open-reference', chatId: id, windowId, request });
+        return;
+      }
+      const preferred = pref?.place || lastPlace();
+      if (preferred === 'window') {
+        const popup = window.open(url(id, 'window') + referenceHash(request), '_blank', 'popup=yes,width=1280,height=860');
+        if (popup) { popup.opener = null; return; }
+        toast(popupBlocked);
+      }
+      const side = preferred === 'left' ? 'left' : 'right';
+      setPref(id, { open: true, place: side });
+      show(id, side, request);
+      sync();
+    } finally { choosingReference = false; }
   }
 
   // --- width -----------------------------------------------------------------------------------
@@ -388,5 +489,5 @@ globalThis.StarportLatexDock = (() => {
     sync();
     if ($('#latex-frame')) $('#latex-frame').src = 'about:blank';
   }
-  return { sync, toggle, withQuote, quoteParts, has, sent, quoteText, dispose };
+  return { sync, toggle, withQuote, quoteParts, has, sent, quoteText, canOpenReference, openReference, dispose };
 })();

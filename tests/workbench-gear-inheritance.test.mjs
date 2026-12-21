@@ -1,7 +1,59 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHub } from '../src/server.mjs';
 import { Workflows } from '../src/workflows.mjs';
+import { assertDirectTarget } from '../src/run-model.mjs';
+
+test('a direct turn rejects a changed recipient, preset, model, reasoning or DeepSeek service', () => {
+  const target = { companionId: 'companion', gearId: 'gear', provider: 'deepseek', model: 'deepseek-v4',
+    effort: 'high', service: 'deepseek-account' };
+  const options = { model: target.model, effort: target.effort, provider: target.service };
+  const check = expected => assertDirectTarget(expected, 'deepseek', options, 'companion', 'gear');
+  assert.doesNotThrow(() => check(target));
+  assert.doesNotThrow(() => check(undefined));
+  for (const field of Object.keys(target)) assert.throws(() => check({ ...target, [field]: 'changed' }), { status: 409 });
+});
+
+test('workbench placeholder is retained until a direct tool or companion is chosen', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'starport-placeholder-'));
+  const registry = { list: async () => [], resolve: () => null, record() {} };
+  const hub = createHub({ dataDir, port: 0, mobilePort: 0, registry, muteAlerts: true });
+  t.after(async () => {
+    await hub.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const url = 'http://127.0.0.1:' + await hub.listen();
+  const request = async (path, method, body) => {
+    const response = await fetch(url + '/api' + path, { method, body: JSON.stringify(body),
+      headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json' } });
+    const result = await response.json();
+    assert.ok(response.ok, JSON.stringify(result));
+    return result;
+  };
+  const create = flags => request('/workbench/chats', 'POST', { provider: 'codex', ...flags });
+  const normal = await create({});
+  assert.equal(normal.options.placeholderProvider, undefined);
+  const explicit = await create({ directToolSelected: true, placeholderProvider: true });
+  assert.equal(explicit.options.placeholderProvider, undefined);
+
+  const direct = await create({ placeholderProvider: true });
+  assert.equal(direct.options.placeholderProvider, true);
+  const patch = body => request('/chats/' + direct.id, 'PATCH', body);
+  assert.equal((await patch({ title: 'Still unselected' })).options.placeholderProvider, true);
+  assert.equal((await patch({ provider: 'codex' })).options.placeholderProvider, undefined);
+  assert.equal(hub.store.chat(direct.id).options.directToolSelected, true);
+
+  const bound = await create({ placeholderProvider: true });
+  const companion = hub.workflows.createCompanion({ name: 'Ready', provider: 'codex', model: 'gpt-5' });
+  const result = await request('/workbench/chats/' + bound.id + '/companion', 'POST', { companionId: companion.id });
+  assert.equal(result.chat.boundCompanionId, companion.id);
+  assert.equal(result.chat.options.placeholderProvider, undefined);
+  assert.equal(hub.store.chat(bound.id).options.placeholderProvider, undefined);
+});
 
 function fixture(t) {
   const db = new DatabaseSync(':memory:');

@@ -239,7 +239,7 @@ test('the Maa package replaces the old driver at a higher version and identical 
 });
 
 test('Workshop upgrades a retired signed computer package to Maa without legacy activation or a window grant', async t => {
-  const f = await prepare(t), p = publisher();
+  const f = await prepare(t), p = publisher('^0.4.0');
   const id = 'computer-use';
   f.store.setSetting('plugins.enabled', { [id]: false });
   const old = p.release({ id, version: '0.4.0', source: 'official' }, new Map([
@@ -250,7 +250,7 @@ test('Workshop upgrades a retired signed computer package to Maa without legacy 
   const next = p.release({ ...meta, version: '0.4.1', source: 'official' }, files);
   const fresh = p.catalog([next], 2);
   const workshop = new Workshop({ root: f.dataDir, dataDir: f.dataDir, store: f.store, managed: true,
-    autoRefresh: false, initialCatalog: p.catalog([old]), publicKeys: p.keys, mirror: 'http://127.0.0.1:39020/',
+    appVersion: '0.4.0', autoRefresh: false, initialCatalog: p.catalog([old]), publicKeys: p.keys, mirror: 'http://127.0.0.1:39020/',
     fetcher: async url => {
       assert.equal(url.hostname, '127.0.0.1');
       return url.pathname === '/catalog.json' ? Response.json(fresh) : new Response(p.packets.get(url.pathname));
@@ -275,7 +275,7 @@ test('Workshop upgrades a retired signed computer package to Maa without legacy 
   assert.equal(await state(), null);
 });
 
-test('managed host loads all five official packages from the data directory, with independent citation assets', async t => {
+test('managed host loads all six official packages from the data directory, with independent citation assets', async t => {
   const f = await prepare(t);
   f.store.chat = id => id === 'fixture' ? { id, workspace: f.dataDir } : null;
   const toolDisposers = new Set();
@@ -297,15 +297,33 @@ test('managed host loads all five official packages from the data directory, wit
   for (const name of ['maa-runtime.mjs', 'maa-driver.mjs', 'maa.ps1', 'maa-worker.cs', 'windows-native.cs', 'licenses/LGPL-3.0-only.txt'])
     assert.ok(maa.has('src/computer-use/' + name), name);
   assert.ok(![...maa.keys()].some(name => /\.(?:exe|dll|node|zip)$/i.test(name)));
-  assert.deepEqual(definitions.map(d => d.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex']);
+  assert.deepEqual(definitions.map(d => d.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
+  assert.ok(definitions.find(d => d.id === 'voice-input').files.has('src/voice-input/worker.mjs'));
   assert.ok(definitions.every(d => [...d.files.keys()].every(isOptionalFile)));
   for (const path of ['src/computer-use/capabilities.mjs', 'src/computer-use/antigravity-profile.mjs',
     'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs', 'public/vendor/katex.min.js', 'src/process.mjs']) {
     assert.equal(isOptionalFile(path), false, path);
   }
   const records = new Map();
-  for (const definition of definitions) records.set(definition.id, await f.record({ ...definition, source: 'official' }));
+  for (const definition of definitions) {
+    let files = definition.files;
+    if (['voice-input', 'computer-use'].includes(definition.id)) {
+      const meta = { ...definition, version: '0.5.0', engine: '>=0.4.0 <0.6.0', source: 'official' };
+      const archive = packageBytes(meta, files);
+      const receipt = { ...meta, dependencies: {}, capabilities: [], bytes: archive.bytes.length,
+        manifestSha256: archive.manifestSha256, sha256: archive.sha256 };
+      const unpacked = await openPackage(archive.bytes, receipt);
+      assert.equal(unpacked.files.has('src/net-proxy.mjs'), false);
+      assert.equal(unpacked.files.has('src/voice/archives.mjs'), false);
+      files = unpacked.files;
+    }
+    records.set(definition.id, await f.record({ ...definition, files, source: 'official' }));
+  }
   const citation = records.get('citation-check');
+  await host.applyPackage(records.get('voice-input'));
+  assert.equal((await host.voice.request('status', {})).active, true);
+  await host.removePackage('voice-input');
+  assert.equal((await host.voice.request('status', {})).active, false);
   await host.applyPackage(citation);
   const callCitation = (path, method = 'GET', args) => host.handle(method, '/api/citation-check/' + path.split('?')[0],
     async () => args, { url: new URL(path, 'http://localhost/') });

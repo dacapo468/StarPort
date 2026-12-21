@@ -13,7 +13,7 @@ const date = value => string(value, 40) && Number.isFinite(Date.parse(value));
 const invalid = () => { throw new Error('星港会话文件内容无效或不完整'); };
 
 // Only display data crosses machines. Session controls, memory ids, context
-// bridge metadata and credentials are deliberately absent from this schema.
+// bridge metadata, credentials, and trusted theme proposals are absent from this schema.
 function displayValue(value, depth = 0) {
   if (depth > 24) invalid();
   if (typeof value === 'string') return redact(value);

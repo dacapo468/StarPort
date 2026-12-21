@@ -8,6 +8,7 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PromptParts } from './prompt-parts.mjs';
 import { UserPlugins, pluginError } from './user-plugins.mjs';
+import { createVoiceService } from './voice/service.mjs';
 
 // Modules in src/plugins run on Cordis (https://github.com/cordiverse/cordis): each exports name, inject
 // and apply(ctx), and whatever apply registers through ctx.effect is undone when the plugin unloads.
@@ -19,13 +20,21 @@ const CODE_ROOT=fileURLToPath(new URL('..',import.meta.url)),ACTIVE=2;
 const UI_ID=/^[a-z0-9][a-z0-9-]{0,40}$/;
 const SLOT=/^[a-z0-9_-]{1,64}$/;
 const CHAT_TOOLBAR_ORDER='plugins.chatToolbarOrder';
-const OFFICIAL_PACKAGES=new Set(['citation-check','computer-use','edge-bridge','focus-timer','latex']);
+const OFFICIAL_PACKAGES=new Set(['citation-check','computer-use','edge-bridge','focus-timer','latex','voice-input']);
 const CORE_IDS=new Set(['world','prompt-snippets','music-library','music','music-toolbar']);
 const RESERVED_IDS=new Set(['constructor','prototype']);
 const PACKAGE_IMPORTS={
   'computer-use':{
-    'src/plugins/computer-use.mjs':{'../computer-use/capabilities.mjs':'./computer-use/capabilities.mjs'},
-    'src/computer-use/gateway.mjs':{'./capabilities.mjs':'./computer-use/capabilities.mjs',sharp:'sharp'}
+    'src/plugins/computer-use.mjs':{
+      '../computer-use/capabilities.mjs':'./computer-use/capabilities.mjs',
+      '../net-proxy.mjs':'./net-proxy.mjs'
+    },
+    'src/computer-use/gateway.mjs':{'./capabilities.mjs':'./computer-use/capabilities.mjs',sharp:'sharp'},
+    'src/computer-use/maa-runtime.mjs':{'../net-proxy.mjs':'./net-proxy.mjs'}
+  },
+  'voice-input':{
+    'src/voice-input/assets.mjs':{'../net-proxy.mjs':'./net-proxy.mjs'},
+    'src/voice-input/sources.mjs':{'../voice/archives.mjs':'./voice/archives.mjs'}
   },
   'citation-check':{
     'src/citation-check/service.mjs':{'../process.mjs':'./process.mjs'},
@@ -119,7 +128,8 @@ export class PluginHost{
     // Include the host's start time so a surviving page does not reuse old module URLs on restart.
     this.uis=new Map();this.uiVersion=Date.now();this.onUiChange=onUiChange;
     // routes and prompts are the host's own: what a plugin serves, and what it adds to a turn (prompt-parts.mjs).
-    for(const[name,value]of Object.entries({prompts:new PromptParts(),broadcast:()=>{},...services}))this.ctx.provide(name,value);
+    this.voice=services.voice||createVoiceService({workshop:this.workshop});
+    for(const[name,value]of Object.entries({prompts:new PromptParts(),broadcast:()=>{},voice:this.voice,...services}))this.ctx.provide(name,value);
     this.ctx.provide('routes',{add:(path,handler,{auth='hub',skipMutationCount=false,immediate=false}={})=>{
       if(!['hub','custom'].includes(auth))throw Error('插件路由鉴权方式无效');
       if(this.routes.has(path))throw Error(`路由 ${path} 已被占用`);
@@ -680,6 +690,7 @@ export class PluginHost{
     return !!method&&!!route?.skipMutationCount&&(!remote||route.auth!=='custom');
   }
   close(){
+    this.voice.close();
     return this.closing??=(this.queue=this.queue.then(async()=>{
       try{
         for(const loaded of this.loaded.values())await loaded.fiber?.dispose();

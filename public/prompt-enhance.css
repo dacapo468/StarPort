@@ -1,0 +1,117 @@
+#composer #prompt-enhance {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--composer-add-size);
+  height: var(--composer-add-size);
+  margin-inline-end: calc(0px - var(--composer-input-gap) * .55);
+  padding: 0;
+  transform: translateY(-1px);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+}
+#composer #prompt-enhance:is(:hover, :focus-visible) {
+  color: var(--accent);
+  background: var(--surface-hover);
+}
+#composer #prompt-enhance:focus-visible,
+#enhance-dialog .enhance-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Keep the textarea's wrap boundary fixed on the very first keystroke. */
+#composer #prompt-enhance:disabled,
+#composer:has(#voice-mic[aria-pressed=true]) #prompt-enhance { visibility: hidden; }
+#composer #prompt-enhance[hidden],
+#enhance-dialog [hidden] { display: none; }
+
+#enhance-dialog {
+  width: min(570px, calc(100vw - 24px));
+  --sp-dialog-max-height: min(88dvh, 820px);
+}
+#enhance-dialog:has(#enhance-preview:not([hidden])) { width: min(850px, calc(100vw - 24px)); }
+#enhance-dialog .dialog-body { padding-block: 0; }
+#enhance-dialog .dialog-footer { flex-wrap: wrap; }
+#enhance-dismiss { margin-inline-end: auto; }
+#enhance-dialog .enhance-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  padding-block: 11px;
+}
+#enhance-model { overflow-wrap: anywhere; }
+#enhance-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink);
+}
+#enhance-context { margin: 0; accent-color: var(--accent); width: 15px; height: 15px; }
+#enhance-dialog h3 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.55;
+}
+#enhance-dialog #enhance-output-heading { color: var(--accent); }
+.enhance-comparison {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--divider-subtle);
+  padding-block: 16px;
+}
+.enhance-comparison:has(#enhance-preview:not([hidden])) section:first-child { padding-inline-end: 18px; }
+#enhance-preview { padding-inline-start: 18px; border-inline-start: 1px solid var(--divider-content); }
+.enhance-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(44dvh, 410px);
+  overflow-y: auto;
+  user-select: text;
+  line-height: 1.7;
+  font-size: 14px;
+  color: var(--ink);
+}
+#enhance-tips { padding-block-start: 14px; }
+#enhance-tips ul {
+  margin: 0;
+  padding-inline-start: 1.25em;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+#enhance-tips li::marker { color: var(--muted); }
+#enhance-status { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 12px 0; }
+#enhance-status[data-review], .enhance-text mark {
+  color: var(--ink-warning);
+  background: transparent;
+}
+.enhance-text mark { text-decoration: underline; text-underline-offset: 3px; }
+#enhance-status[data-error] { color: var(--ink-danger); }
+#enhance-dialog[aria-busy] #enhance-status { color: var(--accent); }
+@media (pointer: coarse) {
+  #composer #prompt-enhance { width: 36px; height: 36px; }
+  #enhance-scope { min-height: 36px; }
+}
+@media (max-width: 660px) {
+  #enhance-dialog { --sp-dialog-max-height: calc(100dvh - 24px); }
+  .enhance-comparison { grid-auto-flow: row; gap: 14px; padding-block: 12px; }
+  .enhance-comparison:has(#enhance-preview:not([hidden])) section:first-child { padding-inline-end: 0; }
+  #enhance-preview { padding: 14px 0 0; border-inline: none; border-block-start: 1px solid var(--divider-subtle); }
+  .enhance-text { max-height: 25dvh; }
+}
+@media (max-width: 425px) {
+  #enhance-dialog .dialog-footer { gap: 6px; }
+  #enhance-dialog .dialog-footer button { padding-inline: 8px; }
+}

@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { bounds, check, sha256 } from '../../src/workshop/archive.mjs';
 import { openPackage, parseJson, verifyCatalog } from '../../src/workshop/format.mjs';
 import { mirrorName, WorkshopSources } from '../../src/workshop/sources.mjs';
+import { validateCatalogEdition } from '../../src/workshop/catalog-version.mjs';
 import { regularFile } from '../../src/workshop/storage.mjs';
 import { validateData } from '../../src/workshop/manager.mjs';
 
@@ -18,7 +19,7 @@ const add = async (path, bytes) => {
 const escape = text => String(text).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[c]);
-const labels = { plugin:'插件', portrait:'立绘', world:'小星球美术', companion:'伙伴包', player:'主角包', workflow:'协作架构' };
+const labels = { plugin:'插件', portrait:'立绘', world:'小星球美术', companion:'伙伴包', player:'主角包', workflow:'协作架构', theme:'自由主题' };
 async function site(path, doc) {
   for (const name of ['tokens.css', 'theme.js', 'assets/starport-icon-small.svg']) {
     await add(join(path, name), await readFile(join(root, 'public', name)));
@@ -44,16 +45,18 @@ async function site(path, doc) {
 
 export async function prepareMirror({ source, out, keys, minimum = 0 }) {
   const content = await regularFile(source, 'catalog.json', bounds.catalog);
-  const doc = verifyCatalog(parseJson(content), keys, minimum);
+  const legacy = validateCatalogEdition(verifyCatalog(parseJson(content), keys, minimum), 'catalog.json');
+  const v2 = await regularFile(source, 'catalog-v2.json', bounds.catalog).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  const doc = v2 ? verifyCatalog(parseJson(v2), keys, minimum) : legacy;
   const targets = new WorkshopSources({ source: 'cn', mirror: '', gitee: true });
   const folder = join(out, 'site');
   const sizes = new Map(), checksums = [], stored = new Set();
   await mkdir(out);
-  async function store(file, bytes, preview = false) {
-    const name = file ? mirrorName(file, preview) : 'catalog.json';
+  async function store(file, bytes, preview = false, edition = 'catalog.json') {
+    const name = file ? mirrorName(file, preview) : edition;
     if (stored.has(name)) return;
     stored.add(name);
-    const url = new URL(targets.locations(file, preview)[0].url);
+    const url = new URL(targets.locations(file, preview, edition)[0].url);
     const [tag, asset] = url.pathname.split('/').slice(-2);
     const total = (sizes.get(tag) || 0) + bytes.length;
     check(/^(?:assets-[0-9a-f]|catalog)$/.test(tag) && name.endsWith(asset) &&
@@ -64,7 +67,7 @@ export async function prepareMirror({ source, out, keys, minimum = 0 }) {
     await add(join(folder, name), bytes);
     checksums.push(sha256(bytes) + '  ' + name);
   }
-  for (const item of doc.items) {
+  for (const item of new Map([...legacy.items, ...doc.items].map(item => [item.sha256, item])).values()) {
     const bytes = await regularFile(source, mirrorName(item), item.bytes);
     const { manifest, files } = await openPackage(bytes, item);
     await validateData(item, manifest, files);
@@ -76,6 +79,7 @@ export async function prepareMirror({ source, out, keys, minimum = 0 }) {
     }
   }
   await store(null, content);
+  if (v2) await store(null, v2, false, 'catalog-v2.json');
   await site(folder, doc);
   await add(join(folder, 'SHA256SUMS.txt'), checksums.join('\n') + '\n');
   await add(join(out, 'releases.json'), JSON.stringify({ sequence: doc.sequence, bytesByTag: Object.fromEntries(sizes) }, null, 2) + '\n');
@@ -84,12 +88,12 @@ export async function prepareMirror({ source, out, keys, minimum = 0 }) {
 
 // Read-only post-publication check. Never follow a successful request from
 // another origin and call it a successful test of the selected mirror.
-export async function verifyRemote({ source, mirror, keys, minimum }) {
+export async function verifyRemote({ source, mirror, keys, minimum, edition = 'catalog.json' }) {
   check(source === 'cn' || source === 'github', 'Use --verify cn or --verify github.');
   const client = new WorkshopSources({ source, mirror, gitee: source === 'cn' });
   const all = client.locations.bind(client);
   client.locations = (...args) => all(...args).filter(entry => entry.source === source);
-  const doc = await client.get(null, { validate: bytes => verifyCatalog(parseJson(bytes), keys, minimum) });
+  const doc = await client.get(null, { edition, validate: bytes => validateCatalogEdition(verifyCatalog(parseJson(bytes), keys, minimum), edition) });
   for (const item of doc.items) {
     const { manifest, files } = await openPackage(await client.get(item), item);
     await validateData(item, manifest, files);
@@ -99,12 +103,12 @@ export async function verifyRemote({ source, mirror, keys, minimum }) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: {
-    from: { type: 'string' }, out: { type: 'string' }, verify: { type: 'string' }, mirror: { type: 'string' },
+    from: { type: 'string' }, out: { type: 'string' }, verify: { type: 'string' }, mirror: { type: 'string' }, edition: { type: 'string' },
   } });
   const keys = parseJson(await readFile(join(root, 'src/workshop/keys.json')));
   const seed = verifyCatalog(parseJson(await readFile(join(root, 'src/workshop/catalog.json'))), keys);
   if (values.verify) {
-    console.log(await verifyRemote({ source: values.verify, mirror: values.mirror || '', keys, minimum: seed.sequence }));
+    console.log(await verifyRemote({ source: values.verify, mirror: values.mirror || '', keys, minimum: seed.sequence, edition: values.edition }));
   } else {
     check(values.from && values.out, 'Supply --from SIGNED_DIRECTORY --out NEW_DIRECTORY');
     console.log(await prepareMirror({ source: resolve(values.from), out: resolve(values.out), keys, minimum: seed.sequence }));

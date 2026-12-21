@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const deepseekTextWorker = fileURLToPath(new URL('../scripts/deepseek-text-inference.cjs', import.meta.url));
+const outputLimit = (requested, fallback) => Number.isInteger(requested)
+  ? Math.min(6144, Math.max(128, requested)) : fallback;
 
 export function lightModelRank(value) {
   if (/(?:^|[^a-z])(nano|lite|tiny)(?:$|[^a-z])|轻量/i.test(value)) return 2;
@@ -35,9 +37,9 @@ export function chooseLightEffort(levels, requested) {
 // A separate plugin inference path. It speaks only completion APIs with no
 // tool declarations, agent processes, workspaces, stored threads or callbacks.
 export function createPluginTextAI({ root, dataDir, registry, env = process.env, fetchClaude = fetch }) {
-  async function ollama({ model, effort, automatic, systemPrompt, prompt, signal }) {
+  async function ollama({ model, effort, automatic, systemPrompt, prompt, signal, maxTokens, jsonSchema, timeoutMs }) {
     const host = ollamaHost(env);
-    const request = (path, body) => ollamaRequest(host, path, { body, signal });
+    const request = (path, body) => ollamaRequest(host, path, { body, signal, timeout: timeoutMs });
     if (!model) {
       const { models } = await request('/api/tags');
       model = selectLightModel((models || []).map(row => row.name), automatic);
@@ -50,13 +52,14 @@ export function createPluginTextAI({ root, dataDir, registry, env = process.env,
     const { message } = await request('/api/chat', {
       model, stream: false,
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }],
-      think, options: { num_predict: think ? 512 : 160 }
+      ...(jsonSchema && { format: jsonSchema }),
+      think, options: { num_predict: outputLimit(maxTokens, think ? 512 : 160), ...(jsonSchema && { temperature: 0.1 }) }
     });
     if (message?.tool_calls?.length) return null;
     return { text: message?.content, model, effort };
   }
 
-  async function claude({ model, effort, automatic, systemPrompt, prompt, signal }) {
+  async function claude({ model, effort, automatic, systemPrompt, prompt, signal, maxTokens }) {
     const key = env.STARPORT_WORLD_CHAT_ANTHROPIC_API_KEY?.trim();
     const base = env.ANTHROPIC_BASE_URL?.trim().replace(/\/$/, '');
     if (!key || (base && base !== 'https://api.anthropic.com') || readClaudeNetworkPolicy(root, dataDir)) return null;
@@ -92,7 +95,7 @@ export function createPluginTextAI({ root, dataDir, registry, env = process.env,
     else if (types?.adaptive?.supported) thinking = { type: 'adaptive' };
     else if (types?.disabled?.supported) thinking = { type: 'disabled' };
     const result = await request('messages', {
-      model: info.id, max_tokens: thinking?.type === 'adaptive' ? 512 : 160,
+      model: info.id, max_tokens: outputLimit(maxTokens, thinking?.type === 'adaptive' ? 512 : 160),
       system: systemPrompt, messages: [{ role: 'user', content: prompt }],
       thinking, output_config: effort ? { effort } : undefined
     });
@@ -100,15 +103,16 @@ export function createPluginTextAI({ root, dataDir, registry, env = process.env,
     return { text: result.content.filter(block => block.type === 'text').map(block => block.text).join('\n'), model: info.id, effort };
   }
 
-  async function deepseek({ service, model, effort, automatic, systemPrompt, prompt, signal }) {
+  async function deepseek({ service, model, effort, automatic, systemPrompt, prompt, signal, maxTokens, timeoutMs }) {
     const runtime = registry?.resolve('deepseek');
     if (!isDeepseekDesktop(runtime) || runtime.claudeNetwork) return null;
     const running = exec(runtime.command, ['--expose-internals', deepseekTextWorker, runtime.prefixArgs[1]], {
       cwd: tmpdir(), env: childEnvironment({ ...env, ...runtime.env }), signal,
-      timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true
+      timeout: timeoutMs ?? (maxTokens ? 14000 : 5000), maxBuffer: 64 * 1024, windowsHide: true
     });
     running.child.stdin.on('error', () => {});
-    running.child.stdin.end(JSON.stringify({ service, model, effort, automatic, systemPrompt, prompt }));
+    running.child.stdin.end(JSON.stringify({ service, model, effort, automatic, systemPrompt, prompt,
+      maxTokens: outputLimit(maxTokens, undefined) }));
     const { stdout } = await running;
     return JSON.parse(stdout.trim().split('\n').at(-1));
   }
@@ -116,6 +120,18 @@ export function createPluginTextAI({ root, dataDir, registry, env = process.env,
   const transports = { ollama, claude, deepseek };
   return {
     supports: provider => Object.hasOwn(transports, provider),
+    configured(provider) {
+      if (provider === 'claude') {
+        const base = env.ANTHROPIC_BASE_URL?.trim().replace(/\/$/, '');
+        return !!env.STARPORT_WORLD_CHAT_ANTHROPIC_API_KEY?.trim() &&
+          (!base || base === 'https://api.anthropic.com') && !readClaudeNetworkPolicy(root, dataDir);
+      }
+      if (provider === 'deepseek') {
+        const runtime = registry?.resolve('deepseek');
+        return isDeepseekDesktop(runtime) && !runtime.claudeNetwork;
+      }
+      return provider === 'ollama';
+    },
     run: input => !input.signal?.aborted && Object.hasOwn(transports, input.provider) ? transports[input.provider](input) : null
   };
 }

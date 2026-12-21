@@ -6,11 +6,13 @@ globalThis.StarportContext = (() => {
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
   const pending = new Map();
   let lastKey = null;
-  const liveProviderId = () => (state.run && state.chat?.provider) ? state.chat.provider : currentId();
+  const mainRun = () => state.run && state.chat?.provider && !globalThis.unselectedContainer?.();
+  const liveProviderId = () => globalThis.unselectedComposerTarget?.() ? null :
+    mainRun() ? state.chat.provider : currentId();
   const liveProvider = () => provider(liveProviderId());
   const liveOptions = () => {
     const pid = liveProviderId();
-    if (state.run && state.chat) {
+    if (mainRun()) {
       const p = provider(pid);
       const saved = state.chat.options?.[pid] || state.providerPermissions[pid] || {};
       return Object.fromEntries((p?.fields || []).map(f => [f.key, saved[f.key] ?? f.default]));
@@ -24,7 +26,7 @@ globalThis.StarportContext = (() => {
   const key = () => JSON.stringify([state.chat?.id, binding()]);
 
   async function refresh(force = false, notify = force) {
-    if (!state.chat) return;
+    if (!state.chat || globalThis.unselectedContainer?.()) return;
     const requestKey = key(), chatId = state.chat.id;
     if (pending.has(requestKey)) return pending.get(requestKey);
     const request = (async () => {
@@ -46,7 +48,7 @@ globalThis.StarportContext = (() => {
   }
 
   function current() {
-    const data = state.chat && state.context?.binding === binding() ? state.context : {
+    const data = state.chat && !globalThis.unselectedContainer?.() && state.context?.binding === binding() ? state.context : {
       status: ['codex', 'claude', 'ollama', 'antigravity', 'qwen', 'kimi', 'opencode'].includes(liveProviderId()) ? 'waiting' : 'unavailable'
     };
     // Also handles the previous server while it waits for busy agents to finish.
@@ -192,9 +194,12 @@ globalThis.StarportContext = (() => {
     body.append(reload);
   }
 
+  const visible = () => !!liveProviderId() && (!!state.chat || isDraftModelReady(liveProvider()));
+
   function render() {
     const data = current(), text = t('上下文') + ' · ' + label(data);
-    button.hidden = data.status === 'unavailable';
+    const hasTarget = visible();
+    button.hidden = !hasTarget || data.status === 'unavailable';
     const facts = [text];
     if (data.usedTokens !== null && !(data.status === 'ready' && data.percent === null))
       facts.push(t('最近一次占用') + ': ' + number(data.usedTokens) + ' tokens');
@@ -207,7 +212,8 @@ globalThis.StarportContext = (() => {
     button.setAttribute('data-context-state', data.status === 'ready' && data.percent === null ? 'used-only' : data.status);
     button.setAttribute('data-level', data.status === 'inconsistent' || data.percent >= 90 ? 'danger' : data.percent >= 75 ? 'warning' : 'normal');
     button.replaceChildren(ring(data));
-    if (dialog.open) details(data);
+    if (dialog.open && !hasTarget) dialog.close();
+    else if (dialog.open) details(data);
     const selected = key();
     if (state.chat && selected !== lastKey) { lastKey = selected; Promise.resolve().then(() => refresh()); }
   }
@@ -233,6 +239,7 @@ globalThis.StarportContext = (() => {
   }
 
   button.onclick = () => {
+    if (!visible()) return;
     const close = el('button', { class: 'icon-button sp-close', 'aria-label': t('关闭') });
     close.onclick = () => dialog.close();
     dialog.replaceChildren(el('div', { class: 'dialog-heading' }, [el('h2', { id: 'context-heading', text: t('上下文占用') }), close]),

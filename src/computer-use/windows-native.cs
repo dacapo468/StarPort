@@ -31,6 +31,9 @@ public static partial class StarportWindows {
   [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window,StringBuilder text,int size);
   [DllImport("user32")] static extern bool GetClientRect(IntPtr window,out Rect rect);
   [DllImport("user32")] static extern bool ClientToScreen(IntPtr window,ref Point point);
+  [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr window);
+  [DllImport("user32")] static extern IntPtr GetMenu(IntPtr window);
+  [DllImport("user32")] static extern bool AdjustWindowRectExForDpi(ref Rect rect,uint style,bool menu,uint exStyle,uint dpi);
   [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr window,int attr,out int value,int size);
   [DllImport("kernel32")] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
@@ -48,7 +51,7 @@ public static partial class StarportWindows {
 
   public class Identity {
     public long hwnd;public uint pid;
-    public string created,klass,name,title,documentId;
+    public string created,klass,name,title,documentId,placement;
     public bool enabled,owned,minimized;
     public int x,y,w,h;
     public long extendedStyle;
@@ -79,7 +82,7 @@ public static partial class StarportWindows {
     if(klass)GetClassName(window,value,value.Capacity);else GetWindowText(window,value,value.Capacity);
     return value.ToString();
   }
-  public static Identity Read(long value,bool findOwned){
+  public static Identity Read(long value,bool findOwned,string documentHint=null){
     var window=new IntPtr(value);
     if(window==IntPtr.Zero||!IsWindowVisible(window)||
       GetAncestor(window,2)!=window||GetWindow(window,4)!=IntPtr.Zero)return null;
@@ -98,13 +101,24 @@ public static partial class StarportWindows {
           title.IndexOf("StarPort",StringComparison.OrdinalIgnoreCase)>=0||title.Contains("\u661f\u6e2f")||
           klass=="Progman"||klass=="WorkerW"||klass=="Shell_TrayWnd")return null;
         bool iconic=IsIconic(window);
-        Rect client;Point origin=new Point();
+        Rect client;Point origin=new Point();string normal=null;
         if(iconic){
           var placement=new Placement{size=Marshal.SizeOf(typeof(Placement))};
           if(!GetWindowPlacement(window,ref placement))return null;
           client=placement.normal;
-          origin.x=client.left;origin.y=client.top;
+          normal=client.left+","+client.top+","+client.right+","+client.bottom+","+placement.flags;
+          // An iconic HWND can have a zero client rect. Its child windows, UIA providers
+          // and Office still use ClientToScreen, not the normal placement's workspace origin.
+          if(!ClientToScreen(window,ref origin))return null;
           client.right-=client.left;client.bottom-=client.top;
+          // Reconstruct the normal client dimensions on classic framed windows.
+          // A custom non-client area may differ. Always check actual child bounds too.
+          Rect border=new Rect();
+          uint style=unchecked((uint)GetWindowLongPtr(window,-16).ToInt64())&~0x21000000u;
+          if(name!="winword"&&name!="excel"&&AdjustWindowRectExForDpi(ref border,style,
+              GetMenu(window)!=IntPtr.Zero,unchecked((uint)Style(window)),GetDpiForWindow(window))){
+            client.right-=border.right-border.left;client.bottom-=border.bottom-border.top;
+          }
         }else if(!GetClientRect(window,out client)||!ClientToScreen(window,ref origin))return null;
         if(client.right<1||client.bottom<1)return null;
         bool owned=false;
@@ -113,9 +127,12 @@ public static partial class StarportWindows {
         },IntPtr.Zero);
         var result=new Identity{hwnd=value,pid=pid,created=process.StartTime.ToUniversalTime().Ticks.ToString(),
           klass=klass,name=name,title=title,enabled=IsWindowEnabled(window),owned=owned,x=origin.x,y=origin.y,w=client.right,h=client.bottom,
-          minimized=iconic,extendedStyle=GetWindowLongPtr(window,-20).ToInt64()};
+          minimized=iconic,placement=normal,extendedStyle=GetWindowLongPtr(window,-20).ToInt64()};
         if(findOwned&&name=="notepad"&&!owned&&result.enabled)
           result.documentId=Document(window,pid);
+        else if(findOwned&&!owned&&result.enabled&&name!="winword"&&name!="excel"&&
+          !klass.StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal))
+          result.documentId=CodeEditor.Identify(result,documentHint);
         uint now;
         return GetWindowThreadProcessId(window,out now)!=0&&now==pid?result:null;
       }
@@ -177,10 +194,10 @@ public static partial class StarportWindows {
   }
   static Identity Verify(Identity expected,bool geometry){
     Connected();
-    var id=Read(expected.hwnd,true);
+    var id=Read(expected.hwnd,true,expected.documentId);
     Check(Same(id,expected)&&id.enabled&&!id.owned,"window_changed");
     if(geometry)Check(id.minimized==expected.minimized&&id.w==expected.w&&id.h==expected.h&&
-      id.x==expected.x&&id.y==expected.y,"window_changed");
+      id.x==expected.x&&id.y==expected.y&&id.placement==expected.placement,"window_changed");
     return id;
   }
   static string RuntimeId(AutomationElement item){
@@ -221,9 +238,9 @@ public static partial class StarportWindows {
     SetWindowLongPtr(w,-20,new IntPtr(style));
     Check(Style(w)==style,"window_guard_failed");
   }
-  static Identity OpenTarget(Identity original,string lease){
+  static Identity OpenTarget(Identity original,string lease,bool allowRestore){
     var id=Verify(original,true);
-    if(!id.minimized)return id;
+    if(!id.minimized||!allowRestore)return id;
     var w=new IntPtr(id.hwnd);
     // A per-pixel layered window may not have recoverable alpha / color-key state.
     Check(id.extendedStyle==original.extendedStyle&&(id.extendedStyle&Layered)==0,"minimized_unsupported");
@@ -271,16 +288,26 @@ public static partial class StarportWindows {
     return true;
   }
 
+  public class FieldPage {
+    public string caption,role,readKey,webSnapshot;
+    public int offset,limit;
+  }
   public class Parameters {
-    public bool include_screenshot;
+    public FieldPage fieldPage;
+    public string verticalStamp;
+    public bool include_screenshot,allowRestore,allowEdit,allowRead,allowCanvas,scanMore,confirmField;
+    public double? rangeValue;
+    public int? optionIndex,matchAt;
+    public string canvasFrame,canvasMode,editMode,expected,match,selectText,axis,cell,toCell,key,gesture;
+    public Point[] via;
     public int x,y,toX,toY,steps,durationMs,width,height;
-    public string element_token,text,value,runtimeId,delivery_mode;
+    public string element_token,text,value,runtimeId,delivery_mode,officeKey;
   }
   public class Request {
     public int id;
     public long hwnd;
     public uint pid;
-    public string command,directory,action,lease;
+    public string command,directory,action,lease,documentHint;
     public Identity identity;
     public Parameters options;
   }
@@ -298,7 +325,7 @@ public static partial class StarportWindows {
           object data=null;
           switch(r.command){
             case "list":data=List();break;
-            case "read":data=Read(r.hwnd,true);break;
+            case "read":data=Read(r.hwnd,true,r.documentHint);break;
             case "attach":Check(!worker,"invalid_command");Attach(r.pid);break;
             case "kill":KillJob();break;
             case "arm":

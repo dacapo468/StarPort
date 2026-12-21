@@ -61,7 +61,7 @@ test('Little Planet opens without images, remains interactive in four themes, an
     assert.deepEqual(await evaluate('artInstalls.flatMap(request => request.ids).sort()'), ['planet-navigator-male', 'planet-room']);
     await click('#world-first-entry-hint button');
     for (const theme of ['sea', 'port', 'deep-space', 'light']) {
-      const actual = await evaluate(`StarportTheme.set(${JSON.stringify(theme)}); document.documentElement.dataset.theme`);
+      const actual = await evaluate(`StarportTheme.set(${JSON.stringify(theme)}).then(() => document.documentElement.dataset.theme)`);
       assert.equal(actual, theme);
       assert.equal(await evaluate('getComputedStyle(document.querySelector("#world-art-status")).display'), 'flex');
     }

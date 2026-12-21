@@ -59,7 +59,7 @@ test('Maa Win32 via the plugin and HTTP MCP, fully covered and minimized',{skip,
   for(let wait=0;wait<100&&!(await api('state')).installed;wait++)await delay(100);
   assert.equal((await api('state')).engine,'MaaFramework');
   for(const minimized of [false,true]){
-    if(minimized)await query('minimize');
+    const baseline=await query(minimized?'minimize':'query');
     const list=await api('windows');
     const target=list.windows.find(item=>item.title===initial.title);
     assert.ok(target);
@@ -87,6 +87,7 @@ test('Maa Win32 via the plugin and HTTP MCP, fully covered and minimized',{skip,
     const check=async()=>{
       const state=await query('query');
       assert.equal(state.minimized,minimized);
+      assert.equal(state.restores,baseline.restores,'background mode must never restore a minimized target');
       assert.equal(state.foreground,false);
       assert.equal(state.enabled,true);
       assert.equal(state.style,initial.style);
@@ -96,11 +97,16 @@ test('Maa Win32 via the plugin and HTTP MCP, fully covered and minimized',{skip,
       return state;
     };
     const inspect=async(expectImage=true)=>{
-      const marker=expectImage?(await query('mark')).marker:null;
+      const marker=expectImage&&!minimized?(await query('mark')).marker:null;
       const result=await call('inspect');
       const data=JSON.parse(result.content[0].text.split('\n')[1]);
       assert.ok(data.snapshot);
-      if(!expectImage){
+      if(minimized){
+        assert.equal(data.minimized,true);
+        assert.equal(data.temporaryRestore,false);
+        assert.deepEqual(data.layout,{width:initial.client[2],height:initial.client[3]});
+      }
+      if(!expectImage||minimized){
         assert.equal(data.image,null);
         assert.equal(result.content.length,1);
         await check();
@@ -122,7 +128,7 @@ test('Maa Win32 via the plugin and HTTP MCP, fully covered and minimized',{skip,
       return data;
     };
     assert.deepEqual((await rpc('tools/list')).tools.map(t=>t.name).sort(),
-      ['computer_click','computer_drag','computer_inspect','computer_scroll','computer_write_text']);
+      ['computer_click','computer_drag','computer_inspect','computer_press_key','computer_scroll','computer_write_text']);
     let view=await inspect();
     const token=view.controls.find(c=>c.label==='RUN').token;
     approve=false;
@@ -165,11 +171,11 @@ test('Maa Win32 via the plugin and HTTP MCP, fully covered and minimized',{skip,
     const restores=(await check()).restores;
     await call('write_text',{token:view.controls.find(c=>c.editable).token,text:longText});
     const cycles=(await check()).restores-restores;
-    assert.ok(minimized?cycles<=3:cycles===0);
+    assert.equal(cycles,0);
     assert.equal((await check()).value,longText.replace('\n','\r\n'));
     assert.equal(cards.length,10);
     t.diagnostic('Verified '+longText.length+' UTF-16 units, nonempty edit refused, '+cycles+' restore events for the write');
-    t.diagnostic((minimized?'minimized':'covered')+' · six distinct frame checks, click, text, wheel -2/+3, drag up/down, no foreground or style changes');
+    t.diagnostic((minimized?'minimized layout':'covered · six distinct frame checks')+' · click, text, wheel -2/+3, drag up/down, no foreground or style changes');
     turn.close();
     await api('revoke',{version:(await api('state')).version});
   }
@@ -241,6 +247,42 @@ test('Win32 control state changes under the cover and after minimization',{skip,
     const higher=await drag(lower.thumb,-34);
     t.diagnostic(label+' · Trackbar position '+[up.pos,lower.pos,higher.pos].join(' → '));
     assert.ok(lower.pos>up.pos+10&&Math.abs(higher.pos-up.pos)<=2);
+    const inspect=async role=>{
+      const view=await driver.call('get_window_state',{include_screenshot:false},await read(),guard,read,t.signal);
+      const items=view.structuredContent.elements.filter(item=>item.role===role);
+      assert.equal(items.length,1,role+' must be identifiable in '+label);
+      return items[0];
+    };
+    const slider=await inspect('Slider');
+    assert.deepEqual(slider.range,[0,higher.pos,100]);
+    const numeric=await perform('drag',{element_token:slider.element_token,rangeValue:67});
+    assert.equal(numeric.pos,67);
+    assert.equal((await inspect('Slider')).range[1],67);
+    await assert.rejects(perform('drag',{element_token:slider.element_token,rangeValue:40}),
+      {code:'invalid_control'});
+    assert.equal((await query('query')).widgets.pos,67);
+    assert.equal((await perform('drag',{element_token:(await inspect('Slider')).element_token,rangeValue:50})).pos,50);
+    const check=await inspect('CheckBox');
+    assert.equal(check.state,'Off');
+    assert.equal((await perform('click',{element_token:check.element_token})).checked,1);
+    const changed=await inspect('CheckBox');
+    assert.equal(changed.state,'On');
+    assert.equal((await perform('click',{element_token:changed.element_token})).checked,0);
+    for(const [key,expected] of [['ArrowDown',1],['End',2],['Home',0]]){
+      const combo=await inspect('ComboBox');
+      assert.ok(combo.keys?.includes(key));
+      const s=await perform('press_key',{element_token:combo.element_token,key});
+      assert.equal(s.choice,expected);
+      assert.equal(s.popup,0);
+      assert.equal((await inspect('ComboBox')).state,'selected:'+expected);
+    }
+    for(const [key,expected] of [['Home',0],['ArrowDown',1],['ArrowUp',0]]){
+      const view=await driver.call('get_window_state',{include_screenshot:false},await read(),guard,read,t.signal);
+      const list=view.structuredContent.elements.find(item=>item.role==='List'&&item.keys?.includes(key));
+      assert.ok(list);
+      assert.equal((await perform('press_key',{element_token:list.element_token,key})).selected,expected);
+      assert.equal((await inspect('List')).state,'selected:'+expected);
+    }
   }
 });
 
@@ -250,7 +292,11 @@ test('minimized windows with existing layered attributes are left untouched',{sk
   const layered=await query('layered');
   assert.ok(layered.minimized);
   assert.notEqual(layered.style,initial.style);
-  await assert.rejects(driver.call('get_window_state',{include_screenshot:true},await read(),
+  const strict=await driver.call('get_window_state',{include_screenshot:true},await read(),
+    ()=>t.signal.throwIfAborted(),read,t.signal);
+  assert.equal(strict.structuredContent.layout_only,true);
+  assert.deepEqual(strict.content,[]);
+  await assert.rejects(driver.call('get_window_state',{include_screenshot:true,allowRestore:true},await read(),
     ()=>t.signal.throwIfAborted(),read,t.signal),{code:'minimized_unsupported'});
   const after=await query('query');
   assert.equal(after.minimized,true);
@@ -261,9 +307,9 @@ test('minimized windows with existing layered attributes are left untouched',{sk
   assert.deepEqual(after.events,[]);
 });
 
-test('WPF ValuePattern-only editor is read-only to avoid activating the owner',{skip,timeout:60000},async t=>{
+async function wpfEdit(t,...flags){
   const file=fileURLToPath(new URL('./fixtures/maa-wpf.ps1',import.meta.url));
-  const child=spawn(powershell,['-STA','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',file],
+  const child=spawn(powershell,['-STA','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',file,...flags],
     {windowsHide:true,stdio:['pipe','pipe','inherit']});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const driver=windowsDriver(root,driverFiles(root));
@@ -275,11 +321,241 @@ test('WPF ValuePattern-only editor is read-only to avoid activating the owner',{
   const id=await read();
   assert.equal(id.pid,child.pid);
   const view=await driver.call('get_window_state',{include_screenshot:false},id,guard,read,t.signal);
-  const field=view.structuredContent.elements.find(item=>item.role==='Edit');
-  assert.equal(field?.is_read_only,true);
-  assert.deepEqual(field.actions,[]);
+  const entries=view.structuredContent.elements.filter(item=>item.role==='Edit');
+  const field=entries.find(item=>!item.is_read_only);
+  assert.equal(field?.is_read_only,false);
+  assert.equal(field.provider,'WPF');
+  return {driver,lines,child,entries,field,id,guard,read};
+}
+
+test('WPF ValuePattern fills a covered text box without activating the owner',{skip,timeout:60000},async t=>{
+  const {driver,lines,child,entries,field,id,guard,read}=await wpfEdit(t);
+  const log=entries.find(item=>item.is_read_only);
+  assert.ok(log?.actions.includes('scroll'));
+  assert.ok(!log.can_page&&!log.actions.includes('set_value'));
+  const inspect=fieldPage=>driver.call('get_window_state',{include_screenshot:false,allowRead:true,scanMore:true,fieldPage},
+    id,guard,read,t.signal);
+  const reader=result=>result.structuredContent.elements.find(item=>item.element_token===log.element_token);
+  const offered=reader(await inspect());
+  assert.ok(offered?.can_page&&!offered.text_range);
+  assert.ok(!offered.plain_value&&!offered.page_value);
+  const page=reader(await inspect({role:'Edit',caption:'',offset:0,limit:1,readKey:log.element_token}));
+  assert.equal(page.page_value.replaceAll('\r\n','\n'),Array(120).fill('Demo log line 0042.').join('\n'));
+  assert.ok(!page.plain_value&&!page.actions.includes('set_value'));
+  assert.ok(field.actions.includes('set_value'));
+  const applied=await driver.call('set_value',{element_token:field.element_token,value:'Maa 0042',delivery_mode:'background'},
+    id,guard,read,t.signal);
+  assert.equal(applied.structuredContent.effect,'confirmed');
   await assert.rejects(driver.call('set_value',{element_token:field.element_token,value:'blocked',delivery_mode:'background'},
-    id,guard,read,t.signal),{code:'invalid_control'});
+    id,guard,read,t.signal),{code:'nonempty_document'});
   child.stdin.end('finish\n');
-  assert.equal((await lines.next()).value,'unchanged');
+  assert.equal((await lines.next()).value,'verified');
+});
+
+test('a WPF provider timing out during TextChanged is not a failed precondition',{skip,timeout:60000},async t=>{
+  const {driver,lines,child,field,id,guard,read}=await wpfEdit(t,'-SlowWrite');
+  assert.ok(field.actions.includes('set_value'));
+  await assert.rejects(driver.call('set_value',{element_token:field.element_token,value:'Maa 0042',delivery_mode:'background'},
+    id,guard,read,t.signal),{code:'write_unverified'});
+  child.stdin.end('finish\n');
+  // This independent receiver verifies exactly one change and no activation.
+  assert.equal((await lines.next()).value,'verified');
+});
+
+test('covered WPF grid rechecks cells before selecting a column and never focuses the table',{skip,timeout:60000},async t=>{
+  const file=fileURLToPath(new URL('./fixtures/maa-wpf.ps1',import.meta.url));
+  const child=spawn(powershell,['-STA','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',file,'-Table'],
+    {windowsHide:true,stdio:['pipe','pipe','inherit']});
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const driver=windowsDriver(root,driverFiles(root));
+  t.after(async()=>{try{await driver.dispose();}finally{if(!child.stdin.writableEnded)child.stdin.end();}});
+  const hwnd=Number((await lines.next()).value);
+  assert.ok(Number.isSafeInteger(hwnd)&&hwnd>0);
+  const read=()=>driver.native('read',{hwnd});
+  const id=await read();
+  assert.equal(id.pid,child.pid);
+  const call=(op,args)=>driver.call(op,args,id,()=>t.signal.throwIfAborted(),read,t.signal);
+  const scan=async allowRead=>(await call('get_window_state',{include_screenshot:false,allowRead})).structuredContent.elements;
+  const select=row=>call('click',{element_token:row.element_token,delivery_mode:'background',optionIndex:2,allowRead:true});
+  const third=async()=> (await scan(true)).find(x=>x.report?.number===3);
+  assert.doesNotMatch(JSON.stringify(await scan(false)),/Harbor|Same|Status=open/);
+  const previous=await third();
+  assert.equal(previous.report.detail,'Code=Same · Place=Harbor 2 · Status=open');
+  child.stdin.write('change\n');
+  assert.equal((await lines.next()).value,'changed');
+  await assert.rejects(select(previous),{code:'control_changed'});
+  const current=await third();
+  assert.equal(current.report.detail,'Code=Same · Place=Harbor 2 · Status=done');
+  assert.ok(current.options.every(c=>!c.selected));
+  assert.equal((await select(current)).structuredContent.effect,'confirmed');
+  assert.deepEqual((await third()).options.map(c=>c.selected),[false,false,true]);
+  child.stdin.end('finish\n');
+  assert.equal((await lines.next()).value,'verified');
+});
+
+const electronOptions={skip:skip||!process.env.STARPORT_MAA_TEST_ELECTRON,timeout:75000};
+async function electronFixture(t,...flags){
+  const {mkdtemp,rm,realpath,writeFile}=await import('node:fs/promises');
+  const {join}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const file=fileURLToPath(new URL('./fixtures/maa-electron.cjs',import.meta.url));
+  const profile=await mkdtemp(join(tmpdir(),'starport-maa-electron-'));
+  const actual=await realpath(profile);
+  const child=spawn(process.env.STARPORT_MAA_TEST_ELECTRON,[file,...flags],{
+    windowsHide:true,stdio:['ignore','pipe','inherit'],env:{...process.env,STARPORT_TEST_PROFILE:profile},
+  });
+  const done=new Promise(resolve=>child.once('close',resolve));
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const driver=windowsDriver(root,driverFiles(root));
+  t.after(async()=>{
+    try{await driver.dispose();}
+    finally{
+      if(child.exitCode===null&&await realpath(profile)===actual)await writeFile(join(profile,'finish.test'),'',{flag:'a'});
+      if(!await Promise.race([done.then(()=>true),delay(2000,false,{ref:false})]))child.kill();
+      await done;
+      if(await realpath(profile)===actual)await rm(profile,{recursive:true,force:true,maxRetries:5});
+    }
+  });
+  const offsets=[],inputs=[];
+  let restores;
+  const signal=name=>writeFile(join(profile,name+'.test'),'',{flag:'wx'});
+  async function receive(key){
+    for(;;){
+      const {done,value}=await lines.next();
+      assert.ok(!done,'Electron fixture ended unexpectedly');
+      if(!value.startsWith('Fixture '))continue;
+      const row=JSON.parse(value.slice(8));
+      if('input'in row)inputs.push(row.input);
+      if('restores'in row)restores=row.restores;
+      if('offset'in row)offsets.push(row.offset);
+      if(key in row)return row[key];
+    }
+  }
+  const hwnd=await receive('hwnd');
+  const read=()=>driver.native('read',{hwnd});
+  let id=await read();
+  assert.equal(id.pid,child.pid);
+  const call=(op,args)=>driver.call(op,args,id,()=>t.signal.throwIfAborted(),read,t.signal);
+  async function finish(){
+    await signal('finish');
+    assert.equal(await receive('activated'),false);
+    assert.equal(restores,0);
+  }
+  async function minimize(){
+    // BrowserWindow.minimize() can activate the cover. Isolate setup from
+    // the driver using SW_SHOWMINNOACTIVE on this fixture HWND only.
+    const setup=spawn('python',['-c',[
+      'import sys,win32gui as w,win32process as p',
+      'h,pid=map(int,sys.argv[1:])',
+      "if p.GetWindowThreadProcessId(h)[1]!=pid or w.GetWindowText(h)!='Maa Electron scroll':sys.exit(1)",
+      'w.ShowWindow(h,7)',
+    ].join('\n'),String(hwnd),String(child.pid)],{windowsHide:true,stdio:'inherit'});
+    assert.equal(await new Promise((resolve,reject)=>setup.once('error',reject).once('exit',resolve)),0);
+    assert.equal(await receive('minimized'),true);
+    await delay(280);
+    id=await read();
+    assert.equal(id.pid,child.pid);
+    assert.equal(id.minimized,true);
+  }
+  return {call,read,receive,finish,minimize,offsets,inputs};
+}
+
+test('covered Electron waits for every scroll tick before observing and reversing direction',electronOptions,async t=>{
+  const {call,finish,offsets}=await electronFixture(t);
+  const scan=async()=>{
+    const state=await call('get_window_state',{include_screenshot:false});
+    const list=state.structuredContent.elements.find(item=>item.role==='List'&&item.vertical);
+    assert.equal(list?.provider,'Chrome');
+    return list;
+  };
+  let list=await scan();
+  assert.equal(list.vertical.percent,0);
+  let step;
+  for(const [steps,count] of [[-1,1],[-2,3],[2,1],[1,0],[-5,5],[5,0]]){
+    const result=await call('scroll',{element_token:list.element_token,verticalStamp:list.vertical.stamp,steps,delivery_mode:'background'});
+    assert.equal(result.structuredContent.effect,'confirmed');
+    list=await scan();
+    step??=list.vertical.percent;
+    assert.ok(step>0&&Math.abs(list.vertical.percent-count*step)<0.001);
+  }
+  // Renderer events may coalesce. The end position must still be zero.
+  await delay(500);
+  await finish();
+  assert.ok(offsets.length>=3&&offsets[0]>0&&Math.max(...offsets)===5*offsets[0],JSON.stringify(offsets));
+  assert.equal(offsets.at(-1),0);
+});
+
+test('minimized Electron verifies renderer responses before each action without an app heartbeat',electronOptions,async t=>{
+  const {call,read,receive,finish,minimize,inputs}=await electronFixture(t,'--test-iconic-ui');
+  async function scan(){
+    const {structuredContent:state}=await call('get_window_state',{include_screenshot:false});
+    const field=state.elements.find(e=>e.role==='Edit'&&e.actions.includes('set_value'));
+    const buttons=state.elements.filter(e=>e.role==='Button');
+    const list=state.elements.find(e=>e.role==='List'&&e.vertical);
+    assert.ok(state.semantic_scope&&list&&buttons.length===2&&field?.provider==='Chrome');
+    return {field,buttons,list};
+  }
+  const act=(name,item,options={})=>call(name,{delivery_mode:'background',element_token:item.element_token,...options});
+  await scan();
+  await minimize();
+  const first=await scan();
+  assert.equal(first.list.vertical.percent,0);
+  const written=await act('set_value',first.field,{value:'Maa 文字 42'});
+  assert.equal(written.structuredContent.effect,'confirmed');
+  assert.equal(await receive('input'),'Maa 文字 42');
+  const {list}=await scan();
+  await act('scroll',list,{steps:-2,verticalStamp:list.vertical.stamp});
+  const [visibility,y]=await receive('top');
+  assert.equal(visibility,'hidden');
+  assert.ok(y>0&&(await scan()).list.vertical.percent>0);
+  const {field,buttons}=await scan();
+  await act('click',buttons[0]);
+  assert.equal(await receive('updated'),true);
+  await assert.rejects(act('set_value',field,{editMode:'replace',expected:'Maa 文字 42',value:'blocked',allowEdit:true}),
+    e=>e.code==='text_changed');
+  await act('click',(await scan()).buttons[1]);
+  assert.equal(await receive('busy'),true);
+  await assert.rejects(scan(),e=>e.code==='minimized_stale');
+  assert.equal(await receive('resumed'),true);
+  assert.ok((await scan()).field);
+  assert.equal((await read()).minimized,true);
+  await finish();
+  assert.deepEqual(inputs,['Maa 文字 42']);
+});
+
+test('minimized Electron with a client title bar keeps its bottom field and matches normal layout',electronOptions,async t=>{
+  const {call,read,receive,finish,minimize,inputs}=await electronFixture(t,'--test-iconic-ui','--test-client-title');
+  async function scan(){
+    const {structuredContent:state}=await call('get_window_state',{include_screenshot:false});
+    const field=state.elements.find(e=>e.role==='Edit'&&e.actions.includes('set_value'));
+    assert.ok(state.semantic_scope&&field?.provider==='Chrome');
+    assert.equal(state.screenshot_height,state.window_bounds.height);
+    return {field,height:state.window_bounds.height,rename:state.elements.find(e=>e.label==='Update')};
+  }
+  const normal=await scan();
+  await minimize();
+  const hidden=await scan();
+  assert.equal(hidden.height,normal.height);
+  const write=await call('set_value',{element_token:hidden.field.element_token,delivery_mode:'background',value:'末行'});
+  assert.equal(write.structuredContent.effect,'confirmed');
+  assert.equal(await receive('input'),'末行');
+  const filled=await scan();
+  assert.notEqual(filled.field.element_token,hidden.field.element_token);
+  const readback=async(item,confirmField)=>call('get_window_state',{
+    include_screenshot:false,runtimeId:item.element_token,confirmField});
+  const prior=await readback(hidden.field,true);
+  assert.equal(prior.readback,'末行');
+  const stale=e=>e.code==='control_changed';
+  await assert.rejects(readback(hidden.field,false),stale);
+  const edit=item=>call('set_value',{element_token:item.element_token,delivery_mode:'background',allowEdit:true,
+    editMode:'replace',expected:'末行',value:'blocked',confirmField:true});
+  await assert.rejects(edit(hidden.field),stale);
+  await call('click',{delivery_mode:'background',element_token:filled.rename.element_token});
+  assert.equal(await receive('updated'),true);
+  await assert.rejects(readback(filled.field,true),stale);
+  await assert.rejects(edit(filled.field),stale);
+  assert.equal((await readback((await scan()).field,false)).readback,'末行');
+  assert.equal((await read()).minimized,true);
+  await finish();
+  assert.deepEqual(inputs,['末行']);
 });

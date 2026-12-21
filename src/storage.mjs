@@ -119,8 +119,8 @@ export class Store {
     if(!this.db.prepare('PRAGMA table_info(chats)').all().some(row=>row.name==='sort_order'))this.db.exec('ALTER TABLE chats ADD COLUMN sort_order INTEGER');
     if(!this.db.prepare('PRAGMA table_info(chats)').all().some(row=>row.name==='former_titles'))this.db.exec("ALTER TABLE chats ADD COLUMN former_titles TEXT NOT NULL DEFAULT '[]'");
     if(!this.setting('messages.traceSplit',false))this.splitTraces(file);
-    this.queue=new MessageQueue(this);
     this.memory=new SharedMemory(this);
+    this.queue=new MessageQueue(this);
     this.instructions=new ContextInstructions(this);
     this.workbench=new WorkbenchProjects(this);
     this.migratePlanetScene();
@@ -610,6 +610,10 @@ export class Store {
     this.db.prepare('DELETE FROM messages WHERE chat_id=? AND rowid>=?').run(id,target.rowid);
     this.db.prepare('DELETE FROM sessions WHERE chat_id=?').run(id);
     const hasTable = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+    // Keep the old desk chats readable from cards in the preserved prefix.
+    for (const table of ['companion_desks','companion_isolated_desks']) {
+      if (hasTable.get(table)) this.db.prepare('DELETE FROM '+table+' WHERE chat_id=?').run(id);
+    }
     for (const table of ['chat_context_jobs','chat_context_episodes','chat_context_state','chat_summaries']) {
       if (!hasTable.get(table)) continue;
       this.db.prepare('DELETE FROM '+table+' WHERE chat_id=?').run(id);
@@ -1037,12 +1041,14 @@ export class Store {
         this.db.prepare('INSERT OR IGNORE INTO history_imports VALUES(?,?,?,?)').run(row.provider,row.source_id,chats.get(row.chat_id),new Date().toISOString());
       }
       if(data.queuedMessages!==undefined&&!Array.isArray(data.queuedMessages))throw new Error('排队消息格式无效');
+      const restoredQueues=new Set();
       for(const row of data.queuedMessages||[]){
         if(!chats.has(row.chat_id)||!isProviderId(row.provider))throw new Error('排队消息格式无效');
-        const chatId=chats.get(row.chat_id),queued=this.queue.add(chatId,{text:row.content,clientId:randomUUID()});
-        this.db.prepare('UPDATE queued_messages SET provider=? WHERE id=?').run(row.provider,queued.id);
-        this.queue.change(queued,'held',{error:'已从备份恢复，请确认后继续发送。'});
+        const chatId=chats.get(row.chat_id);
+        this.queue.add(chatId,{text:row.content,clientId:randomUUID(),provider:row.provider});
+        restoredQueues.add(chatId);
       }
+      for(const chatId of restoredQueues)this.queue.hold(chatId,'已从备份恢复',true);
       const memoryIds=new Map(),insertedIds=new Set();
       const memories=this.memory.import(data.sharedMemory,projects,{idMap:memoryIds,insertedIds,chats,messages,restoreUpdates:data.version>=3});
       this.instructions.import(data.contextInstructions,projects);

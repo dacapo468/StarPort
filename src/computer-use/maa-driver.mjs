@@ -146,15 +146,29 @@ export function windowsDriver(root,packageManager,{openPipe=pipe}={}){
     last=reservation;
     const cancel=()=>{void stop().catch(()=>{});};
     signal?.addEventListener('abort',cancel,{once:true});
+    let refused;
     try{
       await job('arm',reservation);
       guard();
       if(instance!==driver||stopping||signal?.aborted)throw driverError('driver_stopping');
-      const result=await instance.request({command:'execute',action,options,...reservation},8500);
+      let result;
+      try{result=await instance.request({command:'execute',action,options,...reservation},8500);}
+      catch(error){
+        // Synchronous precondition failures occur before sending input. The
+        // worker has already restored the window. Also require independent
+        // confirmation by the supervisor before reusing the warm worker.
+        if(error?.code==='choice_changed'&&action==='click'&&Number.isInteger(options.optionIndex)){
+          // Only the selector lookup in Choose can signal this before any notification.
+          refused=driverError('invalid_control');
+        }else{
+          if(!['office_view_changed','nonempty_document','invalid_reference','text_changed','control_changed','canvas_changed'].includes(error?.code))throw error;
+          refused=error;
+        }
+      }
       if(instance!==driver||stopping)throw driverError('driver_stopping');
       if(!await job('restore',reservation))throw driverError('restore_unconfirmed');
       guard();
-      return result;
+      if(!refused)return result;
     }catch(error){
       await stop();
       throw error;
@@ -162,6 +176,7 @@ export function windowsDriver(root,packageManager,{openPipe=pipe}={}){
       signal?.removeEventListener('abort',cancel);
       if(last===reservation)last=null;
     }
+    throw refused;
   }
   async function native(command,args={}){
     if(stopping||recovery)throw driverError('driver_stopping');

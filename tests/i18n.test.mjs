@@ -19,6 +19,27 @@ function workbenchTranslations() {
   runInNewContext(readFileSync(new URL('../public/workbench-translations.js',import.meta.url),'utf8'), {StarportI18n:i18n});
   return i18n;
 }
+test('queue pause controls, hints and reasons have English translations',()=>{
+  const i18n=load(new Map([['starport-language','en']]));
+  const labels=[
+    ['已暂停','Paused'],
+    ['暂停队列','Pause queue'],
+    ['继续发送','Resume sending'],
+    ['当前任务完成后自动发送','Sends automatically when the current task finishes'],
+    ['暂停队列，当前任务完成后暂不自动发送','Pause the queue. Pending messages will wait after the current task finishes.'],
+    ['恢复队列，当前任务完成后自动继续发送','Resume sending when the current task finishes'],
+    ['恢复队列并立即从第 1 条开始发送','Resume the queue and send the first message now'],
+    ['队列已暂停，加入后需手动继续发送…','Queue paused. Resume sending when ready…'],
+    ['当前任务已停止','The current task was stopped'],
+    ['当前任务已失败','The current task failed'],
+    ['当前任务需要处理','The current task needs attention'],
+    ['服务已重新启动','The service restarted'],
+    ['已从备份恢复','Restored from backup'],
+    ['上一条未发送成功','The previous message could not be sent'],
+    ['引导未送达','Steering message was not delivered'],
+  ];
+  for(const [label,english] of labels)assert.equal(i18n.t(label),english);
+});
 test('swarm seat conflicts are translated in template errors and run cards',()=>{
   const i18n=load(new Map([['starport-language','en']]));
   const messages=[

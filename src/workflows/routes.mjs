@@ -17,7 +17,10 @@ export async function handleWorkflowRoutes(workflows,method,path,read,chatId=nul
       return ok(workflows.setMemberConfig('default',id,data));
     }
     if(action==='remove'&&method==='POST')return ok(workflows.setPersonalPresence(id,false));
-    if(action==='move'&&method==='POST')return ok(workflows.movePersonalMember(id,(await read()).before));
+    if(action==='move'&&method==='POST'){
+      const move=await read();
+      return ok(workflows.movePersonalMember(id,move.before,move));
+    }
   }
   if(path==='/api/workbench/workflows/state'&&method==='GET')return ok(workflows.state(true,chatId));
   if(path==='/api/workflows/state'&&method==='GET')return ok(workflows.state());

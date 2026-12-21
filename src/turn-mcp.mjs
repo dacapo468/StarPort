@@ -61,18 +61,26 @@ export async function openTurnMcp(id,spec,signal){
   const header='Bearer '+token;
   const secret=Buffer.from(header);
   const controllers=new Set();
-  let closed=false,port;
+  let closed=false,port,targetDisconnected=false;
   let initialized=false,listed=false,confirmed=!spec.requireAcpDiscovery;
   let checkDiscovery;
   const notifyDiscovery=()=>checkDiscovery?.(initialized&&listed&&!closed);
   const close=(reason)=>{
     if(closed)return;
     closed=true;
+    targetDisconnected=reason==='target-disconnected'&&spec.computer===true;
     notifyDiscovery();
     signal.removeEventListener('abort',close);
     for(const controller of controllers)controller.abort();
     server.close();
-    server.closeAllConnections();
+    // Navigation can be the direct result of a click. Reject new work and
+    // cancel pending operations immediately, then finish the current RPC with
+    // a fixed, non-retryable response. Emergency stops still cut the socket.
+    if(targetDisconnected&&controllers.size){
+      const drain=setTimeout(()=>server.closeAllConnections(),1200);
+      drain.unref();
+      server.once('close',()=>clearTimeout(drain));
+    }else server.closeAllConnections();
     spec.close?.(signal.aborted?'revoke':reason);
   };
   const server=createServer(async(req,res)=>{
@@ -109,6 +117,8 @@ export async function openTurnMcp(id,spec,signal){
         if(!confirmed)throw new McpError(-32000,'轮次工具尚未确认');
         controller.signal.throwIfAborted();
         const result=await spec.call(params.name,params.arguments??{},controller.signal);
+        if(targetDisconnected)return {isError:true,content:[{type:'text',text:'网页已断开。上次操作可能已生效，请勿重试。需要用户重新连接并授权。'}],
+          structuredContent:{summary:{errorCode:'web_disconnected'}}};
         controller.signal.throwIfAborted();
         return result;
       });

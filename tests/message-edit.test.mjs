@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Store } from '../src/storage.mjs';
+import { buildContext, Store } from '../src/storage.mjs';
 import { createHub } from '../src/server.mjs';
 
 test('editing preflights the run and atomically replaces its suffix above the old sequence', async t => {
@@ -165,4 +165,186 @@ test('mounted workflow edits replace attachments and roll back if the run card c
   assert.deepEqual(removed.user.details.attachments||[],[]);
   await workflows.runs.get(removed.id)?.promise;
   assert.deepEqual(store.messages(chat.id).map(row=>row.id),[kept.id,removed.user.id,removed.assistant.id]);
+});
+
+async function mentionEditFixture(t) {
+  const dir=await mkdtemp(join(tmpdir(),'starport-edit-mention-'));
+  const launches=[];
+  let adapterGate=null;
+  const registry={list:async()=>[],resolve:()=>({command:process.execPath}),
+    probe:async()=>({nativeAutoReview:true}),models:async()=>({models:[]}),record(){}};
+  const hub=createHub({port:0,mobilePort:0,dataDir:dir,registry,implementations:{codex:async args=>{
+    launches.push(args);
+    await adapterGate;
+    const answer='Fixture reply '+launches.indexOf(args);
+    args.emit({type:'session',id:args.session||'native-'+launches.indexOf(args)});
+    args.emit({type:'final-answer',text:answer});
+  }}});
+  t.after(async()=>{await hub.close();await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100});});
+  const origin='http://127.0.0.1:'+await hub.listen();
+  const {store,runner,workflows}=hub;
+  const chat=store.newChat({workspace:dir,provider:'codex',options:{codex:{model:'fixture-model'}}});
+  const partner=(name,model='fixture-model')=>workflows.createCompanion({name,provider:'codex',model});
+  const current=partner('Current'), other=partner('Reviewer');
+  store.setSetting('world.chatCompanions',{[chat.id]:current.id});
+  const settle=async(id,message)=>{
+    await (workflows.runs.get(id)?.promise || runner.active.get(chat.id)?.done);
+    return store.messageById(chat.id,message.id);
+  };
+  const send=async raw=>{
+    const sent=await workflows.dispatch(chat.id,raw);
+    sent.message=await settle(sent.message.details.workflowRun?.id,sent.message);
+    return sent;
+  };
+  const request=(target,raw)=>fetch(origin+'/api/chats/'+chat.id+'/messages/'+target.id+'/edit',{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Hub-Token':hub.token},
+    body:JSON.stringify(raw)
+  });
+  const edit=async(target,raw)=>{
+    const response=await request(target,raw), result=await response.json();
+    assert.equal(response.status,202,JSON.stringify(result));
+    assert.ok(result.id);
+    result.assistant=await settle(result.id,result.assistant);
+    return result;
+  };
+  return {store,runner,workflows,chat,current,other,partner,launches,send,request,edit,
+    holdAdapters() {
+      const gate=Promise.withResolvers();
+      adapterGate=gate.promise;
+      t.after(gate.resolve);
+      return gate.resolve;
+    }};
+}
+
+test('mention edits reset desks and read the retained prefix, including the same companion reply',async t=>{
+  const {store,workflows,chat,other,launches,send,edit}=await mentionEditFixture(t);
+  const kept=await send({text:'@Reviewer retained question'});
+  const old=await send({text:'@Reviewer discarded question'});
+  const firstDesk=kept.message.details.workflowRun.steps[0].deskChatId;
+  assert.equal(old.message.details.workflowRun.steps[0].deskChatId,firstDesk);
+  assert.ok(store.session(firstDesk,'codex'));
+  const published=[];
+  const broadcast=workflows.broadcastRaw;
+  workflows.broadcastRaw=(event,data)=>{
+    if(event==='refresh'&&data.chatId===chat.id&&data.truncated)
+      published.push([...workflows.runs.values()].flatMap(run=>[...run.companions]));
+    return broadcast(event,data);
+  };
+  const result=await edit(old.user,{text:'@Reviewer edited question',dispatch:{}});
+  const card=result.assistant.details.workflowRun;
+  assert.deepEqual(published,[[other.id]]);
+  assert.equal(result.id,card.id);
+  assert.equal(card.kind,'adhoc');
+  assert.deepEqual(result.user.details.dispatch,{companions:[other.id]});
+  assert.equal(card.steps[0].companionId,other.id);
+  assert.notEqual(card.steps[0].deskChatId,firstDesk);
+  assert.equal(launches.at(-1).session,undefined);
+  assert.match(launches.at(-1).prompt,/retained question/);
+  assert.match(launches.at(-1).prompt,/Fixture reply 0/);
+  assert.doesNotMatch(launches.at(-1).prompt,/discarded question|Fixture reply 1/);
+  assert.deepEqual(store.messages(chat.id).map(row=>row.id),[kept.user.id,kept.message.id,result.user.id,result.assistant.id]);
+  assert.match(store.search.read({chatId:firstDesk},store.chat(firstDesk).project_id).text,/Fixture reply 0/);
+
+  const direct=await edit(result.user,{text:'ordinary edited question'});
+  assert.equal(direct.assistant.details.workflowRun,undefined);
+  assert.equal(direct.assistant.status,'complete');
+  const newMention=await edit(direct.user,{text:'@Reviewer added to an ordinary turn'});
+  assert.equal(newMention.assistant.details.workflowRun.steps[0].companionId,other.id);
+});
+
+test('editing a one-way mention of the current companion keeps isolation unless explicitly disabled',async t=>{
+  const {store,chat,current,launches,send,edit}=await mentionEditFixture(t);
+  store.message(chat.id,'user','codex','private prefix');
+  const old=await send({text:'@Current original isolated question',isolated:true});
+  const firstDesk=old.message.details.workflowRun.steps[0].deskChatId;
+  const result=await edit(old.user,{text:'@Current revised isolated question'});
+  const card=result.assistant.details.workflowRun;
+  assert.match(result.assistant.content,/\*\*点名 Current\*\* · 单向可见/);
+  assert.equal(card.isolated,true);
+  assert.equal(result.user.details.dispatch.isolated,true);
+  assert.equal(card.steps[0].companionId,current.id);
+  assert.notEqual(card.steps[0].deskChatId,firstDesk);
+  assert.equal(launches.at(-1).session,undefined);
+  assert.match(launches.at(-1).prompt,/revised isolated question/);
+  assert.doesNotMatch(launches.at(-1).prompt,/private prefix|original isolated question/);
+
+  const direct=await edit(result.user,{text:'@Current revised shared question',
+    companionId:current.id,gearId:current.gears[0].id,dispatch:{isolated:false}});
+  assert.equal(direct.assistant.details.workflowRun,undefined);
+  assert.equal(direct.assistant.details.replyAuthor.name,'Current');
+  assert.match(launches.at(-1).prompt,/private prefix/);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM companion_isolated_desks WHERE chat_id=?').get(chat.id).n,0);
+});
+
+test('a multi-mention edit runs the other desk and the main reply in parallel on one card',async t=>{
+  const {store,workflows,chat,current,other,launches,holdAdapters,request}=await mentionEditFixture(t);
+  const old=store.message(chat.id,'user','codex','old direct question');
+  const release=holdAdapters();
+  try {
+    const response=await request(old,{text:'@Reviewer @主模型 joint review',dispatch:{}});
+    const result=await response.json();
+    assert.equal(response.status,202,JSON.stringify(result));
+    const run=workflows.runs.get(result.id);
+    const deadline=Date.now()+5000;
+    while(launches.length<2&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(launches.length,2,'both adapters started before either was released');
+    assert.deepEqual(result.user.details.dispatch,{companions:[other.id],main:true});
+    release();
+    await run.promise;
+    const messages=store.messages(chat.id),cards=messages.filter(row=>row.details?.workflowRun);
+    assert.equal(cards.length,1);
+    const card=cards[0].details.workflowRun;
+    assert.equal(card.kind,'adhoc');
+    assert.deepEqual(card.steps.map(step=>[step.companionId,!!step.directReply,step.status]),
+      [[other.id,false,'done'],[current.id,true,'done']]);
+    const main=store.messageById(chat.id,card.steps[1].mainMessageId);
+    assert.equal(main.details.dispatchStep.cardId,cards[0].id);
+    const history=buildContext(messages).text;
+    for(const step of card.steps)assert.ok(history.includes(step.output),step.output);
+  }finally{release();}
+});
+
+test('mention preflight and card write errors preserve chat messages, sessions and both desk mappings',async t=>{
+  const {store,chat,partner,other,send,request,edit}=await mentionEditFixture(t);
+  const normal=await send({text:'@Reviewer original shared request'});
+  const isolated=await send({text:'@Current original private request',isolated:true});
+  const tail=store.message(chat.id,'assistant','codex','original tail');
+  store.saveSession(chat.id,'codex','original-session',tail.id,'fixture');
+  partner('NoModel','');
+  const namesake=partner('Reviewer');
+  const refs=[{start:0,end:'@Reviewer'.length,companionId:namesake.id}];
+  const texQuote='> Formula reference\n\n';
+  const quoted=await send({text:'@Reviewer quoted request',texQuote,mentionRefs:refs});
+  assert.deepEqual(quoted.user.details.mentionRefs,
+    refs.map(ref=>({...ref,start:ref.start+texQuote.length,end:ref.end+texQuote.length})));
+  const state=()=>[store.messages(chat.id),...['sessions','companion_desks','companion_isolated_desks']
+    .map(table=>store.db.prepare('SELECT * FROM '+table+' WHERE chat_id=?').all(chat.id))];
+  const before=state();
+  const attempts=[
+    [{text:'@NoModel new request',dispatch:{}},400],
+    [{text:'@Reviewer ambiguous request'},400],
+    [{text:'@主模型 requires a concrete desk',dispatch:{isolated:true},companionId:null},400],
+    [{text:'@Reviewer conflict',dispatch:{},collab:{}},400],
+    [{text:'@Reviewer malformed',dispatch:[]},400]
+  ];
+  for(const [body,status] of attempts){
+    const response=await request(normal.user,body);
+    assert.equal(response.status,status,await response.text());
+    assert.deepEqual(state(),before);
+  }
+  store.db.exec(`CREATE TEMP TRIGGER reject_mention_card BEFORE INSERT ON messages
+    WHEN NEW.chat_id='${chat.id}' AND NEW.role='assistant' BEGIN SELECT RAISE(ABORT,'card write failed'); END`);
+  const body={text:'@Reviewer unambiguous replacement',dispatch:{mentionRefs:refs}};
+  const rejected=await request(normal.user,body);
+  assert.ok(!rejected.ok);
+  assert.match((await rejected.json()).error,/card write failed/);
+  assert.deepEqual(state(),before);
+  store.db.exec('DROP TRIGGER reject_mention_card');
+
+  const replacement=await edit(normal.user,body);
+  assert.deepEqual(replacement.user.details.mentionRefs,refs);
+  const step=replacement.assistant.details.workflowRun.steps[0];
+  assert.equal(step.companionId,namesake.id);
+  assert.notEqual(step.companionId,other.id);
+  assert.ok(store.chat(isolated.message.details.workflowRun.steps[0].deskChatId));
 });

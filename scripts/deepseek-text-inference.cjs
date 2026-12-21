@@ -58,12 +58,13 @@ async function completeDeepseekText(llm, provider, input) {
   for await (const chunk of llm.stream({
     provider, model, system: input.systemPrompt,
     messages: [{ role: 'user', content: [{ type: 'text', text: input.prompt }] }],
-    tools: [], maxTokens: effort && effort !== 'off' ? 512 : 160,
+    tools: [], maxTokens: Number.isInteger(input.maxTokens) ? Math.min(6144, Math.max(128, input.maxTokens))
+      : effort && effort !== 'off' ? 512 : 160,
     ...(effort && { reasoningEffort: effort })
   })) {
     if (chunk.type === 'tool-call-delta' || chunk.blockType === 'tool-call' || chunk.block?.type === 'tool-call') return null;
     if (chunk.type === 'text-delta') text += chunk.text;
-    if (text.length > 4096) return null;
+    if (text.length > (input.maxTokens ? 12288 : 4096)) return null;
     if (chunk.type === 'finish') {
       return ['stop', 'max-tokens'].includes(chunk.reason?.kind) && text.trim() ? { text, model, effort } : null;
     }
@@ -124,7 +125,8 @@ if (require.main === module) {
     process.stdin.setEncoding('utf8');
     for await (const part of process.stdin) {
       raw += part;
-      if (raw.length > 8192) return null;
+      // Allow the bounded draft and six recent excerpts, including nested JSON escaping.
+      if (raw.length > 96 * 1024) return null;
     }
     return run(process.argv[2], JSON.parse(raw));
   })().then(result => process.stdout.write('\n' + JSON.stringify(result) + '\n', () => process.exit(0)),

@@ -15,7 +15,7 @@ function markdown(text) {
     mathSources.set(key, tex);
     return key;
   };
-  const context = { chatId: state.chat?.id };
+  const context = { chatId: state.chat?.id, texLinks: !state.chat?.options?.desk };
   let prefix = 'starport-local-file-';
   while (String(text).includes(prefix)) prefix += 'x';
   const localLink = reference => {
@@ -645,6 +645,7 @@ function renderMessages({ stickToBottom = true } = {}) {
   const chatId = state.chat?.id || null;
   const switching = messageRowsChat !== chatId;
   if (switching) {
+    globalThis.StarportThemeStudio?.syncPreview(chatId, root);
     const nextRows = previousMessageRows?.chatId === chatId ? previousMessageRows.rows : new Map();
     previousMessageRows = messageRowsChat && !globalThis.StarportMobileOffline && messageRows.size <= MAX_CACHED_MESSAGE_ROWS
       ? { chatId: messageRowsChat, rows: messageRows }
@@ -684,7 +685,7 @@ function renderMessages({ stickToBottom = true } = {}) {
       // Rebuilding a live editor for a title/locale refresh destroys the OS composition.
       // Keep its old context so the next render after editing still refreshes the row.
       if (msg.id === messageEdit?.id && cached?.node.contains(document.activeElement) &&
-          document.activeElement.matches('.message-edit-form textarea')) reuse = true;
+          document.activeElement.closest('.message-edit-form')) reuse = true;
       const streamingUpdate = reuse && cached.raw !== raw && liveReply(msg);
       // A running reply keeps its row; its process and answer change in place.
       if (streamingUpdate)
@@ -736,6 +737,7 @@ function renderMessages({ stickToBottom = true } = {}) {
       cursor = next;
     }
   }
+  globalThis.StarportThemeStudio?.syncPreview(chatId, root);
   renderRun();
   if (focusedInput !== document.activeElement && focusedInput?.isConnected && runInputPanels.some(panel => panel.contains(focusedInput)))
     focusedInput.focus({ preventScroll: true });
@@ -845,6 +847,8 @@ function messageRow(msg, author, { inline = false, assignment } = {}) {
           : renderMessageActivity(msg, callCard?.directCallList(msg, author), assignment)
     ]
   );
+  const themeCard = globalThis.StarportThemeStudio?.card(msg, state.chat?.id || null);
+  if (themeCard) row.append(themeCard);
   if (msg.details?.attachments?.length && !dispatchStep && messageEdit?.id !== msg.id) {
     row.append(globalThis.StarportComposer?.attachmentList(msg.details.attachments) || '');
   }
@@ -971,7 +975,9 @@ function beginMessageEdit(msg) {
   cancelStickToBottom();
   const attachments = [...(msg.details?.attachments || [])];
   const text = globalThis.StarportMessageClipboard?.attachmentOnly(msg.content || '', attachments) ? '' : msg.content;
-  messageEdit = {id:msg.id,chatId:state.chat.id,text,attachments,attachmentsDirty:false,uploading:false};
+  messageEdit = {id:msg.id,chatId:state.chat.id,text,attachments,attachmentsDirty:false,uploading:false,
+    isolated:msg.details?.dispatch?.isolated === true,
+    mentionRefs:Array.isArray(msg.details?.mentionRefs) ? msg.details.mentionRefs.map(ref=>({...ref})) : []};
   renderMessages({stickToBottom:false});
   const area = $('.message-edit-form textarea');
   area.focus();
@@ -982,6 +988,9 @@ function beginMessageEdit(msg) {
 
 function editForm(msg,edit) {
   const area = el('textarea',{value:edit.text,'aria-label':t('编辑消息')});
+  const mentionArea = el('div',{class:'message-edit-input'},[area]);
+  const W = globalThis.StarportWorkflows;
+  const room = globalThis.StarportAgentsRoom;
   const cancel = el('button',{type:'button',text:t('取消'),onclick:() => {
     if (edit.saving) return;
     messageEdit=null;
@@ -991,10 +1000,35 @@ function editForm(msg,edit) {
   const save = el('button',{type:'submit',class:'primary-button',text:t('保存并重发')});
   const hasLater = state.messages.at(-1)?.id !== msg.id;
   const attachmentStrip = el('div',{class:'message-edit-attachments'});
-  const form = el('form',{class:'message-edit-form'},[area,attachmentStrip,hasLater?
+  const recipients = el('small',{class:'message-edit-recipients',hidden:true,'aria-live':'polite'});
+  const oneWay = el('button',{type:'button',class:'room-one-way',text:t('单向可见'),hidden:true,
+    onclick:()=>{edit.isolated=!edit.isolated;refreshMentions();}});
+  const form = el('form',{class:'message-edit-form'},[mentionArea,attachmentStrip,recipients,hasLater?
     el('small',{text:t('修改后将清除此后的对话轮次并重新发送（仅修改对话记录，不会撤销已改动的文件）。')}):null,
-    el('div',{class:'message-edit-buttons'},[cancel,save])]);
-  const syncSave = () => {save.disabled=edit.saving||edit.uploading||!(edit.text.trim()||edit.attachments.length);};
+    el('div',{class:'message-edit-actions'},[oneWay,el('div',{class:'message-edit-buttons'},[cancel,save])])]);
+  const picker = globalThis.StarportMentionPicker?.attach(area,{initialRefs:edit.mentionRefs,container:mentionArea});
+  const scanMentions = () => {
+    const refs=edit.mentionRefs=picker?.refs() ?? edit.mentionRefs;
+    const {hits,error}=W?.status === 'ready' ?
+      W.scanMentions(edit.text,room?.mentionMembers() || [],{main:true,refs}) : {hits:[]};
+    const unique=[...new Map(hits.map(({companion})=>[companion.id,companion])).values()];
+    return {hits,error,refs,unique,card:unique.length>0&&(edit.isolated||unique.length>1||!unique[0].main)};
+  };
+  const refreshMentions = () => {
+    const {hits,error,unique,card}=scanMentions();
+    oneWay.hidden=!W?.data?.oneWay||!hits.length||(!edit.isolated&&unique.some(c=>c.id==='main'));
+    oneWay.setAttribute('aria-pressed',String(edit.isolated));
+    oneWay.title=t(edit.isolated?'允许伙伴查看之前的对话':'仅让伙伴查看本条消息');
+    recipients.hidden=!!error||!card;
+    recipients.textContent=recipients.hidden?'':t('点名：{names}',{
+      names:unique.map(c=>c.id==='main'?t(c.name):c.name).join(t('、'))
+    });
+    picker?.refresh();
+  };
+  const syncSave = () => {
+    save.disabled=edit.saving||edit.uploading||!(edit.text.trim()||edit.attachments.length);
+    oneWay.disabled=!!edit.saving;
+  };
   const refreshAttachments = () => {
     attachmentStrip.hidden = !edit.attachments.length;
     attachmentStrip.replaceChildren();
@@ -1015,7 +1049,12 @@ function editForm(msg,edit) {
     refreshAttachments();
   };
   refreshAttachments();
-  area.oninput=()=>{ edit.text=area.value; area.style.height='auto'; area.style.height=area.scrollHeight+'px'; syncSave(); };
+  refreshMentions();
+  area.oninput=()=>{
+    edit.text=area.value; area.style.height='auto'; area.style.height=area.scrollHeight+'px';
+    refreshMentions(); syncSave();
+  };
+  area.addEventListener('compositionend',refreshMentions);
   area.onpaste=event=>globalThis.StarportMessageClipboard?.paste(event,{
     readRows:()=>edit.attachments,commit:updateAttachments,
     busy:async work=>{
@@ -1026,7 +1065,7 @@ function editForm(msg,edit) {
     }
   });
   form.onkeydown=event=>{
-    if(event.isComposing)return;
+    if(picker?.keydown(event)||event.isComposing||event.keyCode===229)return;
     if(event.key==='Escape'){event.preventDefault();cancel.click();}
     if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();form.requestSubmit();}
   };
@@ -1034,15 +1073,23 @@ function editForm(msg,edit) {
     event.preventDefault();
     edit.text=area.value;
     if(edit.saving||edit.uploading||!(edit.text.trim()||edit.attachments.length))return;
+    const {hits,error,refs,card}=scanMentions();
+    if(error)return toast(t(error));
+    const body={text:edit.text};
+    if(hits.length){
+      const rest=hits.reduceRight((text,hit)=>text.slice(0,hit.start)+text.slice(hit.end),edit.text).trim();
+      if(!rest&&!edit.attachments.length)return toast(t('写下要交给他们的事'));
+      if(!rest)body.text=edit.text.trimEnd()+' '+t('请查看这些附件。');
+      body.dispatch={isolated:!!edit.isolated,...(refs.length?{mentionRefs:refs}:{})};
+    }
     edit.saving=save.disabled=cancel.disabled=area.disabled=true;
+    syncSave();
     const submission=globalThis.StarportWorkRequests?.started?.();
     try {
-      const room=globalThis.StarportAgentsRoom;
       const saveBeforeEdit=saveChain;
-      const body={text:edit.text};
       if(edit.attachmentsDirty)body.attachments=edit.attachments.map(row=>row.id);
       const resend=async collab=>{
-        const target=collab?null:snapshotChatTarget(edit.chatId);
+        const target=collab||card?null:snapshotChatTarget(edit.chatId);
         await saveBeforeEdit;
         if(state.chat?.id!==edit.chatId||messageEdit!==edit)return;
         if(collab)body.collab=collab;
@@ -1052,10 +1099,11 @@ function editForm(msg,edit) {
         }
         return api('/chats/'+edit.chatId+'/messages/'+msg.id+'/edit','POST',body);
       };
-      const result=await (room?.withSelectedCollabSeats
+      const result=await (hits.length?resend(null):room?.withSelectedCollabSeats
         ?room.withSelectedCollabSeats(edit.chatId,resend):resend(room?.selectedCollabRunTarget?.(edit.chatId)));
       if(!result)return;
       globalThis.StarportWorkRequests?.accepted?.(edit.chatId,submission);
+      if(result.assistant?.details?.workflowRun)globalThis.StarportWorkflows?.load?.();
       if(state.chat?.id!==edit.chatId)return;
       messageEdit=null;
       const {id,user,assistant,...snapshot}=result;
@@ -1367,12 +1415,18 @@ function renderRun() {
   renderComposerAction();
   const queueing = (!!state.run || state.collabQueueing) && mode !== 'dispatch';
   const prompt = $('#prompt');
-  if (!queueing) prompt.placeholder = globalThis.StarportAgentsRoom?.composerPlaceholder?.() || t('写下你想继续的事…');
+  if (!queueing) prompt.placeholder = globalThis.StarportAgentsRoom?.composerPlaceholder?.() || t(state.chat && (state.messages?.length || state.messagePage?.hasOlder) ? '写下你想继续的事…' : '想让伙伴帮你做什么？');
+  else if (state.queuePaused) prompt.placeholder = t('队列已暂停，加入后需手动继续发送…');
   else {
     const target = composerTargetSummary(mode);
     prompt.placeholder = t(!state.run ? '协作结束后发给 {target}…' :
       target.matchesRun && state.run.inputMode === 'steer' ? '加入队列，可引导当前任务…' :
       '当前任务结束后发给 {target}…', { target: target.label });
+  }
+  const newChatPlaceholder = !queueing && prompt.placeholder === t('想让伙伴帮你做什么？');
+  if (prompt.hasAttribute('data-new-chat-placeholder') !== newChatPlaceholder) {
+    prompt.toggleAttribute('data-new-chat-placeholder', newChatPlaceholder);
+    resizePrompt();
   }
   globalThis.StarportQueue?.render($('#message-queue'), {
     state,
@@ -1382,6 +1436,23 @@ function renderRun() {
     describeTarget: describeQueueTarget,
     targetChoices: queueTargetChoices,
     onError: error => toast(error.message),
+    togglePause: async (chatId, pause) => {
+      const head = state.queue[0];
+      try {
+        const data = await api('/chats/' + chatId + '/queue/' + (pause ? 'pause' : 'resume'), 'POST');
+        if (!pause && head && !data.queue.some(row => row.id === head.id)) {
+          globalThis.StarportWorkRequests?.retireQueued?.(chatId, head.client_id);
+        }
+        if (state.chat?.id === chatId) {
+          liveSync?.receive({ chatId, ...data });
+          renderMessages();
+        }
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        liveSync?.reconcile();
+      }
+    },
     move: async (chatId, payload) => {
       try {
         const data = await api('/chats/' + chatId + '/queue', 'PATCH', payload);
@@ -1406,7 +1477,7 @@ function renderRun() {
         ? next.mountId === (old.snapshot?.mountId || old.mountId) : next.collabId === old.collabId);
       const scope = nextId && !sameTarget ? W?.collabTarget?.(nextId, chatId, state.chat?.project_id) : null;
       const send = (expected = {}) => api(
-        base + (type === 'begin-edit' ? '/edit' : ['steer', 'send', 'cancel-edit', 'refresh-seats'].includes(type) ? '/' + type : ''),
+        base + (type === 'begin-edit' ? '/edit' : ['steer', 'cancel-edit', 'refresh-seats'].includes(type) ? '/' + type : ''),
         type === 'edit' ? 'PATCH' : type === 'delete' ? 'DELETE' : 'POST',
         {
           revision: row.revision,

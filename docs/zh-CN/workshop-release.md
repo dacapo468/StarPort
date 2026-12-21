@@ -1,20 +1,28 @@
 # 星港创意工坊发行指南
 
-0.4.0 安装包附带10 张默认立绘的透明 PNG 和签名清单、35 张立绘缩略图、10 张头像预览、小星球场景素材及 5 个可选插件的签名安装包。运行时只在用户选择安装后加载可选插件。工坊索引、插件发行文件、美术发行文件和镜像各自发布。生成本地目录不会创建远端仓库，也不能证明线上已可用。
+0.5.0 安装包附带 10 张默认立绘的透明 PNG 和签名清单、35 张立绘缩略图、10 张头像预览、小星球场景素材及 6 个官方可选插件的签名安装包。运行时只在用户选择安装后加载可选插件。工坊索引、插件发行文件、美术发行文件和镜像各自发布。生成本地目录不会创建远端仓库，也不能证明线上已可用。
 
 ## 构建与验收单个安装包
 
-发行机可把 `STARPORT_WORKSHOP_LOCAL_PACKAGES` 指向与 `src/workshop/catalog.json` 匹配的签名目录，包含 `packages/` 与 `previews/`。未指定本地目录时需要所有依赖包均已在线。执行 `node scripts/package-release.mjs --platform win-x64` 会逐包验证，生成只读的 `first-view/` 目录。缺少必需文件时应修正发行输入再构建。
+本版需包含 `voice-input` 的官方签名包。确认 `first-view/voice-input.zip` 可在离线时安装，主程序目录没有识别模型和语音运行库。核对[离线安装说明](voice-input.md)，检查同一段话能切换两种处理方式、停止后不发送、取消后音量恢复。
+
+发行机可把 `STARPORT_WORKSHOP_LOCAL_PACKAGES` 指向与 `src/workshop/catalog-v2.json` 匹配的签名目录，包含 `packages/` 与 `previews/`。未指定本地目录时需要所有依赖包均已在线。执行 `node scripts/package-release.mjs --platform win-x64` 会逐包验证，生成只读的 `first-view/` 目录。缺少必需文件时应修正发行输入再构建。
 
 仅复制一个 EXE 到断网干净环境。检查首次选择伙伴时立绘已清晰显示，默认图与对应 PNG 的 SHA-256 一致，图库能离线浏览 35 张缩略图。检查小星球首次打开无人入住。通过**插件 → 去创意工坊寻找插件**安装、停用、启用、卸载并重装引用核查，再通过左栏**创意工坊**确认能看到全部分类。卸载应用并重装后重复检查。最后在联网环境测试高清临时预览、下载并设置立绘及移除本地文件。确认临时缓存与安装记录独立，移除当前立绘会回到默认高清图。覆盖安装旧 0.4.0 后，检查旧版非默认 WebP 已清理，已下载立绘与自定义文件仍可用。
+
+## 0.5.0 双目录发布
+
+0.5.0 从工坊最新正式版读取 `catalog-v2.json`。同一个 Release 还应提供 `catalog.json`，供 0.4.0 继续使用。保留旧包和下载地址，旧目录不包含自由主题或语音插件。签发前核对两份目录的序号均高于已发布的版本，并分别检查每个条目的适用版本、签名和文件摘要。
+
+使用 `--legacy-mirror <目录>` 可以从已验证的 0.4.0 本地镜像获取旧包和预览。发布前先上传新版美术和插件附件，再切换工坊最新版本。用匿名网络分别下载并核对两份目录，再用公开快照构建桌面安装包。完成安装、升级和卸载验证后发布主程序。
 
 ## 首次发行
 
 1. 确认维护者控制 GitHub 的 `dacapo468/StarPort`、`dacapo468/StarPort-Workshop`、`dacapo468/StarPort-Art` 及 Gitee 的 `dacapo468/StarPort-Workshop`。同名账号在不同平台不代表同一人。如果无法取得对应地址，先改 `src/workshop/sources.mjs` 和 `scripts/workshop/build.mjs`、重新签发和构建，再发版。
 2. 核对美术来源及许可，尤其是 [署名说明](../../public/world/CHARACTER-ART-LICENSE.md) 内尚待确认的项目。保留每个素材包内的署名、上游许可和改动说明。未经核实的素材应先解决来源或移除后重新构建。主仓库用公开文件清单导出，不推送含原图的私有仓库或历史。
-3. 发布主仓库的已审查代码并保护 `v0.4.0` 标签。索引工作流从该标签取得校验工具。主程序源代码的测试需要先取回正式美术包，首次上线时先准备好这些文件，待公开下载通过后再宣布安装器可用。
+3. 发布主仓库的已审查代码并保护 `v0.5.0` 标签。索引工作流从该标签取得校验工具。主程序源代码的测试需要先取回正式美术包，首次上线时先准备好这些文件，待公开下载通过后再宣布安装器可用。
 4. 分别把构建产物的 `index/` 和 `art/` 作为工坊仓库和美术仓库的初始内容。不要把 ZIP 上传到 Git 历史。保护工坊主分支、工作流、CODEOWNERS、审核记录和发行标签，强制所有作者 PR 由维护者审阅，并在新提交后撤销旧审批。限制发布权限，保持 Actions 只读，不给 PR 签名密钥。参阅 [GitHub Actions 安全使用指南](https://docs.github.com/en/actions/reference/security/secure-use)。
-5. 在美术仓库的 `v0.4.0` Release 上传 `releases/StarPort-Art/v0.4.0/` 中的立绘、小星球包和预览图。在工坊仓库的同名 Release 上传 `releases/StarPort-Workshop/v0.4.0/` 中的插件，所有资产可下载后才放出 `catalog.json`。确保它可从工坊仓库的 `releases/latest/download/catalog.json` 匿名获取。后续目录更新可单独发布新的正式 Release 并设为 latest，保留旧版本文件地址。
+5. 在美术仓库的 `v0.5.0` Release 上传 `releases/StarPort-Art/v0.5.0/` 中的立绘、小星球包和预览图。在工坊仓库的同名 Release 上传 `releases/StarPort-Workshop/v0.5.0/` 中的插件，检查同一 Release 的 `catalog-v2.json` 和 `catalog.json`。确保它可从工坊仓库的 `releases/latest/download/catalog.json` 匿名获取。后续目录更新可单独发布新的正式 Release 并设为 latest，保留旧版本文件地址。
 6. 分源校验后发布一个安装器和对应 SHA-256。额外的 `StarPort-Workshop/` 本地目录为可选项，[离线安装说明](install.md#windows-x64)列出了文件位置。
 
 ## 国内镜像
@@ -29,7 +37,8 @@
 在无登录、无代理凭据的网络环境分别执行下列命令。应在中国大陆网络复核中国源。校验工具禁用跨源回退，不能把通过 GitHub 的下载算作镜像成功。检查返回的条目数量和目录序号与预期一致。
 
 ```sh
-npm run workshop:mirror -- --verify github
+npm run workshop:mirror -- --verify github --edition catalog-v2.json
+npm run workshop:mirror -- --verify github --edition catalog.json
 npm run workshop:mirror -- --verify cn
 npm run workshop:mirror -- --verify cn --mirror https://mirror.example.org/starport/
 ```
@@ -38,18 +47,18 @@ npm run workshop:mirror -- --verify cn --mirror https://mirror.example.org/starp
 
 ## 社区 PR 和人工审核
 
-作者按[插件指南](plugins.md)提交 `community/<id>.json`。绝不在持有密钥的环境运行 PR 的工作流或作者脚本。自动检查只读清单和 ZIP，不执行代码。PR 不可提交工作流、官方条目、审批文件或签名。Actions 生成的 `catalog.candidate.json` 没有签名，不能供客户端安装。
+作者按[插件指南](plugins.md)提交 `community/<id>.json`。绝不在持有密钥的环境运行 PR 的工作流或作者脚本。自动检查只读清单和 ZIP，不执行代码。PR 不可提交工作流、官方条目、审批文件或签名。Actions 生成的 `catalog-v2.candidate.json` 和 `catalog.candidate.json` 没有签名，不能供客户端安装。
 
-维护者在可信星港检出目录执行以下命令。`../index` 必须是核对过提交和远端来源的工坊主分支，`../current/catalog.json` 是最后发布的有效签名目录。输出路径必须为空且尚不存在。
+维护者在可信星港检出目录执行以下命令。`../index` 必须是核对过提交和远端来源的工坊主分支，`../current/` 需保存最新发布的两份有效签名目录。输出路径必须为空且尚不存在。
 
 ```sh
-npm run workshop:index -- --index ../index --online --previous ../current/catalog.json --out ../candidate
+npm run workshop:index -- --index ../index --online --previous ../current/catalog-v2.json --legacy-catalog ../current/catalog.json --out ../candidate
 ```
 
 逐一核对条目、作者、上游许可、ZIP 哈希和源码。仅在维护者本人完成审核并合并之后，在受保护的维护流程中加入或更新 `reviews/<id>.json`。作者提交的 PR 不可自批。字段为 `by`（维护者 `dacapo468`）、`id`、`version`、`sha256` 和 `listingSha256`。后四个值来自核对过的校验命令输出。每次更改代码、版本或条目说明都要重新核对。审核记录由仓库保护和维护者离线签名共同保证，字段本身不是身份认证。
 
 ```sh
-npm run workshop:index -- --index ../index --online --previous ../current/catalog.json --out ../signed --sign-reviewed
+npm run workshop:index -- --index ../index --online --previous ../current/catalog-v2.json --legacy-catalog ../current/catalog.json --out ../signed --sign-reviewed
 npm run workshop:mirror -- --from ../signed --out ../china
 ```
 

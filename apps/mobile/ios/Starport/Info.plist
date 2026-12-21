@@ -12,6 +12,7 @@
   <key>LSHasLocalizedDisplayName</key><true/>
   <key>UILaunchScreen</key><dict/>
   <key>NSCameraUsageDescription</key><string>Scan the Starport pairing QR code on your computer.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictate text using speech recognition on your paired computer.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Find and connect to your Starport computer on the local network.</string>
   <!-- Address.origin and WKNavigationDelegate require HTTPS for public Starport endpoints,
        matching the Android URL policy used with network_security_config.xml. -->

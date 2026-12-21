@@ -8,6 +8,318 @@ import { PROVIDERS } from '../src/providers.mjs';
 import { createHub } from '../src/server.mjs';
 import { edge, startEdge } from './edge-session.mjs';
 
+test('first contact in five isolated tool environments', { skip: !existsSync(edge), timeout: 90000 }, async t => {
+  const cases = [
+    { name: 'zero tools', providerId: null },
+    { name: 'Claude only', providerId: 'claude', companion: 'default_claude', model: 'claude-sonnet-4-6' },
+    { name: 'Codex only', providerId: 'codex', companion: 'default_chatgpt', model: 'gpt-5' },
+    { name: 'DeepSeek only', providerId: 'deepseek', companion: 'default_deepseek', model: 'deepseek-v4-flash' },
+    { name: 'Ollama only', providerId: 'ollama', model: 'llama3.2' }
+  ];
+  for (const { name, providerId, companion, model } of cases) await t.test(name, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'starport-first-contact-'));
+    const ready = providerId ? { installed: true, status: 'installed', version: '1.0',
+      loggedIn: providerId === 'deepseek' || providerId === 'ollama' ? null : true,
+      ...(providerId === 'ollama' ? { hasModels: true } : {}) } : null;
+    const registry = { list: async () => Object.values(PROVIDERS).map(p => ({
+      ...p, ...(p.id === providerId ? ready : { installed: false, status: 'missing' })
+    })), resolve: () => null, probe: async () => ready, record() {} };
+    const hub = createHub({ port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true, registry,
+      seedBuiltinWorkbenchCompanions: true });
+    let browser;
+    t.after(async () => {
+      try { await browser?.close(); }
+      finally {
+        await hub.close();
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+      }
+    });
+    const url = 'http://127.0.0.1:' + await hub.listen();
+    browser = await startEdge(join(dir, 'profile'));
+    const { call, click, evaluate, wait, viewport, escape } = browser;
+    const q = JSON.stringify;
+    await call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      localStorage.setItem('hub-provider', 'codex');
+      const original = window.fetch;
+      window.firstContact = ${q(ready)};
+      window.fetch = (url, options) => {
+        if (url === '/api/providers/setup/check') {
+          const { id } = JSON.parse(options.body);
+          return Promise.resolve(Response.json({ ...provider(id), ...window.firstContact }));
+        }
+        if (String(url).startsWith('/api/providers/' + ${q(providerId)} + '/models')) {
+          const models = window.fixtureModels || [${q(model)}];
+          return new Promise(resolve => setTimeout(() => resolve(Response.json({ source: 'native', models: models.map(id => ({ id, label: id,
+            ...(${q(providerId)} === 'deepseek' ? { provider: 'deepseek-official' } : {}) })) })), window.fixtureCatalogDelay || 0));
+        }
+        return original(url, options);
+      };
+    })()` });
+    await viewport(430, 850);
+    await call('Page.navigate', { url });
+    await wait('!!document.querySelector(".first-theme-dialog[open]") && !!document.querySelector(".welcome-companion-card")');
+    await click('.first-theme-dialog [data-theme-choice="sea"]');
+    await wait('!document.querySelector(".first-theme-dialog")');
+    assert.deepEqual(await evaluate('[currentId(), $("#composer-permission").hidden, $("#context-indicator").hidden, $("#welcome-setup-intro").hidden]'),
+      [null, true, true, Boolean(providerId)]);
+    await evaluate('$("#prompt").value = "Keep this draft"; $("#prompt").dispatchEvent(new Event("input", { bubbles: true }));');
+    await click('#send');
+    await wait('!!$("#room-provider-popover")');
+    assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
+    assert.equal(await evaluate('$("#prompt").value'), 'Keep this draft');
+    if (companion) {
+      assert.equal(await evaluate('$("#room-provider-popover .gear-person").dataset.companionId'), companion);
+      await click(`#room-provider-popover [data-companion-id="${companion}"] .gear-person-pick`);
+      await wait('!!document.querySelector(".gear-settings-dialog[open]")');
+      assert.equal(await evaluate('document.querySelector(".gear-settings-dialog select").value'), providerId);
+      assert.equal(await evaluate('$("#prompt").value'), 'Keep this draft');
+      await escape();
+    } else await escape();
+
+    if (['claude', 'codex'].includes(providerId)) {
+      await evaluate('StarportWorkflows.ensureChat({requireModel:false})');
+      const container = await evaluate('state.chat.id');
+      assert.equal(hub.store.chat(container).options.placeholderProvider, true);
+      await call('Page.reload');
+      await wait(`globalThis.StarportWorkflows?.status === "ready" && state.chat?.id === ${q(container)}`);
+      assert.deepEqual(await evaluate('[$("#composer-provider").textContent, $("#composer-permission").hidden, $("#context-indicator").hidden]'),
+        ['Select a model', true, true]);
+      await evaluate(`(() => {
+        $("#prompt").value = "Keep the empty chat draft";
+        $("#prompt").dispatchEvent(new Event("input", {bubbles:true}));
+        const request = window.fetch;
+        window.messagePosts = [];
+        window.fetch = (url, options) => {
+          if (options?.method === "POST" && String(url).endsWith("/messages")) messagePosts.push(url);
+          return request(url, options);
+        };
+      })()`);
+      await click('#send');
+      await wait('!!$("#room-provider-popover")');
+      assert.deepEqual(await evaluate('messagePosts'), []);
+      assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
+      await escape();
+
+      if (providerId === 'claude') {
+        await click('#prompt-enhance');
+        await wait('$("#enhance-dialog").open');
+        assert.equal(await evaluate('$("#enhance-run").textContent'), 'Choose companion & model');
+        await click('#enhance-run');
+        await wait('!!$("#room-provider-popover")');
+        assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
+        assert.equal(await evaluate('$("#room-provider-popover .gear-person").dataset.companionId'), companion);
+        await escape();
+      } else {
+        await evaluate('switchProvider("codex")');
+        await wait('!unselectedContainer() && !$("#composer-permission").hidden && !$("#context-indicator").hidden');
+        assert.equal(hub.store.chat(container).options.placeholderProvider, undefined);
+        assert.equal(hub.store.chat(container).options.directToolSelected, true);
+      }
+      assert.equal(await evaluate('$("#prompt").value'), 'Keep the empty chat draft');
+      assert.equal(hub.store.messages(container).length, 0);
+    }
+
+    if (providerId === 'ollama') {
+      await wait('StarportSetup.readiness("deepseek", "deepseek", null).probes.some(probe => probe[2] === "confirmed")');
+      assert.equal(await evaluate('document.querySelectorAll("#welcome-providers [data-readiness=connect]").length'), 10);
+      await evaluate('window.fixtureModels = ["llama3.2", "qwen3"]; window.fixtureCatalogDelay = 2000; StarportProviderCatalog.invalidate("ollama"); StarportAgentsRoom.scheduleRender()');
+      await click('#composer-provider');
+      await wait('StarportSetup.readiness("qwen", "qwen", null).probes.some(probe => probe[2] === "timeout")');
+      assert.equal(await evaluate('$("#welcome-providers [data-companion-id=default_qwen]").dataset.readiness'), 'connect');
+      await wait('$("#room-provider-popover .gear-person")?.dataset.companionId === "default_qwen"');
+      assert.equal(await evaluate('$("#welcome-providers [data-companion-id=default_qwen]").dataset.readiness'), 'select-model');
+      await escape();
+      await click('#composer-provider');
+      assert.match(await evaluate('$("#room-provider-popover .gear-extra-tool").textContent'), /Use Ollama/);
+      await click('#room-provider-popover .gear-add:not(.gear-extra-tool)');
+      await wait('!!document.querySelector("#agent-desk-dialog[open]")');
+      assert.equal(await evaluate('document.querySelector("#agent-desk-dialog select").value'), 'ollama');
+      await escape();
+      await click('#composer-provider');
+      await click('#room-provider-popover .gear-extra-tool');
+      await wait('!!document.querySelector("#agent-desk-dialog[open]")');
+      assert.equal(await evaluate('document.querySelector("#agent-desk-dialog select").value'), 'ollama');
+      await escape();
+      const extra = '.welcome-connection-links button:first-child';
+      assert.match(await evaluate(`$(${q(extra)}).textContent`), /Use Ollama/);
+      await click(extra);
+      await wait('!!document.querySelector(".companion-settings-dialog[open]") || !!$("#agent-desk-dialog[open]")');
+      await escape();
+      await evaluate('StarportAgentsRoom.selectProviderOrCompanion("ollama")');
+      await wait('currentId() === "ollama"');
+      assert.deepEqual(await evaluate('[$("#context-indicator").hidden, $("#composer-permission").hidden]'), [true, true]);
+      await evaluate('state.options.ollama = {model:"llama3.2"}; StarportContext.render()');
+      await click('#context-indicator');
+      await wait('$("#context-dialog").open');
+      await evaluate('state.options.ollama.model = ""; renderFeatures()');
+      assert.deepEqual(await evaluate('[$("#context-indicator").hidden, $("#context-dialog").open]'), [true, false]);
+      await evaluate('newChat(); Object.assign(provider("ollama"), {version:"",hasModels:false}); window.firstContact = {version:"", hasModels:false}; StarportAgentsRoom.scheduleRender()');
+      await wait('!$("#welcome-setup-intro").hidden');
+      await click(extra);
+      await wait('document.querySelector(".setup-dialog[open]")?.dataset.state === "offline"');
+      await escape();
+      await evaluate('createDraftChat({requireModel:false}).then(() => renderView())');
+      const container = await evaluate('state.chat.id');
+      assert.equal(hub.store.chat(container).options.placeholderProvider, true);
+      await evaluate('$("#prompt").value = "Keep empty container draft"; $("#prompt").dispatchEvent(new Event("input", {bubbles:true}))');
+      await click('#send');
+      await wait('!!$("#room-provider-popover")');
+      assert.equal(await evaluate('state.chat.id'), container);
+      assert.equal(await evaluate('$("#prompt").value'), 'Keep empty container draft');
+      assert.equal(hub.store.messages(container).length, 0);
+      assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
+      await escape();
+    }
+
+    if (providerId === 'claude') {
+      const chat = hub.store.newChat({ title: 'Existing', provider: 'claude', project_bound: 1, world_visible: 0,
+        options: { directToolSelected: true } });
+      await evaluate(`refreshList().then(() => openChat(${q(chat.id)}))`);
+      await evaluate(`Object.assign(provider("claude"), {installed:false,status:"missing"}); window.firstContact = {installed:false,status:"missing"};
+        $("#prompt").value = "Keep the existing chat draft"; $("#prompt").dispatchEvent(new Event("input", {bubbles:true}));`);
+      await click('#send');
+      await wait('document.querySelector(".setup-dialog[open]")?.dataset.state === "missing"');
+      await evaluate('window.firstContact = { installed:true, status:"installed", loggedIn:true, verification:{ok:false} }');
+      await click('.setup-probe');
+      await wait('document.querySelector(".setup-dialog[data-state=failed] .primary-button")?.textContent === "Select a model"');
+      await click('.setup-dialog .primary-button');
+      await wait('!!document.querySelector(".gear-settings-dialog[open]")');
+      await wait(`!!document.querySelector('.gear-settings-dialog option[value="${model}"]')`);
+      await evaluate(`(() => {
+        const select = document.querySelector('.gear-settings-dialog select[aria-label=Model]');
+        select.value = ${q(model)};
+        select.dispatchEvent(new Event('change', {bubbles:true}));
+      })()`);
+      await click('.gear-settings-dialog button[type=submit]');
+      await wait(`state.chat?.id === ${q(chat.id)} && opts().model === ${q(model)}`);
+      assert.equal(await evaluate('$("#prompt").value'), 'Keep the existing chat draft');
+      assert.equal(hub.store.messages(chat.id).length, 0);
+      ready.verification = { ok: true };
+      await evaluate('refreshList().then(() => newChat())');
+      await click('#welcome-providers [data-companion-id=default_claude] .welcome-companion-pick');
+      await wait('!state.chat && currentId() === "claude"');
+      ready.loggedIn = false;
+      await call('Page.reload');
+      await wait('typeof state !== "undefined" && state.loaded && StarportWorkflows.status === "ready" && currentId() === "claude"');
+      await wait('$("#welcome-providers [data-companion-id=default_claude]")?.dataset.readiness === "login"');
+    }
+
+    if (!providerId) {
+      for (const theme of ['sea', 'port', 'deep-space', 'light']) {
+        await evaluate(`StarportTheme.set(${q(theme)})`);
+        for (const width of [320, 390, 430, 1440]) {
+          await viewport(width, 850);
+          for (const language of ['en', 'zh']) {
+            await evaluate(`applyLanguage(${q(language)}); new Promise(resolve => requestAnimationFrame(resolve))`);
+            assert.ok(await evaluate(`[...document.querySelectorAll('#welcome, .welcome-companion-card, .welcome-companion-waiting')]
+              .every(node => node.scrollWidth <= node.clientWidth + 1) && document.documentElement.scrollWidth <= innerWidth`),
+            `${theme}/${width}/${language}`);
+          }
+        }
+      }
+    }
+    assert.equal(hub.store.db.prepare('SELECT count(*) AS n FROM chats').get().n, providerId === 'claude' ? 2 : ['codex', 'ollama'].includes(providerId) ? 1 : 0);
+    assert.deepEqual(browser.errors, []);
+  });
+});
+
+test('draft send stays with its chosen gear across a connection failure and preserves attachments', {
+  skip: !existsSync(edge), timeout: 35000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-send-target-'));
+  const registry = { list: async () => ['claude', 'codex'].map(id => ({ ...PROVIDERS[id], installed: true, loggedIn: true })),
+    resolve: () => null, record() {} };
+  const hub = createHub({ port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true, registry });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const comp = hub.workflows.createCompanion({ name: 'Two providers', provider: 'claude', gears: [
+    { id: 'primary', provider: 'claude', name: 'My Claude', model: 'claude-fixture' },
+    { id: 'backup', provider: 'codex', name: 'My Codex', model: 'gpt-5' }
+  ] });
+  const q = JSON.stringify;
+  const url = 'http://127.0.0.1:' + await hub.listen();
+  browser = await startEdge(join(dir, 'profile'));
+  const { call, click, evaluate, wait } = browser;
+  await call('Page.navigate', { url });
+  await wait('!!document.querySelector(".first-theme-dialog[open]")');
+  await click('.first-theme-dialog [data-theme-choice="sea"]');
+  await wait('!document.querySelector(".first-theme-dialog") && currentId() === "claude"');
+  await evaluate(`$("#prompt").value = "Private draft";
+    $("#prompt").dispatchEvent(new Event("input",{bubbles:true}));
+    StarportComposer.ids = () => ["attachment-fixture"];
+    StarportComposer.beforeSend = () => new Promise(resolve => { window.releaseSend = resolve; });`);
+  await click('#send');
+  await wait('typeof window.releaseSend === "function"');
+  await evaluate('provider("claude").verification = { ok: false }; StarportAgentsRoom.scheduleRender()');
+  const card = '#welcome-providers [data-companion-id="' + comp.id + '"]';
+  await wait(`$(${q(card)})?.dataset.readiness === "recheck"`);
+  assert.equal(await evaluate(`$(${q(card + ' .welcome-companion-waiting')}).title`), 'My Claude');
+  assert.deepEqual(await evaluate('[currentId(), $("#composer-provider").dataset.readiness]'), ['claude', 'recheck']);
+  await evaluate('window.releaseSend()');
+  await wait('!sendingMessage');
+  assert.deepEqual(await evaluate('[state.chat, $("#prompt").value, StarportComposer.ids()]'),
+    [null, 'Private draft', ['attachment-fixture']]);
+  assert.match(await evaluate('$("#toast").textContent'), /confirm|确认/i);
+  const expectedTarget = { companionId: comp.id, gearId: 'primary', provider: 'claude',
+    model: 'claude-fixture', effort: '', service: '' };
+  const post = (path, data) => fetch(url + '/api' + path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Hub-Token': hub.token }, body: JSON.stringify(data) });
+  const body = { companionId: comp.id, gearId: 'primary', provider: 'claude', expectedTarget };
+  const created = await post('/workbench/chats', body);
+  assert.equal(created.status, 201, await created.clone().text());
+  const chat = await created.json();
+  hub.workflows.updateCompanion(comp.id, { gears: comp.gears.map(gear =>
+    gear.id === 'primary' ? { ...gear, model: 'claude-different' } : gear) });
+  assert.equal((await post('/workbench/chats', body)).status, 409);
+  assert.equal((await post('/chats/' + chat.id + '/messages', { ...body, text: 'Private draft' })).status, 409);
+  assert.equal(hub.store.messages(chat.id).length, 0);
+  assert.equal(hub.store.db.prepare('SELECT count(*) AS n FROM chats').get().n, 1);
+  assert.deepEqual(browser.errors, []);
+});
+
+test('late model catalogs only update their own workspace cache', {
+  skip: !existsSync(edge), timeout: 35000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-late-catalog-'));
+  const registry = { list: async () => [{ ...PROVIDERS.ollama, installed: true, version: '1', hasModels: true }],
+    resolve: () => null, record() {} };
+  const hub = createHub({ port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true, registry });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const url = 'http://127.0.0.1:' + await hub.listen();
+  browser = await startEdge(join(dir, 'profile'));
+  const { call, evaluate, wait } = browser;
+  await call('Page.navigate', { url });
+  await wait('typeof state !== "undefined" && state.loaded && !!provider("ollama")');
+  await evaluate(`window.catalogResult = runtimeId => ({
+      runtimeId, verification: {ok: runtimeId === "new"}, models: [{id:"llama3.2"}], source:"native"
+    });
+    window.catalogRequest = url => new URLSearchParams(url.split("?")[1]).get("workspace") === "old"
+      ? new Promise(resolve => { window.finishOldCatalog = () => resolve(catalogResult("old")); })
+      : Promise.resolve(catalogResult("new"));
+    state.workspace = "old";
+    void (window.oldCatalog = StarportProviderCatalog.fetch("ollama", "old", catalogRequest));`);
+  await wait('typeof window.finishOldCatalog === "function"');
+  await evaluate('state.workspace = "new"; StarportProviderCatalog.fetch("ollama", "new", catalogRequest)');
+  const status = '[provider("ollama").runtimeId, provider("ollama").verification?.ok]';
+  assert.deepEqual(await evaluate(status), ['new', true]);
+  await evaluate(`finishOldCatalog(); oldCatalog.then(() => {
+    document.dispatchEvent(new CustomEvent("starport-model-catalog",
+      { detail: {provider:"ollama", workspace:"new", data:catalogResult("superseded")} }));
+  })`);
+  assert.equal(await evaluate('StarportProviderCatalog.peek("ollama", "old")?.runtimeId'), 'old');
+  assert.deepEqual(await evaluate(status), ['new', true]);
+  assert.deepEqual(browser.errors, []);
+});
+
 test('Edge renders bilingual provider setup guidance and keeps diagnostics available', {
   skip: !existsSync(edge), timeout: 90000
 }, async t => {

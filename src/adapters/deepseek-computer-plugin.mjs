@@ -4,7 +4,7 @@ export const name='starport-computer';
 export const inject=['tools','llm','agents','permissionPresets','planMode','approval'];
 const channel='starport.computer/1';
 const allowed=new Set(['read','write','edit','apply_patch','glob','grep','read_image','pwsh','bash','todo_write','web_search','web_fetch']);
-const actions=['computer_inspect','computer_click','computer_write_text','computer_scroll'];
+const actions=['computer_inspect','computer_click','computer_write_text','computer_scroll','computer_press_key'];
 const unavailable=()=>new Error('StarPort computer access is unavailable.');
 const check=condition=>{if(!condition)throw unavailable();};
 
@@ -91,15 +91,17 @@ export function apply(ctx){
     const global=ctx.tools.schemas().map(tool=>tool.name);
     const scoped=agent.ctx.tools;
     scoped.restrict({allow:global.filter(n=>allowed.has(n))});
-    const available=identity.observation==='image'?[...actions,'computer_drag']:actions;
+    const available=[...actions,'computer_drag'];
     for(const tool of config.tools){
       const name=config.prefix+tool.name;
       check(available.includes(tool.name)&&!owned.has(name));
-      const click=tool.name==='computer_click';
-      const controlsOnly=click&&identity.observation==='controls';
-      const description=click?'后台点击控件。只传 token，不要加其他字段。'+
-        (controlsOnly?'':'仅当没有可用控件时，可改用坐标模式，只传 snapshot、x、y，不要传 token。'):tool.description;
-      const parameters=controlsOnly?{...tool.inputSchema,properties:{token:tool.inputSchema.properties.token},required:['token']}:tool.inputSchema;
+      const description=tool.description,parameters=tool.inputSchema;
+      if(identity.observation==='controls'&&['computer_click','computer_scroll','computer_drag'].includes(tool.name)){
+        // The gateway already specializes the schema for the authorized app.
+        // Never attach a pixel schema to a text-only host, even after a reload.
+        const safe=['token','gesture','optionIndex','steps','axis','value','snapshot','cell','toCell'];
+        check(Object.keys(parameters.properties).every(k=>safe.includes(k)));
+      }
       scoped.register({name,description,parameters,timeoutMs:55000,
         output:{schema:{type:'array',items:{}},render:(_args,value)=>value},
         execute:(args,exec)=>execute(tool.name,args,exec)});

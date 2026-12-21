@@ -44,6 +44,7 @@ export function legacyRecipes(packages, roots, signer) {
     const active = [];
     for (const pack of packages) {
       const { item, manifest, files, legacy = {} } = pack;
+      if (item.id === 'voice-input') continue; // No speech plugin shipped with 0.3.x.
       if (release.version < '0.3.4' && item.id === 'computer-use') continue;
       if (release.version < '0.3.3' && item.type === 'portrait' && item.entry.includes('/gallery/')) continue;
       const patches = {}, inputs = {}, carried = new Map();

@@ -99,9 +99,11 @@ globalThis.StarportComposer = (() => {
     const baseline = clampHeight(bounds.min, bounds);
     const autoLimit = clampHeight(Math.min(200, viewportHeight() * 0.28), bounds);
     let contentHeight = 0;
-    if (prompt.value) {
+    // On small screens the available text width also depends on the toolbar and font.
+    const measuredText = prompt.value || (mobileLayout.matches && prompt.hasAttribute('data-new-chat-placeholder') ? prompt.placeholder : '');
+    if (measuredText) {
       measure.style.width = promptWidth() + 'px';
-      measure.value = prompt.value;
+      measure.value = measuredText;
       const style = getComputedStyle(measure);
       contentHeight = measure.scrollHeight + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     }
@@ -603,6 +605,7 @@ globalThis.StarportComposer = (() => {
   function togglePlan() {
     if (state.run) return;
     const p = currentProvider();
+    if (!p) return;
     const active = planActive();
     const updated = {};
     if (p.id === 'claude') updated.permissionMode = active ? 'dontAsk' : 'plan';
@@ -615,6 +618,8 @@ globalThis.StarportComposer = (() => {
 
   function openGoal() {
     if (currentId() !== 'codex' || !currentProvider()?.nativeGoal) return;
+    const revision = viewRevision;
+    const current = () => revision === viewRevision && currentProvider()?.id === 'codex';
     const dialog = $('#action-dialog');
     const objective = el('textarea', {
       id: 'goal-objective',
@@ -632,6 +637,7 @@ globalThis.StarportComposer = (() => {
     });
     const save = el('button', { type: 'button', class: 'primary-button', text: t('设置目标') });
     save.onclick = () => {
+      if (!current()) return dialog.close();
       if (budget.value && (!Number.isSafeInteger(Number(budget.value)) || Number(budget.value) < 1)) {
         budget.reportValidity();
         return;
@@ -648,6 +654,7 @@ globalThis.StarportComposer = (() => {
     };
     const off = el('button', { type: 'button', class: 'secondary-button', text: t('关闭目标模式') });
     off.onclick = () => {
+      if (!current()) return dialog.close();
       saveOptions(currentProvider(), { ...opts(), mode: 'chat' });
       renderFeatures();
       dialog.close();
@@ -838,6 +845,7 @@ globalThis.StarportComposer = (() => {
     withBusy,
     openDialog: (title, body, actions) => shell($('#action-dialog'), title, body, actions),
     ids: () => read().map(row => row.id),
+    hasImages: (ids = null) => read().some(row => row.mime?.startsWith('image/') && (!ids || ids.includes(row.id))),
     get busy() {
       return busy > 0;
     },

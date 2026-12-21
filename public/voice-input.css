@@ -1,0 +1,229 @@
+#composer #voice-mic {
+  width: var(--composer-add-size);
+  height: var(--composer-add-size);
+  padding: 0;
+  flex: none;
+  align-self: flex-end;
+  transform: translateY(-1px);
+  margin-inline-end: calc(0px - var(--composer-input-gap) * .55);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+#composer #voice-mic:is(:hover, :focus-visible) { color: var(--accent); background: var(--surface-hover); }
+#composer #voice-mic[aria-pressed=true] { color: var(--accent); background: var(--surface-selected); }
+#voice-mic svg { pointer-events: none; }
+#voice-mic[aria-pressed=false] .voice-finish,
+#voice-mic[aria-pressed=true] .voice-microphone { display: none; }
+#composer #voice-mic[hidden],
+#voice-strip [hidden],
+#voice-dialog [hidden],
+#voice-settings-row[hidden] { display: none; }
+#composer #voice-mic:focus-visible, #voice-strip button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#voice-strip {
+  container: dictation / inline-size;
+  margin: 1px 3px 6px;
+  border-bottom: 1px solid var(--divider-content);
+  padding-bottom: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.voice-toolbar, .voice-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.voice-toolbar { gap: 6px; flex-wrap: wrap; }
+.voice-meter {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  color: var(--accent);
+}
+.voice-meter i {
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  height: 3px;
+  transition: height 65ms ease;
+}
+#voice-time { font-variant-numeric: tabular-nums; color: var(--ink); }
+#voice-state { flex: 1 1 5em; overflow-wrap: anywhere; }
+#voice-strip .voice-toolbar > button {
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  border-radius: var(--radius-xs);
+  min-height: 26px;
+  border: none;
+  padding: 2px 5px;
+}
+#voice-strip .voice-toolbar > button:is(:hover, :focus-visible) { color: var(--ink); background: var(--surface-hover); }
+#voice-strip #voice-cancel { width: 26px; color: var(--muted); }
+#voice-strip[data-permission] #voice-state { color: var(--accent); font-weight: 600; }
+#voice-strip #voice-retry { color: var(--ink); background: var(--surface-selected); padding-inline: 10px; }
+#voice-dialog .voice-modes > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding-inline: 15px;
+}
+#voice-dialog .voice-modes > button[aria-pressed=true] { padding-inline: 8px; }
+.voice-modes > button[aria-pressed=true]::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+@container dictation (max-width: 450px) {
+  .voice-meter i:nth-child(n+9) { display: none; }
+}
+/* The system owns the permission prompt. This cue leaves it clickable and
+   does not take focus, even when dictation settings are open. */
+#voice-permission:not([hidden]) {
+  position: fixed;
+  inset: min(var(--voice-prompt-edge), 65dvh) auto auto 16px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  pointer-events: none;
+  max-width: calc(100vw - 32px);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  color: var(--ink);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--surface-shadow) 25%, transparent);
+  padding: 12px 16px;
+  font: 600 14px/1.5 var(--sans);
+  z-index: 200;
+}
+#voice-permission svg { flex: none; color: var(--accent); animation: voice-point .85s ease-in-out 3; }
+@keyframes voice-point { 50% { transform: translateY(-5px); } }
+#voice-preview {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: min(18vh, 6.32em);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline: 2px;
+  margin-block: 3px;
+  user-select: text;
+}
+#voice-dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(760px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+#voice-dialog[open] { display: flex; flex-direction: column; }
+#voice-dialog .dialog-body { overflow-y: auto; min-height: 0; padding-block: 0; }
+#voice-dialog :is(.dialog-heading, .dialog-footer) { flex: none; }
+#voice-dialog .dialog-footer { align-items: center; justify-content: space-between; gap: 14px; }
+#voice-dialog .dialog-footer > button { flex: none; }
+#voice-dialog :is(p, small) {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#voice-dialog .voice-block {
+  display: grid;
+  gap: 6px;
+  padding-block: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+#voice-dialog .voice-block + .voice-block { border-top: 1px solid var(--divider-subtle); }
+#voice-dialog .voice-row { gap: 8px 14px; flex-wrap: wrap; justify-content: space-between; }
+#voice-dialog strong { color: var(--ink); font-weight: 550; }
+#voice-dialog :is(select, textarea) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  line-height: 1.5;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control);
+  background-color: var(--field);
+  color: var(--ink);
+}
+#voice-dialog select { width: auto; max-width: min(100%, 270px); text-overflow: ellipsis; }
+#voice-dialog #voice-editor { width: min(100%, 270px); }
+#voice-dialog #voice-editor:disabled { color: var(--muted); cursor: default; }
+#voice-dialog textarea { padding: 7px 9px; resize: vertical; max-height: 150px; }
+#voice-dialog :is(select, textarea):focus {
+  outline: none;
+  border-color: var(--border-focus);
+  box-shadow: var(--focus-halo);
+}
+#voice-dialog #voice-engine:not([hidden]) + #voice-install { margin-inline-start: auto; }
+#voice-dialog #voice-alert { color: var(--ink-danger); padding-block-end: 12px; }
+#voice-dialog:has(#voice-global:disabled) #voice-global-note { color: var(--accent); font-weight: 600; }
+#voice-offline-files { overflow-wrap: anywhere; padding-inline-start: 1.3rem; }
+#voice-offline p { margin-block: .45rem; }
+
+#voice-progress {
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+}
+#voice-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+#voice-progress[aria-valuenow] > span {
+  transform: translate3d(var(--voice-offset), 0, 0);
+  transition: transform .48s linear;
+}
+/* Transform-only motion follows display refresh, independently of status polling. */
+#voice-progress:not([aria-valuenow]) > span {
+  width: 20%;
+  animation: voice-sweep 1.05s ease-in-out infinite alternate;
+}
+@keyframes voice-sweep {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(400%, 0, 0); }
+}
+#voice-shortcut { font-variant-numeric: tabular-nums; }
+#voice-dialog .voice-row:not(:first-child) { margin-block-start: 5px; }
+#voice-dialog .voice-row > :is(label, span) { color: var(--ink); }
+@media (pointer: coarse) {
+  #composer #voice-mic, #voice-strip #voice-cancel { width: 36px; height: 36px; }
+  #voice-strip .voice-toolbar button { min-height: 36px; }
+}
+@media (max-width: 520px) {
+  #voice-strip { margin-inline: 0; }
+  #voice-dialog { max-height: calc(100dvh - 14px); }
+  #voice-dialog #voice-editor { width: 100%; max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-meter i, #voice-progress[aria-valuenow] > span { transition: none; }
+  #voice-permission svg { animation: none; }
+  #voice-progress:not([aria-valuenow]) > span { animation: none; transform: translate3d(200%, 0, 0); }
+}

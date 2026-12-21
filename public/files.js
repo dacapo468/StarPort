@@ -32,6 +32,25 @@ globalThis.StarportFiles=(()=>{
   const primaryAction=reference=>/\.(?:exe|bat|cmd)$/i.test(referencePath(reference))?'run':'open';
   const isMobileChannel=()=>globalThis.document?.querySelector('meta[name="starport-mobile-channel"]')?.content==='1';
   const isImageReference=reference=>/\.(?:png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i.test(referencePath(reference));
+  function texLocation(reference,context){
+    if(!context.texLinks||!context.chatId||isMobileChannel()||!/\.tex$/i.test(referencePath(reference)))return null;
+    let value=reference.trim(),position=value;
+    if(/^file:\/\/\//i.test(value)){
+      const url=new URL(value);
+      position=url.pathname+url.hash;
+    }
+    const suffix=/(\.tex)(?:#L?(\d+)(?::(\d+)|-L?\d+)?|:(\d+)(?::(\d+))?)$/i;
+    let match=position.match(suffix);
+    if(!match&&!/^file:/i.test(value)){
+      try{
+        const decoded=decodeURIComponent(value);
+        match=decoded.match(suffix);
+        if(match)value=encodeURIComponent(decoded.slice(0,match.index+match[1].length));
+      }catch{}
+    }
+    const coordinate=raw=>Number.isSafeInteger(Number(raw))&&Number(raw)>0?Number(raw):undefined;
+    return {reference:value,line:coordinate(match?.[2]||match?.[4]),column:coordinate(match?.[3]||match?.[5])};
+  }
   let menu=null,anchor=null,menuRevision=0;
   const pending=new Set();
   let cancelChoice=null;
@@ -75,16 +94,82 @@ globalThis.StarportFiles=(()=>{
       }
     }
   }
-  async function perform(reference,context,action){
+  const latexHintKey='starport-latex-workshop-hint-v1';
+  let latexHintShown=false;
+  async function showLatexHint(){
+    if(isMobileChannel()||latexHintShown)return;
+    try{
+      if(localStorage.getItem(latexHintKey))return;
+    }catch{}
+    let catalog;
+    try{catalog=await api('/plugins/catalog');}catch{return;}
+    if(!Array.isArray(catalog?.plugins)||catalog.plugins.some(plugin=>plugin.id==='latex'))return;
+    const show=()=>{
+      if(latexHintShown)return;
+      try{if(localStorage.getItem(latexHintKey))return;}catch{}
+      const note=el('aside',{class:'sp-card file-latex-hint','aria-label':t('安装 LaTeX 编辑器后可在星港内打开')},[
+        el('span',{role:'status',text:t('安装 LaTeX 编辑器后可在星港内打开')}),
+        el('button',{type:'button',class:'sp-btn secondary-button',text:t('去工坊'),onclick:()=>{
+          note.remove();
+          globalThis.StarportSettings?.open('plugins',false,'browse');
+          globalThis.StarportWorkshop?.focusItem('latex');
+        }}),
+        el('button',{type:'button',class:'sp-btn sp-btn-ghost',text:t('关闭'),onclick:()=>note.remove()})
+      ]);
+      document.body.append(note);
+      latexHintShown=true;
+      try{localStorage.setItem(latexHintKey,'1');}catch{}
+    };
+    if(navigator.locks?.request)await navigator.locks.request(latexHintKey,show);
+    else show();
+  }
+  async function perform(reference,context,action,offerLatex=false){
     const key=(context.chatId||'')+'\0'+reference;if(pending.has(key))return;
     pending.add(key);
     try{
       const payload={reference,chatId:context.chatId||null};
+      if(action==='open-tex-default'){
+        const resolved=await callFileAction('resolve',payload);
+        const file=resolved.ambiguous?await chooseFile(resolved):resolved;
+        if(file){
+          const targetAction=!file.directory&&/\.tex$/i.test(file.path)?action:'open';
+          const opened=await callFileAction(targetAction,{...payload,reference:encodeURIComponent(file.path)});
+          if(offerLatex&&targetAction==='open-tex-default'&&!opened?.ambiguous&&opened?.ok!==false)void showLatexHint().catch(()=>{});
+        }
+        return;
+      }
       const result=await callFileAction(action,payload);
       if(result.ambiguous){const selected=await chooseFile(result);if(selected)await callFileAction(action,{reference:encodeURIComponent(selected.path),chatId:context.chatId||null});}
     }
     catch(error){toast(networkFailure(error)?t('星港后台正在重启，请稍后重试'):error.message);}
     finally{pending.delete(key);}
+  }
+  async function openTex(location,context,offerLatex=false){
+    const reference=location.reference,key=context.chatId+'\0'+reference;
+    if(pending.has(key))return;
+    pending.add(key);
+    let fallback=false,fallbackReference=reference;
+    try{
+      const dock=globalThis.StarportLatexDock;
+      if(!dock?.canOpenReference?.(context.chatId)){fallback=true;return;}
+      const inspect=ref=>api('/latex/open-reference','POST',{chatId:context.chatId,reference:ref,mode:'inspect'});
+      let plan=await inspect(reference);
+      if(plan.ambiguous){
+        const selected=await chooseFile(plan);
+        if(!selected)return;
+        fallbackReference=encodeURIComponent(selected.path);
+        plan=await inspect(fallbackReference);
+      }
+      if(plan.fallback||!dock.canOpenReference(context.chatId)){fallback=true;return;}
+      await dock.openReference(context.chatId,plan,location);
+    }catch(error){
+      if(!globalThis.StarportLatexDock?.canOpenReference?.(context.chatId)||
+        (error.status===404&&error.message==='没有这个接口'))fallback=true;
+      else toast(networkFailure(error)?t('星港后台正在重启，请稍后重试'):error.message);
+    }finally{
+      pending.delete(key);
+      if(fallback)await perform(fallbackReference,context,'open-tex-default',offerLatex);
+    }
   }
   let preview, previewRequest, previewSource, previewUrl;
   function clearPreviewDownload(save){
@@ -376,8 +461,16 @@ globalThis.StarportFiles=(()=>{
           const previewImage=isMobileChannel()&&imageLink&&!image;
           if(imageLink&&!image)add('复制图片',()=>copyReferenceImage(reference,context));
           if(previewImage)add('查看图片',()=>openPreview(reference,context,node));
-          add(previewImage?'在电脑上打开':'打开',()=>perform(reference,context,'open'));
-          add('打开方式',()=>perform(reference,context,'open-with'));
+          const tex=texLocation(reference,context);
+          if(tex&&globalThis.StarportLatexDock?.canOpenReference?.(context.chatId)){
+            add('用星港 TeX 编辑器打开',()=>openTex(tex,context));
+            add('用系统默认程序打开',()=>perform(tex.reference,context,'open-tex-default'));
+          }else{
+            add(previewImage?'在电脑上打开':'打开',()=>tex
+              ?perform(tex.reference,context,'open-tex-default',true)
+              :perform(reference,context,'open'));
+            add('打开方式',()=>perform(reference,context,'open-with'));
+          }
           add('在文件夹中显示',()=>perform(reference,context,'reveal'));
           add('复制路径',copy);
           if(primaryAction(reference)==='run')add('运行文件',()=>perform(reference,context,'run'));
@@ -434,8 +527,12 @@ globalThis.StarportFiles=(()=>{
       });
       for(const name of ['pointerup','pointercancel','pointerleave','contextmenu'])node.addEventListener(name,cancel);
     }
-    const activate=()=>previewImage?openPreview(reference,context,node):perform(reference,context,action);
-    node.onclick=event=>{event.preventDefault();if(!longPressAt||!event.detail||Date.now()-longPressAt>800)return activate();};
+    const activate=(offerLatex=false)=>{
+      const tex=texLocation(reference,context);
+      if(tex)return openTex(tex,context,offerLatex);
+      return previewImage?openPreview(reference,context,node):perform(reference,context,action);
+    };
+    node.onclick=event=>{event.preventDefault();if(!longPressAt||!event.detail||Date.now()-longPressAt>800)return activate(event.button===0&&event.detail>0);};
     node.addEventListener('keydown',event=>{if(event.key===' '){event.preventDefault();activate();}});
     return bindMenu(node,reference,context);
   }

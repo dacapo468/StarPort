@@ -24,11 +24,31 @@ The [gallery index](companion-portraits/gallery.json) lists each additional PNG 
 
 ZipZipPipe 在[视频简介](https://www.bilibili.com/video/BV1bARXBYEZz/)中欢迎再创作，[Pixiv 合集](https://www.pixiv.net/artworks/148186519)要求署名、非商用。星港按这两项条件使用上述五张图。[系列署名](https://www.bilibili.com/video/BV1tE9XBbErS/)注明鲸鱼娘原设为[上善无形](https://www.pixiv.net/artworks/131969442)，[该角色的改编声明](https://www.bilibili.com/opus/1247156596114456581)采用 CC BY-NC-SA 4.0。其余四张动态未逐一注明 CC 协议。
 
-### ApprenTice
+ZipZipPipe confirmed on 19 December 2026 that StarPort may use the artwork for noncommercial purposes. Please retain the credits and the terms of each original work.
 
-[ApprenTice (sdn1111)](https://space.bilibili.com/634972797) published [AI-Girls-and-Chibis](https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/README.md) under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The 20 optional `*-apprentice-*.png` files are AI-assisted transparent adaptations of ten full-size and chibi pairs, shared under the same license. The artist credits ZipZipPipe’s [series](https://www.bilibili.com/video/BV1tE9XBbErS/) and [reference post](https://www.bilibili.com/opus/1236341305800392709), and 上善无形 for the original DeepSeek design.
+2026 年 12 月 19 日，ZipZipPipe 确认星港可将相关作品用于非商业用途。再使用时请保留原作者署名并遵守各作品的原有条款。
+
+### ApprenTice · 2D artwork / 二维原画
+
+[ApprenTice](https://space.bilibili.com/634972797) published [AI-Girls-and-Chibis](https://github.com/ApprenTice-Von/AI-Fanworks/blob/937dedd1298eb99042a35f056fb65884e36b47cb/ApprenTice/AI-Girls-and-Chibis/README.md) under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The 20 optional `*-apprentice-*.png` files are AI-assisted transparent adaptations of ten full-size and chibi pairs, shared under the same license. The artist credits ZipZipPipe’s [series](https://www.bilibili.com/video/BV1tE9XBbErS/) and [reference post](https://www.bilibili.com/opus/1236341305800392709), and 上善无形 for the original DeepSeek design.
 
 ApprenTice 的 10 套正比与 Q 版作品覆盖 ChatGPT、Gemini、Claude、DeepSeek、Kimi、GLM（两套）、Qwen、Grok 和 MiniMax。星港经 AI 辅助去背后将 20 张改编图按原协议 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)分享。原设及参考来源沿用作者的署名，其他权利归原权利人。
+
+On 20 December 2026, ApprenTice confirmed that StarPort may use the adapted illustrations under the terms in the linked README.
+
+2026 年 12 月 20 日，ApprenTice 确认星港可按上述原仓库 README 的许可和署名要求使用其角色改编图。
+
+### sdn1111 · 3D reference models / 三维模型参考
+
+sdn1111 created the 3D reference collection *AI娘10人* (22 October 2026 edition). The folder names below identify model revisions in that collection. ApprenTice’s 2D artwork is credited separately above. StarPort does not distribute the 3D model files.
+
+sdn1111 分享的《AI娘10人》三维参考包（2026-10-22 版）使用以下目录名。编号仅表示该包内的模型版本。ApprenTice 的二维作品见上节。星港未随包分发三维模型文件。
+
+| 模型目录 Model folders | 包内署名 Attribution in the reference collection |
+| --- | --- |
+| `01_DeepSeek_V7`, `02_Claude_V3`, `03_GPT_V2` | 这三个目录未附单独的署名文件。请参看下表可核实的原设来源。 / No per-model credit file was supplied. See the documented character sources below. |
+| `04_Gemini_V2`, `05_GLM_V1`, `06_Grok_V1`, `07_Qwen_V1`, `08_Kimi_V1` | 各目录的 `ATTRIBUTION.md` 记录了 ZipZipPipe 的角色设计、ApprenTice 的二维改编和三维制作说明。 / The credits list ZipZipPipe’s designs and ApprenTice’s 2D adaptations, followed by notes on the 3D work. |
+| `09_MiniMax_V2` | 包内署名直接指向 [ZipZipPipe 的原图](https://www.pixiv.net/artworks/148186519)。 / The model credits cite ZipZipPipe directly. |
 
 ## Classic portraits, avatars and Little Planet / 经典立绘、头像与小星球
 
@@ -40,14 +60,14 @@ ApprenTice 的 10 套正比与 Q 版作品覆盖 ChatGPT、Gemini、Claude、Dee
 | 角色 Character (id / prefix) | 正比 Full portrait | Q 版 Chibi | 头像 Avatar | 贴贴合绘 Pair | 条款与出处 Terms and evidence |
 | --- | --- | --- | --- | --- | --- |
 | DeepSeek 小肥鱼 (`deepseek` / `xiaofeiyu`) | 星港 AI 辅助重绘，上善无形「溟月」→ ZipZipPipe 女仆造型 | 星港重绘，参考 ZipZipPipe 和流传的二头身鲸鱼女仆梗图 | 星港基于同角色图裁切与修整 | 星港制作男女领航员分别与小肥鱼的合绘 | [上善无形「溟月」Pixiv 131969442](https://www.pixiv.net/artworks/131969442)，[公开出处汇总](https://github.com/xiaoweigen/deepseek-dafeiyu-assets/blob/main/NOTICE.md)。ZipZipPipe 女仆改编声明 CC BY-NC-SA 4.0。二头身线索见下 |
-| Claude (`claude` / `claude`) | 星港 Claude v3 定稿，以 ZipZipPipe 系列造型为基线，用原图稿调整头身比例 | 星港按系列形象重绘 | 星港使用系列造型的改编头像 | 星港制作男女领航员各自的合绘 | 参考 ApprenTice 整理的 Claude 形象，单角色原始署名文件待补。最终立绘没有单独的外部发布出处 |
-| ChatGPT (`chatgpt` / `gpt`) | 星港基于 ZipZipPipe 龙娘形象改编 | 星港按同源龙娘重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | 参考 ApprenTice 整理包，单角色原始署名文件待补 |
-| Gemini (`gemini` / `gemini`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Gemini V2 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | CC BY-NC-SA 4.0，ApprenTice Gemini V2 署名底稿 |
-| GLM (`glm` / `glm`) | 星港重绘，ZipZipPipe 原设及 ApprenTice GLM V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | CC BY-NC-SA 4.0，ApprenTice GLM V1 署名底稿 |
-| Grok (`grok` / `grok`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Grok V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | CC BY-NC-SA 4.0，ApprenTice Grok V1 署名底稿 |
-| Qwen 通义千问 (`qwen` / `qwen`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Qwen V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | CC BY-NC-SA 4.0，ApprenTice Qwen V1 署名底稿 |
-| Kimi (`kimi` / `kimi`) | 星港重绘，ZipZipPipe 原设及 ApprenTice Kimi V1 参考 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | CC BY-NC-SA 4.0，ApprenTice Kimi V1 署名底稿 |
-| MiniMax (`minimax` / `minimax`) | 星港 AI 辅助改编，沿用 ZipZipPipe 角色设计，参考 MiniMax V2 署名记录 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | [ZipZipPipe Pixiv 148186519](https://www.pixiv.net/artworks/148186519) · [公开存档](https://selinlee.github.io/ai-moe-atlas/zh/characters/zipzippipe-minimax/)。底稿要求保留署名和非商业使用，原帖的完整再分发条款待补。星港的改编部分按 CC BY-NC-SA 4.0 |
+| Claude (`claude` / `claude`) | 星港 Claude 立绘，以 ZipZipPipe 系列造型为基线，用原图稿调整头身比例 | 星港按系列形象重绘 | 星港使用系列造型的改编头像 | 星港制作男女领航员各自的合绘 | 星港参考了 sdn1111 的 Claude 模型资料。原设见 ZipZipPipe 系列，模型目录未附独立署名 |
+| ChatGPT (`chatgpt` / `gpt`) | 星港基于 ZipZipPipe 龙娘形象改编 | 星港按同源龙娘重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | 星港参考了 sdn1111 的 GPT 模型资料。原设见 ZipZipPipe 系列，模型目录未附独立署名 |
+| Gemini (`gemini` / `gemini`) | 星港重绘，ZipZipPipe 原设及 ApprenTice 的二维改编 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | ApprenTice 的二维改编采用 CC BY-NC-SA 4.0。三维参考见 sdn1111 的 Gemini 模型署名 |
+| GLM (`glm` / `glm`) | 星港重绘，ZipZipPipe 原设及 ApprenTice 的二维改编 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | ApprenTice 的二维改编采用 CC BY-NC-SA 4.0。三维参考见 sdn1111 的 GLM 模型署名 |
+| Grok (`grok` / `grok`) | 星港重绘，ZipZipPipe 原设及 ApprenTice 的二维改编 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | ApprenTice 的二维改编采用 CC BY-NC-SA 4.0。三维参考见 sdn1111 的 Grok 模型署名 |
+| Qwen 通义千问 (`qwen` / `qwen`) | 星港重绘，ZipZipPipe 原设及 ApprenTice 的二维改编 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | ApprenTice 的二维改编采用 CC BY-NC-SA 4.0。三维参考见 sdn1111 的 Qwen 模型署名 |
+| Kimi (`kimi` / `kimi`) | 星港重绘，ZipZipPipe 原设及 ApprenTice 的二维改编 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | ApprenTice 的二维改编采用 CC BY-NC-SA 4.0。三维参考见 sdn1111 的 Kimi 模型署名 |
+| MiniMax (`minimax` / `minimax`) | 星港 AI 辅助改编，沿用 ZipZipPipe 角色设计，参考 sdn1111 的 MiniMax 模型署名记录 | 星港按同源设计重绘 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | [ZipZipPipe Pixiv 148186519](https://www.pixiv.net/artworks/148186519) · [公开存档](https://selinlee.github.io/ai-moe-atlas/zh/characters/zipzippipe-minimax/)。底稿要求保留署名和非商业使用，原帖的完整再分发条款待补。星港的改编部分按 CC BY-NC-SA 4.0 |
 | Hunyuan 混元 (`hunyuan` / `hunyuan`) | 星港自作的非官方拟人定稿，未发现外部角色原画，发饰借鉴混元品牌式样 | 星港将自作设计改为 Q 版 | 星港基于同角色图裁切与修整 | 星港制作男女领航员各自的合绘 | 星港改编部分 CC BY-NC-SA 4.0，品牌标识归相应权利人 |
 
 **DeepSeek Q 版待补。** 星港可定位的观看参考包括[《恶霸大肥鱼》](https://www.bilibili.com/video/BV1ygsB6jEnh/)。公开考据将早期二头身传播形象指向[「这个刀子真甜」的 Flash 形象](https://www.bilibili.com/video/BV1SwGN68ETv/)。该线索尚不足以把星港所用的流传参考图逐张对应到首次发布者。[YunYueSama](https://github.com/YunYueSama/codex-deepseek-pet) 的 Q 版属于另有署名的社区改编，未确认是星港直接素材。原始「溟月」作者的完整许可和流传梗图的原始授权待补。

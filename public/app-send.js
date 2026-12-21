@@ -22,21 +22,23 @@ function acceptMessageResult(chatId, data) {
 let sendingMessage = false;
 let stoppingRun = null;
 let draftChatCreation = null;
+const sendTargetChanged = '发送目标已变化，请确认伙伴和模型后重试。';
 
 // The first message of a new chat creates it, with the tool options chosen beforehand.
-async function createDraftChat({ collaboration = false, requireModel = !collaboration } = {}) {
+async function createDraftChat({ collaboration = false, requireModel = !collaboration, expectedTarget, verifyDraft } = {}) {
+  verifyDraft?.();
   const sourceDraft = draftKey();
   const revision = viewRevision;
-  const draftProvider = state.selected;
-  const draftGroup = state.draftGroup ?? null;
   const room = globalThis.StarportAgentsRoom;
+  room?.reconcileActiveCompanionOptions?.();
+  const selected = state.selected;
+  const draftProvider = selected || (!requireModel ? state.providers?.find(p => !p.retired)?.id || 'codex' : null);
+  const draftGroup = state.draftGroup ?? null;
   const draftComp = room?.captureDraftCompanion?.(draftProvider, draftGroup);
   const companion = draftComp?.companion;
-  if (requireModel && globalThis.StarportWorkflows?.status === 'ready' && !companion?.gears?.length) {
-    throw new Error(t('请选择模型'));
-  }
   const activeOptions = opts();
   const gear = room?.resolveComposerGear?.(companion, draftProvider, activeOptions);
+  if (requireModel && !validDraftModel(draftProvider, companion, gear, activeOptions)) throw new Error(t('请选择模型'));
   // Submit explicit draft choices only. Untouched tools receive the server's
   // latest defaults, including changes made in another Starport window.
   const draftOptions = { ...state.options };
@@ -51,13 +53,14 @@ async function createDraftChat({ collaboration = false, requireModel = !collabor
     };
   }
   const stillViewing = () => revision === viewRevision && !state.chat &&
-    (state.draftGroup ?? null) === draftGroup && state.selected === draftProvider &&
+    (state.draftGroup ?? null) === draftGroup && state.selected === selected &&
     (!draftComp || room.draftCompanionIsCurrent?.(draftComp) !== false);
   const requireCurrentDraft = () => {
+    verifyDraft?.();
     if (!stillViewing()) throw new Error(t('发送前对话或输入已改变，请检查草稿后重试'));
   };
   const creationKey = JSON.stringify([revision, draftComp?.version, draftGroup, draftProvider,
-    state.draftFollowsProject, state.workspace, state.draftWorkspaces, companion?.id]);
+    state.draftFollowsProject, state.workspace, state.draftWorkspaces, companion?.id, expectedTarget]);
   const reused = draftChatCreation?.key === creationKey;
   const initialOptions = JSON.stringify(draftOptions[draftProvider] || {});
   if (!reused) {
@@ -66,6 +69,8 @@ async function createDraftChat({ collaboration = false, requireModel = !collabor
       ...(state.draftFollowsProject ? {} : { workspace: state.workspace, workspaces: state.draftWorkspaces }),
       project_id: draftGroup,
       options: draftOptions,
+      ...(selected ? { directToolSelected: true } : !requireModel ? { placeholderProvider: true } : {}),
+      ...(expectedTarget ? { expectedTarget } : {}),
       ...(companion ? { companionId: companion.id, gearId: gear?.id } : {})
     });
     draftChatCreation = { key: creationKey, request, initialOptions };
@@ -80,7 +85,7 @@ async function createDraftChat({ collaboration = false, requireModel = !collabor
   }
   // Keep the created conversation for retries while an older backend still needs a separate bind.
   requireCurrentDraft();
-  const companionId = await room?.confirmDraftCompanion?.(chat, draftComp);
+  const companionId = await room?.confirmDraftCompanion?.(chat, draftComp, gear?.id);
   requireCurrentDraft();
   const editedSinceCreation = reused && initialOptions !== creation.initialOptions;
   // A legacy backend may ignore options on creation, or the draft may have changed before a retry.
@@ -109,6 +114,29 @@ async function createDraftChat({ collaboration = false, requireModel = !collabor
 
 // metadata.replyTo: the text answers a question form; problems are thrown back to the form
 // instead of shown in a toast. metadata.preserveDraft: keep what is in the composer.
+function validDraftModel(id, companion, gear, options) {
+  const model = companion ? gear?.model : options.model;
+  const service = companion ? gear?.service : options.provider;
+  return !!id && !!model?.trim() && (id !== 'deepseek' || !!service?.trim());
+}
+
+function isDraftModelReady(p) {
+  if (!p || p.retired) return false;
+  const runnable = globalThis.StarportSetup?.canRun?.(p) ?? (p.installed && p.loggedIn !== false);
+  const room = globalThis.StarportAgentsRoom;
+  const comp = room?.activeCompanion?.();
+  const values = opts(p.id);
+  const gear = room?.resolveComposerGear?.(comp, p.id, values);
+  return runnable && validDraftModel(p.id, comp, gear, values);
+}
+
+function sendTargetFields(target) {
+  const { provider, options, companion } = target;
+  return { companionId: companion?.id ?? null, gearId: companion?.gearId ?? null,
+    provider, model: options.model || '', effort: options.effort || '',
+    service: provider === 'deepseek' ? options.provider || '' : '' };
+}
+
 async function sendMessage(text, metadata = {}) {
   const refuse = (message, values) => {
     if (metadata.replyTo) throw new Error(t(message, values));
@@ -121,7 +149,7 @@ async function sendMessage(text, metadata = {}) {
   let attachmentIds = metadata.replyTo ? [] : globalThis.StarportComposer?.ids() || [];
   const sourceDraft = draftKey();
   const originalInput = $('#prompt').value;
-  const computerAuthorizationVersion=metadata.replyTo?null:visibleComputerAuthorization(state.chat?.id);
+  const computerAuthorizationVersion=metadata.replyTo||themeDescription(text)!==null?null:visibleComputerAuthorization(state.chat?.id);
   // A quote card from the LaTeX editor (latex-dock.js) can go out on its own, like an attachment.
   const quoted = !metadata.replyTo && !!state.chat && !!globalThis.StarportLatexDock?.has(state.chat.id);
   if (!text.trim() && !attachmentIds.length && !quoted) return;
@@ -129,12 +157,22 @@ async function sendMessage(text, metadata = {}) {
     toast('请等待附件添加完成');
     return;
   }
+  if (!metadata.replyTo && missingThemeReference(text, attachmentIds)) return refuse('请补充主题描述或参考图。');
   if (globalThis.StarportPermissions?.busy) return refuse('正在保存权限，请稍候');
   if (!text.trim() && attachmentIds.length) text = t('请查看这些附件。');
+  let expectedTarget, wasRunnable, hadFailed;
   const checkDraft = revision => {
     if (revision !== viewRevision || sourceDraft !== draftKey() || originalInput !== $('#prompt').value) {
       throw new Error(t('发送前对话或输入已改变，请检查草稿后重试'));
     }
+    if (!expectedTarget) return;
+    globalThis.StarportAgentsRoom?.reconcileActiveCompanionOptions?.();
+    const current = currentProvider();
+    let target;
+    try { target = sendTargetFields(snapshotChatTarget(state.chat?.id)); } catch {}
+    if (JSON.stringify(expectedTarget) !== JSON.stringify(target) ||
+        (wasRunnable && (!current?.installed || current.retired || globalThis.StarportSetup?.canRun?.(current) === false)) ||
+        (!hadFailed && current?.verification?.ok === false)) throw new Error(t(sendTargetChanged));
   };
 
   sendingMessage = true;
@@ -144,36 +182,61 @@ async function sendMessage(text, metadata = {}) {
     const field = document.activeElement;
     if (field?.closest('#provider-options')) field.dispatchEvent(new Event('change'));
     const chatBeforeSend = state.chat?.id;
+    const room = globalThis.StarportAgentsRoom;
+    if (!metadata.replyTo) room?.reconcileActiveCompanionOptions?.();
+    const p = currentProvider();
+    const setup = globalThis.StarportSetup;
+    const requireModel = metadata.requireModel !== false && !metadata.collaboration;
+    if (!state.chat && requireModel && !metadata.replyTo && (room?.composerMode?.() ?? 'chat') === 'chat') {
+      const comp = room?.activeCompanion?.();
+      const values = opts();
+      const gear = room?.resolveComposerGear?.(comp, p?.id, values);
+      if (p && !p.retired && !p.custom && setup && !setup.canRun(p) && setup.recover(p)) return;
+      if (!validDraftModel(p?.id, comp, gear, values)) {
+        if (!room?.requestModel?.()) toast('请选择模型');
+        return;
+      }
+    }
+    if (requireModel && !metadata.replyTo && globalThis.unselectedComposerTarget?.()) {
+      if (!room?.openCompanionPicker?.({ origin: 'send', preserveRoute: true,
+        isCurrent: room.selectionContext({ protectDraft: true }) })) toast('请选择模型');
+      return;
+    }
+    if (p?.retired) return refuse(p.statusLabel);
+    if ((state.chat || requireModel) && !p?.installed) {
+      if (!metadata.replyTo && setup?.recover(p)) return;
+      return refuse(p ? '尚未找到 {name}，请在AI接入中配置程序。' : '请选择模型', { name: p?.name });
+    }
+    const target = !metadata.replyTo && (globalThis.StarportAgentsRoom?.resolveComposerGear || globalThis.StarportMobileOffline)
+      ? snapshotChatTarget(state.chat?.id) : undefined;
+    if (!metadata.replyTo && p && requireModel) {
+      expectedTarget = sendTargetFields(target || snapshotChatTarget(chatBeforeSend));
+      wasRunnable = p.installed && (setup?.canRun?.(p) ?? true);
+      hadFailed = p.verification?.ok === false;
+    }
+    const revision = viewRevision;
     if (chatBeforeSend && state.queueTarget?.chatId === chatBeforeSend && !state.run && !state.collabRunning && !state.workflowRunning) {
-      const revision = viewRevision;
       await flushQueueTargetBeforeSend(chatBeforeSend);
       checkDraft(revision);
     }
-    const p = currentProvider();
-    if (p?.retired) return refuse(p.statusLabel);
-    if (!metadata.replyTo && !p?.installed &&
-        globalThis.StarportSetup?.recover(p)) return;
-    if (!p?.installed) return refuse('尚未找到 {name}，请在AI接入中配置程序。', { name: p?.name || currentId() });
-    if (!metadata.replyTo) globalThis.StarportAgentsRoom?.reconcileActiveCompanionOptions?.();
-    const target = !metadata.replyTo && (globalThis.StarportAgentsRoom?.resolveComposerGear || globalThis.StarportMobileOffline)
-      ? snapshotChatTarget(state.chat?.id) : undefined;
-    const revision = viewRevision;
     await saveChain;
     // A send hook can wait for user input. Recheck the draft before sending.
     checkDraft(revision);
     if (!metadata.replyTo) await globalThis.StarportComposer?.beforeSend?.(text);
     checkDraft(revision);
     attachmentIds = metadata.replyTo ? [] : globalThis.StarportComposer?.ids() || [];
+    if (!metadata.replyTo && missingThemeReference(text, attachmentIds)) return refuse('请补充主题描述或参考图。');
     const useDraft = !metadata.replyTo && !metadata.preserveDraft;
     const receipt = useDraft && globalThis.StarportDrafts?.capture(state.chat?.id, originalInput);
-    const created = state.chat ? null : await createDraftChat();
+    const created = state.chat ? null : await createDraftChat({ requireModel, expectedTarget, verifyDraft: () => checkDraft(revision) });
 
     const chatId = state.chat.id;
     const sentDraft = draftKey();
     const path = messagePath(chatId);
-    const body = messageBody(chatId, text, attachmentIds, state.chat.provider || p.id, metadata.replyTo,
+    const body = messageBody(chatId, text, attachmentIds, state.chat.provider || p?.id, metadata.replyTo,
       created?.companionId ?? (target ? target.companion?.id || null : undefined), created?.gearId || target?.companion?.gearId,
       computerAuthorizationVersion);
+    if (expectedTarget && state.chat.project_bound && !state.chat.options?.desk) body.expectedTarget = expectedTarget;
     if (receipt) body.draftReceipt = receipt;
     if (!metadata.replyTo && !quoted && !attachmentIds.length &&
         !globalThis.StarportWorkRequests.has(path, body) &&
@@ -297,7 +360,8 @@ async function sendGuidance(text, metadata = {}) {
       liveSync?.receive({
         chatId,
         ...(result.user ? { message: result.user } : {}),
-        ...(result.queue ? { queue: result.queue, queueVersion: result.queueVersion } : {})
+        ...(result.queue ? { queue: result.queue, queueVersion: result.queueVersion,
+          queuePaused: result.queuePaused, queuePauseReason: result.queuePauseReason } : {})
       });
       renderMessages();
     }
@@ -342,6 +406,14 @@ function visibleComputerAuthorization(chatId) {
   return data?.computerChat===chatId&&data?.computerAuthorization?Number(data.computerAuthorization):null;
 }
 
+function themeDescription(text) {
+  return globalThis.StarportThemeCommand ? globalThis.StarportThemeCommand.describe(text) :
+    /^\/theme\s*$/u.test(text) ? '' : /^\/theme[ \t]+(\S[\s\S]*)$/u.exec(text)?.[1] ?? null;
+}
+function missingThemeReference(text, attachmentIds) {
+  return themeDescription(text) === '' && !globalThis.StarportComposer?.hasImages?.(attachmentIds);
+}
+
 function messageBody(chatId, text, attachmentIds, providerId, replyTo, companionId, gearId,
   computerAuthorizationVersion=visibleComputerAuthorization(chatId)) {
   const companion = globalThis.StarportAgentsRoom?.activeCompanion?.();
@@ -355,7 +427,7 @@ function messageBody(chatId, text, attachmentIds, providerId, replyTo, companion
   return {
     text: replyTo ? text : globalThis.StarportLatexDock?.withQuote(chatId, text) ?? text,
     attachments: attachmentIds,
-    ...(computerAuthorizationVersion!=null ? { computerAuthorizationVersion } : {}),
+    ...(computerAuthorizationVersion!=null && (replyTo || themeDescription(text)===null) ? { computerAuthorizationVersion } : {}),
     ...(companionId ? { companionId, ...(gearId ? { gearId } : {}) } : {}),
     ...(replyTo ? { replyTo } : {})
   };
@@ -364,6 +436,7 @@ function messageBody(chatId, text, attachmentIds, providerId, replyTo, companion
 // What Enter or the send button does with the composer's text. An @mention of room companions,
 // or workflow mode, dispatches through the selected workbench action (agents-room.js).
 function sendInput() {
+  if (globalThis.StarportVoice?.busy) return Promise.resolve();
   if (globalThis.StarportComposer?.isComposing?.()) return Promise.resolve();
   const selecting = globalThis.StarportAgentsRoom?.pendingGearChoice?.() ||
     globalThis.StarportWorkflows?.pendingSidebarSeatChoice?.();
@@ -382,10 +455,11 @@ function sendInput() {
     return Promise.resolve();
   }
   if (queueingChat && state.chat) {
+    if (missingThemeReference(text, globalThis.StarportComposer?.ids() || [])) return toast('请补充主题描述或参考图。');
     const chatId = state.chat.id;
     const attachments = globalThis.StarportComposer?.ids() || [];
     const sentText = !text.trim() && attachments.length ? t('请查看这些附件。') : text;
-    const body = messageBody(chatId, sentText, attachments, currentProvider().id);
+    const body = messageBody(chatId, sentText, attachments, currentProvider()?.id || state.chat.provider);
     if (!globalThis.StarportWorkRequests?.has(messagePath(chatId), body)) return sendGuidance(text);
   }
   return sendMessage(text);

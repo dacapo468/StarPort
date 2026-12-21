@@ -8,22 +8,25 @@ import { keyFor, signed } from './signing.mjs';
 import { packageBytes, computerPackageVersion } from './pack.mjs';
 import { check, sha256 } from '../../src/workshop/archive.mjs';
 import { openPackage, verifyCatalog, verifyItem } from '../../src/workshop/format.mjs';
-import { project, mirrorName } from '../../src/workshop/sources.mjs';
+import { catalogEngine, catalogName, legacyEntries } from '../../src/workshop/catalog-version.mjs';
+import { project, mirrorName, WorkshopSources } from '../../src/workshop/sources.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const { values } = parseArgs({ options: {
   out: { type: 'string', default: join(root, 'output/workshop') },
   'art-root': { type: 'string', default: root }, embed: { type: 'boolean' },
   'legacy-root': { type: 'string', multiple: true }, sequence: { type: 'string' },
+  version: { type: 'string' }, 'legacy-mirror': { type: 'string' },
 } });
 const out = resolve(values.out);
 const source = join(root, 'src', 'workshop');
 const keys = JSON.parse(readFileSync(join(source, 'keys.json')));
 const official = keyFor('official', keys.official), catalog = keyFor('catalog', keys.catalog);
-const { version } = JSON.parse(readFileSync(join(root, 'package.json')));
+const version = values.version || JSON.parse(readFileSync(join(root, 'package.json'))).version;
 const sequence = Number(values.sequence ?? Date.now());
 const release = 'v' + version;
-const engine = '>=0.4.0 <0.5.0';
+const engine = catalogEngine(version);
+const edition = catalogName(version);
 const discussion = 'https://github.com/dacapo468/StarPort/discussions/categories/plugin-showcase-插件分享';
 const artRepo = 'dacapo468/StarPort-Art';
 const items = [], migration = [];
@@ -84,8 +87,34 @@ for (const definition of definitions) {
 }
 const document = signed('catalog', { schema: 1, sequence, items }, catalog);
 verifyCatalog(document, keys);
-json(join(out, 'StarPort-Workshop', 'catalog.json'), document);
-json(join(out, 'releases', 'StarPort-Workshop', release, 'catalog.json'), document);
+function outputCatalog(name, doc) {
+  json(join(out, 'StarPort-Workshop', name), doc);
+  json(join(out, 'releases', 'StarPort-Workshop', release, name), doc);
+}
+outputCatalog(edition, document);
+if (edition === 'catalog-v2.json') {
+  const prior = verifyCatalog(JSON.parse(readFileSync(join(source, 'catalog.json'))), keys);
+  const compatible = legacyEntries(items, prior);
+  const historical = new WorkshopSources({ localDir: values['legacy-mirror'] && resolve(values['legacy-mirror']) });
+  const written = new Set(items.flatMap(item => [mirrorName(item), ...(item.preview ? [mirrorName(item.preview, true)] : [])]));
+  for (const item of compatible) {
+    const name = mirrorName(item);
+    if (!written.has(name)) {
+      const bytes = await historical.get(item);
+      await openPackage(bytes, item);
+      write(join(out, 'StarPort-Workshop', name), bytes);
+      written.add(name);
+    }
+    if (item.preview) {
+      const preview = mirrorName(item.preview, true);
+      if (!written.has(preview)) {
+        write(join(out, 'StarPort-Workshop', preview), await historical.get(item.preview, { preview: true }));
+        written.add(preview);
+      }
+    }
+  }
+  outputCatalog('catalog.json', verifyCatalog(signed('catalog', { schema: 1, sequence, items: compatible }, catalog), keys));
+}
 json(join(out, 'index', 'keys.json'), keys);
 for (const [name, path] of Object.entries({
   'README.md': 'README.md', CODEOWNERS: '.github/CODEOWNERS', 'check.yml': '.github/workflows/check.yml',
@@ -110,6 +139,6 @@ if (values['legacy-root']?.length) {
   json(join(out, 'legacy.json'), recipes);
   if (values.embed) json(join(source, 'legacy.json'), recipes);
 }
-if (values.embed) json(join(source, 'catalog.json'), document);
+if (values.embed) json(join(source, edition), document);
 console.log(JSON.stringify({ version, sequence, count: items.length, bytes: items.reduce((n, item) => n + item.bytes, 0),
   types: Object.fromEntries(Object.entries(Object.groupBy(items, item => item.type)).map(([k, v]) => [k, v.length])) }));

@@ -29,6 +29,8 @@ const state = {
   pendingWindowResyncChatId: null,
   queue: [],
   queueVersion: -1,
+  queuePaused: false,
+  queuePauseReason: null,
   run: null,
   // A collaboration at work in this conversation: it runs in desks, so state.run stays empty.
   collabRunning: false,
@@ -43,7 +45,7 @@ const state = {
   // Of those, the ones whose model is waiting for the user to answer a question.
   asking: [],
   awaitingApproval: [],
-  selected: localStorage.getItem('hub-provider') || 'codex',
+  selected: null,
   workspace: '',
   defaultWorkspace: '',
   draftFollowsProject:true,
@@ -93,8 +95,17 @@ const el = (tag, attrs = {}, children = []) => {
 };
 
 const provider = id => state.providers.find(p => p.id === id);
+function unselectedContainer() { return state.chat?.options?.placeholderProvider === true; }
 const activeQueueTarget = () =>
   state.chat?.id === state.queueTarget?.chatId ? state.queueTarget : null;
+function unselectedComposerTarget() {
+  if (!unselectedContainer()) return false;
+  const target = activeQueueTarget();
+  const p = provider(target?.provider);
+  const selected = target?.options?.[p?.id];
+  const nonblank = value => typeof value === 'string' && !!value.trim();
+  return !p || p.retired || !nonblank(selected?.model) || (p.id === 'deepseek' && !nonblank(selected?.provider));
+}
 const currentId = () => activeQueueTarget()?.provider || state.chat?.provider || state.selected;
 const currentProvider = () => {
   const id = currentId();
@@ -150,7 +161,7 @@ function mobileAuthRequired(code) {
       viewRevision++;
       localStorage.removeItem('hub-chat');
       state.openingChat = 0;
-      Object.assign(state, { loaded: false, loadError: null, groups: [], chats: [], projects: [], chat: null, messages: [], messagePage: { hasOlder: false }, deferredMessages: null, pendingWindowResyncChatId: null, queue: [], run: null, context: null });
+      Object.assign(state, { loaded: false, loadError: null, groups: [], chats: [], projects: [], chat: null, messages: [], messagePage: { hasOlder: false }, deferredMessages: null, pendingWindowResyncChatId: null, queue: [], queueVersion: -1, queuePaused: false, queuePauseReason: null, run: null, context: null });
       renderView();
     }
     Promise.resolve(cleared).then(() => window.StarportMobileHost?.onAuthRequired?.(code));
@@ -170,7 +181,7 @@ async function api(path, method = 'GET', data, retried = false, options = {}) {
   const seatWrite = ['PATCH','POST','PUT'].includes(method) &&
     /^\/(?:collab-mounts\/[\w-]+|chats\/[\w-]+\/collabs?|workbench\/collab-preferences\/[\w-]+)$/.test(path);
   const workSubmission = method === 'POST' && /^\/(?:chats\/[\w-]+\/(?:queue|collab\/run)|mounts\/[\w-]+\/run)$/.test(path);
-  const modelRead = method === 'GET' && path.startsWith('/runtime/models/');
+  const modelRead = method === 'GET' && (path.startsWith('/runtime/models/') || /^\/providers\/[^/]+\/models(?:\?|$)/.test(path));
   const timed = modelRead || seatWrite || workSubmission || path.startsWith('/workflows/state?surface=workbench') || path === '/state?surface=workbench' ||
     (mobile && (method === 'GET' || /\/queue$/.test(path) || path.startsWith('/workbench/drafts/')));
   const controller = timed ? new AbortController() : null;
@@ -190,6 +201,8 @@ async function api(path, method = 'GET', data, retried = false, options = {}) {
     try { payload = await response.json(); }
     catch (error) { if (response.ok) throw error; }
   } catch (error) {
+    // Dismissing a preview is intentional, not a lost mobile connection.
+    signal?.throwIfAborted();
     if (seatWrite && controller?.signal.aborted) {
       throw Object.assign(new Error(t('席位保存超时，请核对当前席位后重试')), { timeout: true });
     }
@@ -264,6 +277,7 @@ function forgetChatDraft(id) {
 
 function restoreDraft() {
   const key = draftKey();
+  globalThis.StarportVoice?.onDraftChange(key);
   const recovery = !state.chat && $('#draft-recovery');
   if (recovery) recovery.hidden = true;
   if (!globalThis.StarportComposer?.isComposing?.(key)) {
@@ -449,13 +463,12 @@ function applyStateList(data, { cached = false } = {}) {
   if (!cached && typeof pruneQueueTargets === 'function') pruneQueueTargets(data.chats);
   const next = new Map(data.providers.map(item => [item.id, item]));
   for (const item of state.providers) {
-    if (item.custom && next.get(item.id)?.runtimeId !== item.runtimeId) globalThis.StarportProviderCatalog?.invalidate(item.id);
+    if (next.get(item.id)?.runtimeId !== item.runtimeId) globalThis.StarportProviderCatalog?.invalidate(item.id);
   }
   globalThis.StarportUI?.syncProviderLabels(data.providers);
-  const fallback = (next.has('codex') ? 'codex' : data.providers[0]?.id) || 'codex';
-  if (state.selected?.startsWith('acp-') && !next.has(state.selected)) state.selected = fallback;
+  if (state.selected?.startsWith('acp-') && !next.has(state.selected)) state.selected = null;
   const remembered = localStorage.getItem('hub-provider');
-  if (remembered?.startsWith('acp-') && !next.has(remembered)) localStorage.setItem('hub-provider', fallback);
+  if (remembered?.startsWith('acp-') && !next.has(remembered)) localStorage.removeItem('hub-provider');
   Object.assign(state, {
     chats: data.chats,
     projects: data.projects || [],
@@ -674,14 +687,13 @@ function markViewed() {
 function newChat() {
   closeProjectsView();
   chatNavigation.pending = null;
-  globalThis.StarportAgentsRoom?.clearDraftCompanion?.();
+  globalThis.StarportAgentsRoom?.clearDraftCompanion?.(true);
   closeThemeCover(false);
   cancelStickToBottom();
   cancelHistoryAnchor?.();
   viewRevision++;
   state.openingChat = 0;
-  const previousTool = currentProvider();
-  state.selected = previousTool?.retired ? (provider(state.selected)?.id || 'codex') : currentId();
+  state.selected = null;
   // Read defaults afresh; a previous chat's goal/model/worktree belongs to that chat.
   state.options = {};
   state.chat = null;
@@ -695,6 +707,8 @@ function newChat() {
   state.pendingWindowResyncChatId = null;
   state.queue = [];
   state.queueVersion = -1;
+  state.queuePaused = false;
+  state.queuePauseReason = null;
   state.run = null;
   state.collabRunning = false;
   state.workflowRunning = false;

@@ -76,12 +76,20 @@ if widgets:
         ctypes.windll.user32.SendMessageW(box,0x180,0,'Item '+str(row))
     slider=child('msctls_trackbar32','',224,165,52,150,105,0x12)
     w.SendMessage(slider,0x405,1,50)
+    check=child('Button','Ready',287,174,115,30,106,3)
+    combo=child('ComboBox','',287,218,115,100,107,3)
+    for choice in ['Low','High','Auto']:
+        ctypes.windll.user32.SendMessageW(combo,0x143,0,choice)
+    w.SendMessage(combo,0x14e,0,0)
 def positions():
     if not widgets:return {}
     rect=(ctypes.c_long*4)()
     ctypes.windll.user32.SendMessageW(slider,0x419,0,ctypes.byref(rect))
     x,y=w.ScreenToClient(target,w.ClientToScreen(slider,((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)))
-    return dict(top=w.SendMessage(box,0x18e,0,0),pos=w.SendMessage(slider,0x400,0,0),thumb=[x,y])
+    return dict(top=w.SendMessage(box,0x18e,0,0),selected=w.SendMessage(box,0x188,0,0),
+                checked=w.SendMessage(check,0xf0,0,0),choice=w.SendMessage(combo,0x147,0,0),
+                popup=w.SendMessage(combo,0x157,0,0),
+                pos=w.SendMessage(slider,0x400,0,0),thumb=[x,y])
 w.SetWindowPos(cover,1,0,0,0,0,0x53)
 w.SetWindowPos(target,1,0,0,0,0,0x53)
 # WinEvent hooks catch transient foreground changes, even while pumping messages.

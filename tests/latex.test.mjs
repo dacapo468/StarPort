@@ -818,6 +818,17 @@ test('standalone and embedded editors expose their own toolbar controls and keep
   }
 });
 
+test('guarded citation reveals ignore a same-named file in another editor workspace', async () => {
+  const { send, actions, state } = await loadTexEditor();
+  state.project = { root: 'paper.tex', workspace: '/current' };
+  const request = { type: 'reveal', chatId: 'c1', path: 'paper.tex', line: 8, column: 4, focus: true };
+  const before = actions.length;
+  await send({ ...request, workspace: '/historical' });
+  assert.equal(actions.length, before);
+  await send({ ...request, workspace: '/current' });
+  assert.deepEqual(JSON.parse(JSON.stringify(actions.slice(before))), ['window-focus', [8, 4, true]]);
+});
+
 test('dock commits target one host and the editor closes only on a matching clean acknowledgement', async () => {
   const { send, posted, actions, timers, state, getNode } = await loadTexEditor();
   const click = getNode('#dock-editor-btn').events.get('click');

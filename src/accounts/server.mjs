@@ -8,10 +8,12 @@ import { AccountStore } from './store.mjs';
 import { accountUrl,signingKey,loginGrant } from './protocol.mjs';
 import { collaborationUrl } from '../collaboration/server.mjs';
 import { fail } from '../collaboration/store.mjs';
+import { readAccountTheme } from '../themes/engine.mjs';
+import { dataDirectory } from '../install-layout.mjs';
 const ROOT=resolve(import.meta.dirname,'../..');
 export async function jsonBody(req,max=8192){let size=0;const parts=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw fail('请求内容过长',413);parts.push(chunk);}let value;try{value=JSON.parse(Buffer.concat(parts).toString()||'{}');}catch{throw fail('请求格式无效');}if(!value||typeof value!=='object'||Array.isArray(value))throw fail('请求格式无效');return value;}
 const equal=(a,b)=>{const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return x.length===y.length&&timingSafeEqual(x,y);};
-export function createAccountHub({root=ROOT,dataDir=join(root,'.data/accounts'),host='127.0.0.1',port=3217,publicUrl=null,allowRegistration=true,clock=Date.now}={}){
+export function createAccountHub({root=ROOT,dataDir=join(root,'.data/accounts'),host='127.0.0.1',port=3217,publicUrl=null,allowRegistration=true,clock=Date.now,themeDataDir=null}={}){
   if(publicUrl)publicUrl=accountUrl(publicUrl);if(!['127.0.0.1','localhost','::1'].includes(host)&&!publicUrl?.startsWith('https://'))throw Error('账号中心公开监听需要 HTTPS 地址');
   const store=new AccountStore(join(dataDir,'accounts.sqlite'),{clock}),key=signingKey(join(dataDir,'signing-key.pem')),limits=new Map();
   writeFileSync(join(dataDir,'public-key.pem'),createPublicKey(key).export({format:'pem',type:'spki'}),{mode:0o600});
@@ -39,10 +41,22 @@ export function createAccountHub({root=ROOT,dataDir=join(root,'.data/accounts'),
         throw fail('账号接口不存在',404);
       }
       if(!['GET','HEAD'].includes(req.method))throw fail('接口方法无效',405);
-      const assets={'/account':['index.html','text/html; charset=utf-8'],'/account/':['index.html','text/html; charset=utf-8'],'/account/app.js':['app.js','text/javascript; charset=utf-8'],'/account/style.css':['style.css','text/css; charset=utf-8'],'/account/icon.svg':['../mobile/icon.svg','image/svg+xml'],'/account/theme.js':['../theme.js','text/javascript; charset=utf-8'],'/account/tokens.css':['../tokens.css','text/css; charset=utf-8'],'/account/primitives.css':['../primitives.css','text/css; charset=utf-8']},asset=assets[path];if(!asset)throw fail('页面不存在',404);
-      res.writeHead(200,{'Content-Type':asset[1],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:await readFile(join(root,'public/account',asset[0])));
+      if(path==='/account/custom-theme.css'){
+        const theme=readAccountTheme(themeDataDir);
+        const css=theme?.vars?'html[data-theme][data-custom-theme]{'+
+          Object.entries(theme.vars).map(([name,value])=>name+':'+value).join(';')+'}':'';
+        res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'no-store'});
+        res.end(req.method==='HEAD'?undefined:css);return;
+      }
+      const assets={'/account':['index.html','text/html; charset=utf-8'],'/account/':['index.html','text/html; charset=utf-8'],'/account/app.js':['app.js','text/javascript; charset=utf-8'],'/account/style.css':['style.css','text/css; charset=utf-8'],'/account/icon.svg':['../mobile/icon.svg','image/svg+xml'],'/account/theme.js':['../theme.js','text/javascript; charset=utf-8'],'/account/theme-engine.js':['../theme-engine.js','text/javascript; charset=utf-8'],'/account/tokens.css':['../tokens.css','text/css; charset=utf-8'],'/account/primitives.css':['../primitives.css','text/css; charset=utf-8']},asset=assets[path];if(!asset)throw fail('页面不存在',404);
+      res.writeHead(200,{'Content-Type':asset[1],'Cache-Control':'no-store'});if(req.method==='HEAD'){res.end();return;}
+      const contents=await readFile(join(root,'public/account',asset[0]));
+      if(asset[0]==='index.html'){
+        const theme=readAccountTheme(themeDataDir);
+        res.end(contents.toString().replace('<html ', '<html data-theme="'+(theme?.polarity||'sea')+'"'+(theme?.vars?' data-custom-theme="account"':'')+' '));
+      }else res.end(contents);
     }catch(e){if(!res.headersSent)json(res,{error:e.status?e.message:'账号中心暂时不可用，请稍后重试'},e.status||500);else res.destroy();}
   });server.requestTimeout=30000;server.headersTimeout=15000;const timer=setInterval(()=>store.expire(),60000);timer.unref();
   return {server,store,key,origin,async listen(){await new Promise((ok,no)=>{server.once('error',no);server.listen(port,host,ok);});return server.address().port;},async close(){clearInterval(timer);server.closeAllConnections();await new Promise(ok=>server.close(ok));store.close();}};
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){const hub=createAccountHub({port:Number(process.env.STARPORT_ACCOUNT_PORT||3217),publicUrl:process.env.STARPORT_ACCOUNT_URL||null,dataDir:process.env.STARPORT_ACCOUNT_DATA||join(ROOT,'.data/accounts'),allowRegistration:process.env.STARPORT_ALLOW_REGISTRATION!=='false'});hub.listen().then(()=>console.log('Starport account center: '+hub.origin())).catch(e=>{console.error(e.message);process.exitCode=1;});for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>hub.close().then(()=>process.exit(0)));}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){const hub=createAccountHub({port:Number(process.env.STARPORT_ACCOUNT_PORT||3217),publicUrl:process.env.STARPORT_ACCOUNT_URL||null,dataDir:process.env.STARPORT_ACCOUNT_DATA||join(ROOT,'.data/accounts'),themeDataDir:process.env.STARPORT_ACCOUNT_THEME_DATA||(!process.env.STARPORT_ACCOUNT_URL?dataDirectory(ROOT):null),allowRegistration:process.env.STARPORT_ALLOW_REGISTRATION!=='false'});hub.listen().then(()=>console.log('Starport account center: '+hub.origin())).catch(e=>{console.error(e.message);process.exitCode=1;});for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>hub.close().then(()=>process.exit(0)));}

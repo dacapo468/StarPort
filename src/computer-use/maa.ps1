@@ -20,12 +20,15 @@ if ($Archive) {
   } finally {$package.Dispose()}
   exit
 }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Web.Extensions
-$refs=@('System.dll','System.Core.dll','System.Web.Extensions.dll',
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Web.Extensions,Accessibility
+$refs=@('System.dll','System.Core.dll','System.Web.Extensions.dll',[Accessibility.IAccessible].Assembly.Location,
   [Windows.Automation.AutomationElement].Assembly.Location,
   [Windows.Automation.ControlType].Assembly.Location,
   [Windows.Rect].Assembly.Location)
 $native=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'windows-native.cs'))
 $maa=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'maa-worker.cs'))
-Add-Type -TypeDefinition ($native+[Environment]::NewLine+$maa) -ReferencedAssemblies $refs
+$office=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'office.cs'))
+$editor=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'code-editor.cs'))
+$actions=[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'uia-actions.cs'))+[Environment]::NewLine+[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'native-items.cs'))+[Environment]::NewLine+[IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot,'uia-tables.cs'))
+Add-Type -TypeDefinition ($native+[Environment]::NewLine+$maa+[Environment]::NewLine+$office+[Environment]::NewLine+$actions+[Environment]::NewLine+$editor) -ReferencedAssemblies $refs
 [StarportWindows]::Run([bool]$Worker)

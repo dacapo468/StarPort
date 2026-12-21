@@ -334,7 +334,7 @@ export function mountOverlays({ closePocket, store, sendHost, hasHost, captureSn
     skinCards.render();
     $('#movement-style-select').value = app.movementStyle;
     for (const button of document.querySelectorAll('[data-esc-theme]')) {
-      const active = button.dataset.escTheme === app.theme;
+      const active = !document.documentElement.dataset.customTheme && button.dataset.escTheme === app.theme;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
@@ -476,8 +476,7 @@ export function mountOverlays({ closePocket, store, sendHost, hasHost, captureSn
         if (!isEmbedded && place !== 'window') await desktopFullscreen?.setWorldActive(false);
         if (!sendHost({ type: 'dock', place, snapshot }) && !isEmbedded && place !== 'window') location.assign('/');
       } else if (escTheme) {
-        applyTheme(escTheme);
-        channel?.postMessage({ type: 'theme', theme: escTheme });
+        await applyTheme(escTheme);
       }
       renderSystem();
     };

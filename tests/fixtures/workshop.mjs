@@ -1,9 +1,13 @@
+import { catalogEngine, catalogName } from '../../src/workshop/catalog-version.mjs';
+import manifest from '../../package.json' with { type: 'json' };
 import { generateKeyPairSync } from 'node:crypto';
 import { packageBytes } from '../../scripts/workshop/pack.mjs';
 import { signed } from '../../scripts/workshop/signing.mjs';
 import { mirrorName } from '../../src/workshop/sources.mjs';
 
-export function publisher() {
+export const currentCatalog = catalogName(manifest.version);
+
+export function publisher(engine = catalogEngine(manifest.version)) {
   const pairs = { official: generateKeyPairSync('ed25519'), catalog: generateKeyPairSync('ed25519') };
   const keys = Object.fromEntries(Object.entries(pairs).map(([name, pair]) =>
     [name, pair.publicKey.export({ type: 'spki', format: 'pem' })]));
@@ -16,7 +20,7 @@ export function publisher() {
       id, version, source, type, title: id, titleEn: id, description: '测试包', descriptionEn: 'Test package',
       author: 'Fixture', license: 'MIT', discussion: 'https://github.com/example/project/discussions/123',
       url: 'https://github.com/example/project/releases/download/v' + version + '/' + id + '.zip',
-      engine: '^0.4.0', dependencies: {}, capabilities: [], entry: 'main.mjs',
+      engine, dependencies: {}, capabilities: [], entry: 'main.mjs',
       ...(source === 'community' && type === 'plugin' ? { reviewed: true } : {}), ...options,
     };
     const content = files ?? new Map([

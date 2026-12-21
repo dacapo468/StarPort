@@ -1227,6 +1227,9 @@ test('stopping a collaboration holds its queued drafts instead of starting them'
   await f.workflows.runs.get(started.data.run)?.promise;
   await new Promise(r=>setTimeout(r,30));
   assert.equal(f.store.queue.get(f.chat.id,queued.id).state,'held');
+  const paused=f.store.queue.snapshot(f.chat.id);
+  assert.equal(paused.queuePauseReason,'当前任务已停止');
+  assert.equal(paused.queue[0].details.error,undefined);
   assert.equal(f.workflows.runs.size,0);
   assert.equal(f.store.messages(f.chat.id).filter(row=>row.role==='user').length,1);
   const held=f.store.queue.get(f.chat.id,queued.id);
@@ -2211,6 +2214,7 @@ test('invalid collaboration snapshots hold with a reason and can use the current
     const input={text:'稍后复核',clientId:'wait',collab:{collabId:template.id}};
     f.runner.dispatching.add(f.chat.id);
     const queued=f.runner.enqueue(f.chat.id,input).queued;
+    const follower=f.store.queue.add(f.chat.id,{text:'后续草稿',clientId:'follower'});
     if(kind==='partner')f.workflows.deleteCompanion(first);
     if(kind==='gear')f.workflows.updateCompanion(first,{gears:[presets[1]]});
     if(kind==='tuning')f.workflows.updateCompanion(first,{gears:[{...presets[0],model:'changed-model'},presets[1]]});
@@ -2223,7 +2227,23 @@ test('invalid collaboration snapshots hold with a reason and can use the current
     assert.equal(held.state,'held');
     assert.equal(held.details.seatSnapshotInvalid,true,held.details.error);
     assert.match(held.details.error,{partner:/原伙伴.*移除/,gear:/档位.*移除/,tuning:/档位配置.*变更/,template:/模板.*变更/,mount:/挂载.*卸下/}[kind]);
-    const changed=f.runner.refreshQueuedSeats(f.chat.id,held.id,{revision:held.revision,expectedConfig:current.configVersion}).queue[0];
+    const snapshot=f.store.queue.snapshot(f.chat.id);
+    assert.equal(snapshot.queuePauseReason,'上一条未发送成功');
+    assert.equal(snapshot.queue[1].state,'held');
+    assert.equal(snapshot.queue[1].details.error,undefined);
+    f.store.queue.remove(f.chat.id,follower.id,snapshot.queue[1].revision);
+    let editable=held;
+    if(kind==='partner'){
+      f.runner.dispatching.add(f.chat.id);
+      try{
+        const resumed=await f.runner.resumeQueue(f.chat.id);
+        editable=resumed.queue[0];
+        assert.equal(editable.state,'queued');
+        assert.equal(editable.details.error,held.details.error);
+        assert.equal(editable.details.seatSnapshotInvalid,true);
+      }finally{f.runner.dispatching.delete(f.chat.id);}
+    }
+    const changed=f.runner.refreshQueuedSeats(f.chat.id,editable.id,{revision:editable.revision,expectedConfig:current.configVersion}).queue[0];
     assert.equal(changed.details.seatSnapshotInvalid,undefined);
     assert.equal(changed.details.inputHash,queued.details.inputHash);
     const sent=await f.runner.dispatchQueue(f.chat.id,changed.id,changed.revision);
@@ -2273,15 +2293,19 @@ test('queue edits pin attachments to the original seats and replace snapshots on
   assert.equal(mounted.details.inputHash,queued.details.inputHash);
 });
 
-test('a temporarily paused mount holds a valid snapshot without offering replacement',async t=>{
+test('retrying a repaired snapshot clears the seat error when the mount is paused',async t=>{
   const f=fixture(t);
   const first=f.companion('first');
   const mount=await f.mount('builtin_review',{reviewer_1:first});
   f.runner.dispatching.add(f.chat.id);
   const queued=f.runner.enqueue(f.chat.id,{text:'keep original seats',clientId:'pause',collab:{mountId:mount.id}}).queued;
-  f.workflows.updateCollabMount(mount.id,{active:false});
   f.runner.dispatching.delete(f.chat.id);
+  f.workflows.updateCompanion(first,{model:'changed-model'});
   await rejects(f.runner.dispatchQueue(f.chat.id),409);
+  assert.equal(f.store.queue.get(f.chat.id,queued.id).details.seatSnapshotInvalid,true);
+  f.workflows.updateCompanion(first,{model:'test-model'});
+  f.workflows.updateCollabMount(mount.id,{active:false});
+  await rejects(f.runner.resumeQueue(f.chat.id),409);
   const held=f.store.queue.get(f.chat.id,queued.id);
   assert.equal(held.state,'held');
   assert.match(held.details.error,/暂停/);

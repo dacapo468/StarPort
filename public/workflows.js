@@ -177,8 +177,7 @@ globalThis.StarportWorkflows = (page => {
 
   const MAIN = Object.freeze({ id: 'main', name: '当前对话的伙伴', avatar: '伴', main: true });
   const { mentionStart } = globalThis.StarportMentionSyntax;
-  function scanMentions(text, list, { main = false } = {}) {
-    const refs = globalThis.StarportMentionPicker?.refs(text) || [];
+  function scanMentions(text, list, { main = false, refs = globalThis.StarportMentionPicker?.refs(text) || [] } = {}) {
     const source = String(text || '');
     const current = globalThis.StarportAgentsRoom?.activeCompanion?.() || null;
     return main ? StarportMentionSyntax.scanWithCurrent(source, list, refs, current, MAIN) :
@@ -482,10 +481,13 @@ globalThis.StarportWorkflows = (page => {
         if (queue) {
           if (Array.isArray(result?.queue) && state.chat?.id === chatId) {
             if (typeof liveSync !== 'undefined' && liveSync?.receive) {
-              liveSync.receive({ chatId, queue: result.queue, queueVersion: result.queueVersion });
+              liveSync.receive({ chatId, queue: result.queue, queueVersion: result.queueVersion,
+                queuePaused: result.queuePaused, queuePauseReason: result.queuePauseReason });
             } else {
               state.queue = result.queue;
               state.queueVersion = result.queueVersion ?? state.queueVersion;
+              state.queuePaused = result.queuePaused ?? result.queue.some(row => row.state === 'held');
+              state.queuePauseReason = state.queuePaused ? result.queuePauseReason ?? null : null;
             }
             renderMessages();
           }

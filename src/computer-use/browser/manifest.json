@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "星港 · 后台标签页",
+  "description": "只连接你选定的网页，供本机的后台操作工具使用。可在扩展中随时断开。",
+  "version": "1.6.0",
+  "minimum_chrome_version": "118",
+  "permissions": ["activeTab", "scripting", "webNavigation", "debugger", "tabCapture", "offscreen"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": { "default_popup": "popup.html", "default_title": "后台标签页" },
+  "background": { "service_worker": "worker.js" }
+}

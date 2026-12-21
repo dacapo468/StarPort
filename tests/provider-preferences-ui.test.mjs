@@ -6,13 +6,13 @@ import { PROVIDERS, validateOptions } from '../src/providers.mjs';
 
 const plain = value => JSON.parse(JSON.stringify(value));
 function ui(handle) {
-  const nodes = new Map(), values = new Map();
+  const nodes = new Map(), values = new Map(), listeners = new Map();
   const node = selector => {
     if (!nodes.has(selector)) nodes.set(selector, { content: 'fixture-token', value: '', style: {}, focus() {},
       classList: { remove() {}, add() {} } });
     return nodes.get(selector);
   };
-  const context = vm.createContext({ console, URLSearchParams, document: { querySelector: node, addEventListener() {} },
+  const context = vm.createContext({ console, URLSearchParams, document: { querySelector: node, addEventListener: (type, callback) => listeners.set(type, callback) },
     window: { addEventListener() {} },
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     StarportI18n: { t: s => s, notice: s => s }, StarportProviderCatalog: { peek() {} }, setTimeout: () => 0, clearTimeout() {},
@@ -53,8 +53,45 @@ function ui(handle) {
       }
     };
   };
+  context.fixture.attachComposer = composer => { context.StarportComposer = composer; };
+  context.fixture.node = node;
+  context.fixture.modelCatalog = (detail, current) => {
+    context.StarportProviderCatalog.peek = () => current;
+    listeners.get('starport-model-catalog')({ detail });
+  };
   return context.fixture;
 }
+
+test('an asynchronous send hook cannot redirect the draft to a different tool', async () => {
+  const requests = [];
+  const f = ui((...request) => { requests.push(request); });
+  await f.switchProvider('codex');
+  f.state.options.codex = { model: 'gpt-5' };
+  f.node('#prompt').value = 'Private draft';
+  const pause = Promise.withResolvers(), started = Promise.withResolvers();
+  f.attachComposer({ beforeSend: () => { started.resolve(); return pause.promise; }, ids: () => ['attachment'] });
+  const result = f.sendMessage('Private draft');
+  await started.promise;
+  f.state.selected = 'claude';
+  f.state.options.claude = { model: 'claude-fixture' };
+  pause.resolve();
+  await result;
+  assert.deepEqual(requests, []);
+  assert.equal(f.node('#prompt').value, 'Private draft');
+  assert.match(f.node('#toast').textContent, /发送目标已变化/);
+});
+
+test('catalog events from an old workspace or generation do not change the global tool', () => {
+  const f = ui(() => {});
+  const ollama = f.state.providers.find(p => p.id === 'ollama');
+  ollama.runtimeId = 'current';
+  ollama.verification = { ok: true };
+  const old = { runtimeId: 'superseded', verification: { ok: false }, models: [] };
+  f.modelCatalog({ provider: 'ollama', workspace: 'old-workspace', data: old }, old);
+  f.modelCatalog({ provider: 'ollama', workspace: f.state.workspace, data: old }, { models: [] });
+  assert.equal(ollama.runtimeId, 'current');
+  assert.equal(ollama.verification.ok, true);
+});
 
 test('draft tool selections are created atomically and remain visible immediately without a refresh', async () => {
   const calls = [];
@@ -96,8 +133,9 @@ test('new-chat action inherits recent permission without copying a goal or model
   f.state.chat = { id: 'existing', provider: 'codex', options: { codex: {} } };
   f.saveOptions(PROVIDERS.codex, { permissionMode: 'auto-review', sandbox: 'workspace-write', model: 'fixture', mode: 'goal', objective: 'old goal', tokenBudget: 700 });
   f.newChat();
-  assert.equal(f.opts().permissionMode, 'auto-review'); assert.equal(f.opts().model, '');
-  assert.equal(f.opts().mode, 'chat'); assert.equal(f.opts().objective, '');
+  assert.equal(f.state.selected, null);
+  assert.equal(f.opts('codex').permissionMode, 'auto-review'); assert.equal(f.opts('codex').model, '');
+  assert.equal(f.opts('codex').mode, 'chat'); assert.equal(f.opts('codex').objective, '');
   await f.settled();
 });
 
@@ -126,7 +164,8 @@ test('a rejected permission save cannot become the default for a subsequent new 
   f.saveOptions(PROVIDERS.codex, { ...f.opts(), permissionMode: 'full-access', sandbox: 'danger-full-access' });
   f.newChat();
   await assert.rejects(f.settled(), /fixture save failed/);
-  assert.equal(f.opts().permissionMode, 'ask');
+  assert.equal(f.state.selected, null);
+  assert.equal(f.opts('codex').permissionMode, 'ask');
 });
 
 test('a newer page preserves draft choices while an old busy server waits for its safe update', async () => {
@@ -152,7 +191,9 @@ test('an untouched new conversation uses the latest server permissions instead o
     return { id: 'fresh', provider: 'claude', options: { claude: { permissionMode: 'auto', model: '', effort: '' } } };
   });
   f.state.providerPermissions.claude = { permissionMode: 'plan' };
-  await f.switchProvider('claude'); await f.createDraftChat('fixture');
+  await f.switchProvider('claude');
+  await assert.rejects(f.createDraftChat(), /请选择模型/);
+  await f.createDraftChat({ requireModel: false });
   assert.deepEqual(sent.options, {});
   assert.equal(f.opts().permissionMode, 'auto');
 });
@@ -189,6 +230,8 @@ test('global permissions preserve legacy Codex read-only state on old backends',
   const f = ui((...args) => { requests.push(args); return {}; });
   f.state.partialProviderPermissions = false;
   f.state.providerPermissions.codex = { permissionMode: 'ask', sandbox: 'read-only' };
+  f.state.providers = f.state.providers.map(p => ({ ...p, installed: true }));
+  await f.switchProvider('codex');
   f.state.options.codex = { model: 'fixture', fastMode: false };
   const draft = f.state.options.codex;
   const menu = f.permissionsMenu(); menu.open();

@@ -32,6 +32,8 @@ export async function codexModels(runtime,cwd,{wait=delay,connect=connectCodex}=
             const entry={id:model.model||model.id,label:model.displayName||model.model||model.id,
               effort:Array.isArray(model.supportedReasoningEfforts)?effortChoices(model.supportedReasoningEfforts.map(e=>({value:e.reasoningEffort,description:e.description})),{defaultLevel:model.defaultReasoningEffort,labels:{xhigh:'Extra high'}}):null,
               ...(Array.isArray(model.serviceTiers)?{serviceTiers:model.serviceTiers}:{}),
+              ...(Array.isArray(model.inputModalities)?{inputModalities:model.inputModalities.filter(value=>value==='text'||value==='image')}:{}),
+              ...(model.isDefault===true?{isDefault:true}:{}),
               ...(typeof model.defaultServiceTier==='string'?{defaultServiceTier:model.defaultServiceTier}:{})};
             if(model.hidden)hiddenModels.push(entry);else models.push(entry);
           }

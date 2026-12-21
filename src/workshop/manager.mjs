@@ -1,9 +1,12 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 import sharp from 'sharp';
 import { check, failure, bounds, sha256 } from './archive.mjs';
 import { parseJson, verifyCatalog, openPackage, isId } from './format.mjs';
+import { catalogName, readSeed, validateCatalogEdition } from './catalog-version.mjs';
 import { PackageStorage, atomicWrite, regularFile } from './storage.mjs';
 import { FirstView } from './first-view.mjs';
 import { PortraitDownloads, PortraitPreviewCache, portraitPreviewLimits } from './portrait-previews.mjs';
@@ -15,15 +18,13 @@ import { companionWorldPack } from '../../public/world/art-packages.js';
 
 const bundled = name => parseJson(readFileSync(new URL(name, import.meta.url)));
 const keys = bundled('keys.json');
+const moduleRoot = fileURLToPath(new URL('../..', import.meta.url));
 const version = bundled('../../package.json').version;
 const refreshInterval = 6 * 3600 * 1000;
 const dataTypes = new Set(['workflow', 'companion', 'player']);
 const artwork = item => item.source === 'official' && ['portrait', 'world'].includes(item.type);
 const needsConsent = item => item.source === 'community' && item.type === 'plugin';
-let seed;
-function defaultSeed() {
-  return seed ??= verifyCatalog(bundled('catalog.json'), keys);
-}
+
 function message(error) {
   if (error.status && !/([A-Za-z]:[\\/]|\/(?:Users|home|var|private|tmp)\/)/.test(error.message)) return error.message.slice(0, 240);
   return '工坊操作未完成，请检查本地文件和可用空间后重试';
@@ -40,7 +41,7 @@ function legacyVersion(dataDir) {
   } catch { /* A clean installation has no legacy defaults. */ }
 }
 export async function validateData(item, manifest, files) {
-  if (dataTypes.has(item.type)) return validateWorkshopData(manifest, files);
+  if (dataTypes.has(item.type) || item.type === 'theme') return validateWorkshopData(manifest, files);
   if (item.type === 'portrait' && item.source === 'community') {
     const bytes = files.get(manifest.entry);
     check(bytes?.length && bytes.length <= 16 * 1024 * 1024 && files.size <= 3, '立绘文件过大或缺失');
@@ -62,12 +63,13 @@ function limitConcurrency(limit) {
 const cleanupError = '工坊包已卸载，但部分本地文件无法清理，请检查安装目录。';
 
 export class Workshop {
-  constructor({ root, dataDir, store, release,
+  constructor({ root = moduleRoot, dataDir, store, release,
     managed = !!release || !existsSync(new URL('../../public/world/companion-portraits/chatgpt.png', import.meta.url)),
     initialCatalog, publicKeys = keys,
     appVersion = release?.version || version, localDir = sourceDir(root), fetcher, mirror, preferChina,
-    autoRefresh = managed, storage = new PackageStorage(dataDir, publicKeys) } = {}) {
+    autoRefresh = managed, themes, storage = new PackageStorage(dataDir, publicKeys) } = {}) {
     this.root = root;
+    this.themes = themes;
     this.store = store;
     this.dataDir = dataDir;
     this.storage = storage;
@@ -94,7 +96,17 @@ export class Workshop {
     this.download = limitConcurrency(3);
     this.smallDownload = limitConcurrency(4);
     this.switching = Promise.resolve();
-    this.seed = initialCatalog ? verifyCatalog(initialCatalog, this.keys) : defaultSeed();
+    this.edition = catalogName(this.version);
+    let seed;
+    if (initialCatalog) {
+      const document = verifyCatalog(initialCatalog, this.keys);
+      const legacy = this.edition === 'catalog-v2.json' && document.items.every(item =>
+        item.type !== 'theme' && !semver.satisfies(this.version, item.engine));
+      const name = legacy ? 'catalog.json' : this.edition;
+      seed = { name, document: validateCatalogEdition(document, name) };
+    } else seed = readSeed(moduleRoot, this.version, this.keys);
+    this.activeEdition = seed.name;
+    this.seed = seed.document;
     this.releaseItems = new Map(this.seed.items.map(item => [item.id, item]));
     this.firstView = managed && root ? new FirstView(root, this.releaseItems) : null;
     this.localItems = new Set(!managed ? this.seed.items.filter(item =>
@@ -128,9 +140,10 @@ export class Workshop {
     }
     this.view = null;
   }
-  verifyNext(bytes) {
-    const next = verifyCatalog(parseJson(bytes), this.keys, this.document.sequence);
-    check(next.sequence !== this.document.sequence || next.signature === this.document.signature,
+  verifyNext(bytes, edition = this.activeEdition) {
+    const next = validateCatalogEdition(verifyCatalog(parseJson(bytes), this.keys, this.document.sequence), edition);
+    const promotion = edition === 'catalog-v2.json' && this.activeEdition === 'catalog.json';
+    check(promotion || next.sequence !== this.document.sequence || next.signature === this.document.signature,
       '同一版工坊目录的内容不一致', 409);
     for (const item of next.items) {
       const before = this.items.get(item.id) || this.records.get(item.id) || this.inactive.get(item.id);
@@ -152,16 +165,38 @@ export class Workshop {
     }
     return this.ready;
   }
+  async bundledReplacement(item) {
+    const next = this.releaseItems.get(item.id);
+    if (item.source !== 'official' || item.type !== 'plugin' || next?.source !== 'official' ||
+        next.type !== item.type || !semver.gt(next.version, item.version) || !semver.satisfies(this.version, next.engine)) return null;
+    const bytes = await this.firstView?.archive(next);
+    if (!bytes) return null;
+    const pkg = await openPackage(bytes, next);
+    return { item: next, pkg };
+  }
+  canKeepLegacyArtwork(item) {
+    const next = this.releaseItems.get(item.id);
+    return artwork(item) && next?.source === 'official' &&
+      item.type === next.type && item.entry === next.entry && isDeepStrictEqual(item.target, next.target) &&
+      semver.satisfies('0.4.0', item.engine) && semver.satisfies(this.version, '>=0.5.0 <0.6.0') &&
+      semver.satisfies(this.version, next.engine);
+  }
   async restore() {
     await Promise.all([this.plugins?.queue, this.firstView?.prepare(), this.portraitCache.restore()]);
-    try {
-      const root = await this.storage.open(false);
-      const verified = this.verifyNext(await regularFile(root, 'catalog.json', bounds.catalog));
-      this.useCatalog(verified);
-      this.cachedAt = new Date(verified.sequence).toISOString();
-      this.sources.activeSource = 'cache';
-    } catch (error) {
-      if (error.code !== 'ENOENT') { this.error = message(error); this.offline = true; }
+    const editions = this.edition === 'catalog-v2.json' ? [this.edition, 'catalog.json'] : [this.edition];
+    for (const edition of editions) {
+      if (edition === 'catalog.json' && this.activeEdition === 'catalog-v2.json') break;
+      try {
+        const root = await this.storage.open(false);
+        const verified = this.verifyNext(await regularFile(root, this.cacheName(edition), bounds.catalog), edition);
+        this.useCatalog(verified);
+        this.activeEdition = edition;
+        this.cachedAt = new Date(verified.sequence).toISOString();
+        this.sources.activeSource = 'cache';
+        break;
+      } catch (error) {
+        if (error.code !== 'ENOENT') { this.error = message(error); this.offline = true; }
+      }
     }
     const pending = new Map();
     for (const id of await this.storage.ids()) {
@@ -178,23 +213,44 @@ export class Workshop {
         }
         if (this.localItems.has(id)) continue;
         this.inactive.set(id, pointer.item);
-        check(semver.satisfies(this.version, pointer.item.engine), '已安装的包与当前星港版本不兼容', 409);
-        const { record, files } = await this.storage.readVersion(pointer.item);
+        const { item, migrating } = pointer;
+        if (!semver.satisfies(this.version, item.engine) && !this.canKeepLegacyArtwork(item)) {
+          const upgrade = await this.bundledReplacement(item);
+          check(upgrade, '已安装的包与当前星港版本不兼容', 409);
+          const { pkg, item: next } = upgrade;
+          const payload = await validateData(next, pkg.manifest, pkg.files);
+          pending.set(id, { record: next, payload, migrating, upgrade, previous: item });
+          continue;
+        }
+        const { record, files } = await this.storage.readVersion(item);
         const payload = await validateData(record, record.manifest, files);
-        pending.set(id, { record, payload, migrating: !!pointer.migrating });
+        pending.set(id, { record, payload, migrating });
       } catch (error) { this.errors.set(id, message(error)); }
     }
     await this.data.reconcile([...pending.values()].map(({ record }) => record));
     while (pending.size) {
       const count = pending.size;
       for (const [id, value] of pending) {
-        const { record, payload, migrating } = value;
+        let { record } = value;
+        const { payload, migrating, upgrade, previous } = value;
         if (Object.keys(record.dependencies).some(dependency => pending.has(dependency))) continue;
         pending.delete(id);
         try {
           this.dependencies(record);
-          await this.activate({ ...record, hydrating: true, migrating }, payload);
+          if (upgrade) record = await this.storage.stage(upgrade.item, upgrade.pkg);
+          try {
+            await this.activate({ ...record, hydrating: true, migrating }, payload);
+            if (upgrade) {
+              try { await this.storage.commit(id, { item: upgrade.item, ...(migrating ? { migrating: true } : {}) }); }
+              catch (error) { await this.deactivate(record); throw error; }
+            }
+          } catch (error) {
+            if (upgrade) await this.storage.discard(record).catch(() => {});
+            throw error;
+          }
           this.track(record);
+          if (previous) await this.storage.discardInactive(previous).catch(() => {});
+          if (record.type === 'theme') this.themes?.track(record.id, payload.theme, { hydrating: true });
         } catch (error) { this.errors.set(id, message(error)); }
       }
       if (pending.size === count) {
@@ -432,16 +488,24 @@ export class Workshop {
       void this.refresh({ background: true });
     return this.catalog();
   }
+  cacheName(edition) {
+    return this.edition === 'catalog-v2.json' && edition === 'catalog.json' ? 'catalog-v2-fallback.json' : edition;
+  }
   async refresh({ background = false } = {}) {
     await this.ready;
     if (!this.refreshing && !this.controller.signal.aborted) {
       this.lastAttempt = Date.now();
-      this.refreshing = this.sources.get(null, { validate: bytes => this.verifyNext(bytes) }).then(async next => {
+      const load = async edition => ({ edition, next: await this.sources.get(null, { edition, validate: bytes => this.verifyNext(bytes, edition) }) });
+      this.refreshing = load(this.edition).catch(error => {
+        if (this.edition === 'catalog-v2.json' && this.activeEdition === 'catalog.json' && error.status === 404) return load('catalog.json');
+        throw error;
+      }).then(async ({ edition, next }) => {
         const active = () => !this.controller.signal.aborted;
         if (!active()) return;
-        await atomicWrite(join(await this.storage.open(), 'catalog.json'), JSON.stringify(next), active);
+        await atomicWrite(join(await this.storage.open(), this.cacheName(edition)), JSON.stringify(next), active);
         if (!active()) return;
         this.useCatalog(next);
+        this.activeEdition = edition;
         for (const [id, entry] of this.avatarPreviews) if (entry.until !== Infinity) this.avatarPreviews.delete(id);
         this.cachedAt = new Date().toISOString();
         this.error = '';
@@ -490,6 +554,7 @@ export class Workshop {
   }
   async activate(record, payload, previous) {
     if (record.type === 'plugin') await this.plugins.applyPackage(record, previous);
+    if (record.type === 'theme') await this.themes?.prepare(payload);
     if (dataTypes.has(record.type)) await this.data.apply(record, payload, previous);
   }
   async deactivate(record) {
@@ -559,6 +624,13 @@ export class Workshop {
             else await this.deactivate(record);
             throw error;
           }
+          if (record.type === 'theme') {
+            try { this.themes?.track(record.id, payload.theme); }
+            catch (error) {
+              await this.storage.commit(id, before ? { item: (({ dir, manifest, ...item }) => item)(before) } : broken ? { item: broken } : { removed: true });
+              throw error;
+            }
+          }
           this.track(record);
           this.tombstones.delete(id);
           this.cleanupPending.delete(id);
@@ -604,6 +676,10 @@ export class Workshop {
           if (record) await this.reactivate(record);
           throw error;
         }
+      }
+      if (record?.type === 'theme') {
+        try { this.themes?.track(id, null); }
+        catch (error) { await this.storage.commit(id, { item: listing }); throw error; }
       }
       if (record) this.untrack(record);
       this.inactive.delete(id);

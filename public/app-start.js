@@ -65,7 +65,8 @@ function connectEvents() {
     }, chatId: () => state.chat?.id, hasChat: id => state.chats.some(chat => chat.id === id), retry,
     confirmed: (chatId, submission) => globalThis.StarportWorkRequests?.accepted?.(chatId, submission),
     delivered: (chatId, data) => {
-      liveSync?.receive({ chatId, queue: data.queue, queueVersion: data.queueVersion, message: data.user });
+      liveSync?.receive({ chatId, queue: data.queue, queueVersion: data.queueVersion,
+        queuePaused: data.queuePaused, queuePauseReason: data.queuePauseReason, message: data.user });
       liveSync?.reconcile();
     }
   });
@@ -105,6 +106,7 @@ function connectEvents() {
     events.addEventListener('model-catalog', event => globalThis.StarportProviderCatalog?.changed(JSON.parse(event.data)));
     events.addEventListener('mobile-devices', event => globalThis.StarportMobileConnect?.changed(JSON.parse(event.data)));
     globalThis.StarportNotifications?.listen(events);
+    globalThis.StarportTheme?.listen(events);
     return events;
   }
   document.addEventListener('starport-world-coverage', () => {
@@ -242,6 +244,7 @@ function applyLanguage(language = i18n.language, { persist = true } = {}) {
     $('#toast').textContent = notice(t(lastToast.text, lastToast.values));
   }
   renderView();
+  resizePrompt();
   if ($('#settings-dialog').open && globalThis.StarportSettings?.tab === 'connections') renderConnections();
   globalThis.StarportUsage?.render();
   globalThis.StarportMemory?.translate();
@@ -282,10 +285,17 @@ wire('#composer', 'onsubmit', () => e => {
   e.preventDefault();
   sendInput().catch(error => toast(error.message));
 });
+function renderAboutVersion() {
+  const version = document.querySelector('meta[name="starport-version"]')?.content;
+  const label = $('#starport-about-version');
+  if (label && version) label.textContent = t('Starport {version} · 前端和对话数据独立运行。', { version });
+}
+window.addEventListener('starport-language-changed', renderAboutVersion);
+renderAboutVersion();
 wire('#provider-options', 'onsubmit', () => e => e.preventDefault());
 wire('#prompt', 'onkeydown', () => e => {
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.key === 'Process' ||
-      globalThis.StarportComposer?.isComposing?.() || globalThis.StarportMentionPicker?.keydown(e)) return;
+      globalThis.StarportComposer?.isComposing?.() || globalThis.StarportThemeCommand?.keydown(e) || globalThis.StarportMentionPicker?.keydown(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     const mobileTouch = innerWidth <= 650 && matchMedia('(pointer: coarse)').matches;
     const physicalEnter = ['Enter', 'NumpadEnter'].includes(e.code) &&
@@ -602,6 +612,10 @@ function showFirstLanguage(onClose) {
     applyLanguage(event.newValue);
     dialog.close();
   };
+  dialog.addEventListener('cancel', event => event.preventDefault());
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') event.preventDefault();
+  });
   dialog.querySelector('form').addEventListener('submit', event => {
     event.preventDefault();
     selectWorkbenchLanguage(event.submitter.value);
@@ -618,23 +632,27 @@ function showFirstLanguage(onClose) {
 function showFirstTheme() {
   const cards = document.querySelector('.theme-cards')?.cloneNode(true);
   if (!cards) return;
+  const errorNote = el('p', { role: 'alert', class: 'muted', hidden: true });
   const dialog = el('dialog', { class: 'sp-dialog first-theme-dialog', 'aria-labelledby': 'first-theme-title' }, [
     el('header', { class: 'dialog-heading' }, [el('h2', { id: 'first-theme-title', text: t('选择界面主题') })]),
-    el('div', { class: 'dialog-body' }, [cards])
+    el('div', { class: 'dialog-body' }, [cards, errorNote])
   ]);
   dialog.addEventListener('cancel', event => event.preventDefault());
   cards.addEventListener('click', async event => {
     const button = event.target.closest('[data-theme-choice]');
-    if (!button) return;
+    if (!button || button.disabled) return;
+    errorNote.hidden = true;
     for (const choice of cards.querySelectorAll('button')) choice.disabled = true;
     try {
+      if (!await globalThis.StarportTheme.set(button.dataset.themeChoice, { requireServer: true })) throw new Error('theme_save_failed');
       await api('/workbench/first-theme', 'POST');
-      globalThis.StarportTheme.set(button.dataset.themeChoice);
       dialog.close();
       dialog.remove();
-    } catch (error) {
+    } catch {
       for (const choice of cards.querySelectorAll('button')) choice.disabled = false;
-      toast(error.message);
+      errorNote.hidden = false;
+      errorNote.textContent = t('主题保存失败，请重试。');
+      button.focus();
     }
   });
   document.body.append(dialog);

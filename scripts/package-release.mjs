@@ -10,8 +10,8 @@ import { buildWindowsApp } from './build-windows-app.mjs';
 import { writeDependencyNotices } from './release/dependency-notices.mjs';
 import { isOptionalFile } from './workshop/official-plugins.mjs';
 import { isArtFile } from './workshop/official-art.mjs';
-import { stageFirstView } from './workshop/first-view.mjs';
-import { verifyCatalog, optionalIds } from '../src/workshop/format.mjs';
+import { releasePluginIds, stageFirstView } from './workshop/first-view.mjs';
+import { assertCatalogEngine, readSeed } from '../src/workshop/catalog-version.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const work = resolve(process.env.STARPORT_RELEASE_DIR || join(root, 'output', 'release'));
@@ -83,29 +83,35 @@ const copy = (from, to) => {
   cpSync(from, to, { recursive: true, dereference: true });
 };
 
+const keys = readJson(join(root, 'src/workshop/keys.json'));
+const seed = readSeed(root, version, keys);
+assertCatalogEngine(seed.document, version, releasePluginIds(seed.document, version));
+const themeFiles = ['public/theme-engine.js', 'public/theme-command.js', 'public/theme-studio.js', 'public/theme-studio.css', 'public/theme-wallpaper.js',
+  'src/themes/engine.mjs', 'src/themes/images.mjs', 'src/themes/pack.mjs', 'src/themes/store.mjs',
+  'src/themes/turn.mjs', 'src/themes/video.mjs', 'src/workshop/catalog-version.mjs', 'src/net-proxy.mjs',
+  'src/voice/archives.mjs', 'public/download-status.js'];
+
 function runtimeFiles(app) {
   const files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'public'], { cwd: root, encoding: 'utf8' })
     .split('\0').filter(Boolean);
-  const catalog = verifyCatalog(readJson(join(root, 'src/workshop/catalog.json')), readJson(join(root, 'src/workshop/keys.json')));
-  for (const id of optionalIds) {
-    if (!catalog.items.some(item => item.id === id && item.type === 'plugin' && item.source === 'official'))
-      throw Error('The signed Workshop directory is missing ' + id);
-  }
-  const bundled = files.filter(file => !isOptionalFile(file) && !isArtFile(file) &&
+  const bundled = [...new Set([...files, ...themeFiles, 'src/workshop/' + seed.name])].filter(file => !isOptionalFile(file) && !isArtFile(file) &&
     !(windows && file === 'src/workshop/legacy.json'));
   const core = new Set(['music', 'music-toolbar', 'world', 'prompt-snippets']);
   for (const file of bundled) {
     if (file.startsWith('src/plugins/') && !core.has(basename(file, '.mjs'))) throw Error('Unexpected plug-in in the core: ' + file);
   }
-  for (const required of ['src/workshop/catalog.json', 'src/workshop/keys.json', 'public/workshop.js',
+  for (const required of [...themeFiles, 'src/workshop/catalog.json', 'src/workshop/keys.json', 'public/workshop.js',
+    'public/voice-input.js', 'public/voice-input.css', 'public/voice-settings.js', 'public/voice-capture.js',
+    'public/voice-mix.js', 'public/voice-pcm.js', 'src/voice/service.mjs', 'src/voice/cloud.mjs', 'src/voice/text.mjs',
+    'public/prompt-enhance.js', 'public/prompt-enhance.css', 'src/prompt-enhance.mjs',
     'public/world/companion-portraits/gallery.json', 'public/world/assets/manifest.json',
     'public/world/CHARACTER-ART-LICENSE.md', ...[...core].map(id => 'src/plugins/' + id + '.mjs')]) {
-    if (!bundled.includes(required)) throw Error('Missing core file: ' + required);
+    if (!bundled.includes(required) || !existsSync(join(root, required))) throw Error('Missing core file: ' + required);
   }
   const includes = new Set([...bundled, 'src/install-layout.mjs', 'src/claude-sdk.mjs',
     ...windows ? [] : ['scripts/workshop-migrate.mjs'],
     ...scripts.map(file => 'scripts/' + file), 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/install.md', 'docs/zh-CN/install.md',
-    'docs/plugins.md', 'docs/zh-CN/plugins.md']);
+    'docs/plugins.md', 'docs/zh-CN/plugins.md', 'docs/voice-input.md', 'docs/zh-CN/voice-input.md']);
   for (const file of includes) {
     copy(join(root, file), join(app, file));
   }

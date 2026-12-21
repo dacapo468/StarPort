@@ -164,6 +164,25 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
       assert.equal(await first.evaluate(`!!${imageButton}`),false);
       assert.doesNotMatch(await first.evaluate(`${node(dialog)}.textContent`),/仅控件模式|正在检测/);
       await shot('custom-acp-vision');
+      // Pair without a desktop runtime. Only a local user can grant the tab
+      // and the code must disappear as soon as the extension claims it.
+      const action=text=>`[...${node(dialog)}.querySelectorAll('button')].find(b=>b.textContent.includes(${q(text)}))`;
+      await first.evaluate(`${action('连接 Edge / Chrome')}.click()`);
+      const field=node(dialog+' input[aria-label="本机配对码"]');
+      await first.wait(`${field}?.readOnly && ${field}.value.length>=36`);
+      assert.equal(await first.evaluate(`!!${action('清理驱动文件')}`),false);
+      const [port,code]=(await first.evaluate(`${field}.value`)).split('.');
+      assert.ok(/^\d{4,5}$/.test(port)&&/^[\w-]{32}$/.test(code));
+      const ext='a'.repeat(32);
+      const response=await fetch('http://127.0.0.1:'+port+'/pair',{method:'POST',headers:{
+        'Content-Type':'application/json',Origin:'chrome-extension://'+ext,'X-Background-Extension':ext,
+      },body:JSON.stringify({origin:'https://example.org',family:'Edge',code}),signal:AbortSignal.timeout(5000)});
+      assert.equal(response.status,200);
+      await response.json();
+      await first.wait(`!!${action('授权网页')} && !${field}`);
+      assert.equal(await first.evaluate('document.querySelector(".sp-computer-bar").dataset.computerAuthorization'),undefined);
+      await first.evaluate(`${action('断开网页')}.click()`);
+      await first.wait(`!!${action('连接 Edge / Chrome')} && !${action('授权网页')}`);
     }finally{
       await first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:false}).then(result=>StarportPluginSlots.receive(result.manifest))`);
       await arrive(first,defaultOrder);
@@ -308,6 +327,47 @@ test('the chat toolbar groups, persists and disables plugins across Edge windows
       }
     });
   }
+
+  await t.test('drawing surfaces require a fresh local check and matching target in the window selector',async()=>{
+    const box='#action-dialog .sp-computer-dialog',options=box+' .sp-computer-options';
+    const grant=box+' .sp-computer-policy:last-of-type input';
+    const choice=token=>`[...document.querySelectorAll(${q(options+' button')})].find(el=>el.textContent.endsWith(${q(token==='canvas'?'Local drawing':'Text only')}))`;
+    const plugin=enabled=>first.evaluate(`api('/plugins/computer-use','PATCH',{enabled:${enabled}}).then(result=>StarportPluginSlots.receive(result.manifest))`);
+    await first.evaluate(`(() => {
+      const original=globalThis.fetch;
+      globalThis.canvasChecks=[];
+      globalThis.fetch=async (path,options)=>{
+        if(path!=='/api/computer-use')return original(path,options);
+        const req=JSON.parse(options.body);
+        const status={version:1,supported:true,installed:true,driverVersion:'6.0.0',target:{supported:true,observation:'image'}};
+        if(req.action==='windows')status.windows=[
+          {application:'notepad',title:'Text only',selectionToken:'text'},
+          {application:'drawing',title:'Local drawing',selectionToken:'canvas',canvasOption:true}];
+        if(req.action==='authorize')canvasChecks.push([req.selectionToken,req.allowCanvas===true]);
+        return Response.json(status);
+      };
+      globalThis.restoreCanvasFetch=()=>{globalThis.fetch=original;};
+    })()`);
+    try{
+      await plugin(true);
+      for(const token of ['text','canvas','canvas']){
+        await click('#add-context');
+        await first.wait(visible('#add-computer-use'));
+        await click('#add-computer-use');
+        await first.wait(visible(grant)+' && '+node(box)+".textContent.includes('增强静态画布') && "+"!!"+choice(token));
+        assert.equal(await first.evaluate(node(grant)+'.checked'),false);
+        if(await first.evaluate('canvasChecks.length')!==1)await first.evaluate(node(grant)+'.click()');
+        await first.evaluate(choice(token)+'.click()');
+        await first.wait('!'+node('#action-dialog')+'.open');
+      }
+      assert.deepEqual(await first.evaluate('canvasChecks'),[['text',false],['canvas',false],['canvas',true]]);
+    }finally{
+      if(await first.evaluate(node('#action-dialog')+'.open'))await first.escape();
+      await first.evaluate('restoreCanvasFetch()');
+      await plugin(false);
+      await arrive(first,defaultOrder);
+    }
+  });
 
   await t.test('short press opens the timer and a drag moves the full plugin group without clicking', async () => {
     await click(button('focus-timer'));

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
-import { check, checkPath, packZip, sha256 } from '../../src/workshop/archive.mjs';
+import { check, checkPath, packZip, sha256, themeBounds } from '../../src/workshop/archive.mjs';
 import { canonical, makeManifest, verifyManifest } from '../../src/workshop/format.mjs';
 import { regularFile } from '../../src/workshop/storage.mjs';
 
@@ -19,7 +19,14 @@ export function packageBytes(definition, files) {
   const manifest = makeManifest(identity, files);
   verifyManifest(manifest, identity);
   const metadata = Buffer.from(canonical(manifest) + '\n');
+  if (manifest.type === 'theme') {
+    check(files.size < themeBounds.count &&
+      [...files.values()].every(content => content.length <= themeBounds.file) &&
+      [...files.values()].reduce((size, content) => size + content.length, metadata.length) <= themeBounds.expanded,
+    'Theme package exceeds its expanded size limit.');
+  }
   const bytes = packZip(new Map([['starport.json', metadata], ...files]));
+  if (manifest.type === 'theme') check(bytes.length <= themeBounds.zip, 'Theme package exceeds 24 MiB.');
   return { manifest, metadata, bytes, sha256: sha256(bytes), manifestSha256: sha256(metadata) };
 }
 

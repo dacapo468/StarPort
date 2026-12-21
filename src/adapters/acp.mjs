@@ -251,7 +251,8 @@ export function acpCatalog(state){
       ? effortChoices(Array.isArray(nativeThinking?.effortOptions)?nativeThinking.effortOptions:[],{defaultLevel:nativeThinking?.defaultEffort})
       : Array.isArray(levels)?effortChoices(levels,{defaultLevel:levels.find(level=>level.default)?.value||meta.reasoningEffort}):
       meta?.supportsReasoningEffort===false?effortChoices([]):id===current?thinking:null;
-    return {id,label:row.name||id,...capability?{effort:capability}:{}};
+    const inputModalities=Array.isArray(meta.inputModalities)?meta.inputModalities.filter(value=>value==='text'||value==='image'):null;
+    return {id,label:row.name||id,...capability?{effort:capability}:{},...inputModalities?{inputModalities}:{}};
   });
   return {source:'native',models,effort:models.find(model=>model.id===current)?.effort||thinking,permissionModes};
 }

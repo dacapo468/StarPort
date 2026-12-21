@@ -4,8 +4,8 @@ globalThis.StarportQueue=(()=>{
   const CATALOG_RETRY_MS=5000,MAX_EDIT_PRESS_MS=1500;
   const keyboardRoots=new WeakSet();
   const drafts=new Map(),busy=new Set(),requestedCatalogs=new Set(),catalogRetryAt=new Map();
-  let previous='', renderedRoot, renderedChat, runActions=[], composition, drag;
-  const moving=new Set();
+  let previous='', renderedRoot, renderedChat, headerActions, runActions=[], composition, drag;
+  const moving=new Set(),togglingPause=new Set();
   let collapsed=readCollapsed();
   function readCollapsed(){
     try{return globalThis.localStorage?.getItem(STORAGE_KEY)==='1';}
@@ -261,11 +261,17 @@ globalThis.StarportQueue=(()=>{
   }
   function updateRunActions(state,t,el){
     const run=state.run,running=queueRunning(state);
+    if(headerActions){
+      const {button,hint,paused,chatId}=headerActions;
+      button.disabled=togglingPause.has(chatId);
+      button.title=t(paused?(running?'恢复队列，当前任务完成后自动继续发送':'恢复队列并立即从第 1 条开始发送'):'暂停队列，当前任务完成后暂不自动发送');
+      if(hint)hint.hidden=!running;
+    }
     for(const entry of runActions){
       const {row,locked,perform,buttons}=entry;
-      const kind=canSteerRow(row,run)?'steer':running?'':'send';
+      const kind=canSteerRow(row,run)?'steer':'';
       const runId=kind==='steer'?run.id:undefined;
-      const label=kind?t(kind==='steer'?'引导':'发送'):'';
+      const label=kind?t('引导'):'';
       const disabled=locked||(kind==='steer'&&!run.inputReady);
       const title=kind==='steer'?t(run.provider==='claude'?'在执行间隙加入当前任务，不停止当前操作':'立即加入当前任务'):'';
       let node=entry.node,restoreFocus=false;
@@ -281,8 +287,7 @@ globalThis.StarportQueue=(()=>{
         entry.kind=kind;
         entry.runId=runId;
         node.onclick=kind?()=>{
-          if(kind==='steer'&&(state.run?.id!==runId||!state.run?.inputReady||!canSteerRow(row,state.run)))return;
-          if(kind==='send'&&queueRunning(state))return;
+          if(state.run?.id!==runId||!state.run?.inputReady||!canSteerRow(row,state.run))return;
           return perform(kind);
         }:null;
       }
@@ -441,8 +446,10 @@ globalThis.StarportQueue=(()=>{
   function render(root,options){
     if(!root)return;
     bindQueueKeys(root);
-    const {state,el,t,language,action,move,onError,describeTarget,targetChoices}=options;
+    const {state,el,t,language,action,move,togglePause,onError,describeTarget,targetChoices}=options;
     const rows=state.queue||[],chatId=state.chat?.id,version=state.queueVersion;
+    const paused=state.queuePaused??rows.some(row=>row.state==='held');
+    const reason=paused&&state.queuePauseReason?t(state.queuePauseReason):'';
     const sameChat=renderedRoot===root&&renderedChat===chatId;
     if(drag&&(!sameChat||drag.version!==version))drag.finish();
     if(sameChat&&composition?.input.isConnected&&rows.some(row=>row.id===composition.rowId)){
@@ -474,7 +481,7 @@ globalThis.StarportQueue=(()=>{
       }
       return [id,target,draft.revision,draft.uploading,draft.customModel,draft.attachments,catalogKey(catalogs.get(row.id))];
     });
-    const key=JSON.stringify([chatId,version,language,collapsed,rows,targets,rows.length?choices:null,rows.map(row=>busy.has(chatId+':'+row.id)),draftState]);
+    const key=JSON.stringify([chatId,version,language,collapsed,paused,reason,rows,targets,rows.length?choices:null,rows.map(row=>busy.has(chatId+':'+row.id)),draftState]);
     if(renderedRoot===root&&previous===key){
       // Streaming can change which rows can join a turn. Update those buttons in place.
       updateRunActions(state,t,el);
@@ -495,19 +502,56 @@ globalThis.StarportQueue=(()=>{
         if(item.querySelector?.('.queue-grip')===activeElement)gripFocus=item.dataset.queueId;
       }
     }
-    previous=key;renderedRoot=root;renderedChat=chatId;runActions=[];
-    root.hidden=!rows.length||!chatId;root.classList?.toggle('collapsed',collapsed&&!root.hidden);root.replaceChildren();if(root.hidden)return;
+    const pauseFocus=sameChat&&headerActions?.button===activeElement;
+    previous=key;renderedRoot=root;renderedChat=chatId;runActions=[];headerActions=null;
+    root.hidden=!rows.length||!chatId;
+    root.classList?.toggle('collapsed',collapsed&&!root.hidden);
+    root.classList?.toggle('paused',paused&&!root.hidden);
+    root.replaceChildren();if(root.hidden)return;
     const draw=()=>render(root,options);
     const toggleLabel=t(collapsed?'展开等待队列':'收起等待队列');
     const summary=collapsed?previewText(rows[0],t,targets[0]?.label):'';
     const titleChildren=[queueIcon('queue-chevron','m4 6 4 4 4-4'),el('span',{class:'queue-title',text:t('等待队列 · {count}',{count:rows.length})})].filter(Boolean);
+    const hint=!paused&&!collapsed?el('span',{class:'queue-auto-hint',text:t('当前任务完成后自动发送')}):null;
+    if(paused)titleChildren.push(el('span',{class:'queue-paused-badge',text:t('已暂停')}));
+    if(reason)titleChildren.push(el('span',{class:'queue-pause-reason',title:reason,text:reason}));
+    if(hint)titleChildren.push(hint);
     if(summary)titleChildren.push(el('span',{class:'queue-preview',text:summary}));
-    const toggle=el('button',{type:'button',class:'queue-toggle','aria-expanded':String(!collapsed),'aria-label':toggleLabel,title:toggleLabel},[
-      el('span',{class:'queue-toggle-main'},titleChildren),
-      el('span',{class:'queue-toggle-label',text:t(collapsed?'展开':'收起')})
+    const toggle=el('button',{type:'button',class:'queue-toggle','aria-expanded':String(!collapsed),
+      'aria-label':[toggleLabel,paused?t('已暂停'):'',reason].filter(Boolean).join(' · '),title:toggleLabel},[
+      el('span',{class:'queue-toggle-main'},titleChildren)
     ]);
-    toggle.onclick=()=>{saveCollapsed(!collapsed);draw();};
-    root.append(toggle);
+    toggle.onclick=()=>{
+      const focused=document.activeElement===toggle;
+      saveCollapsed(!collapsed);draw();
+      if(focused)root.querySelector?.('.queue-toggle')?.focus({preventScroll:true});
+    };
+    const fold=el('button',{type:'button',class:'queue-toggle-label',tabindex:'-1','aria-hidden':'true',text:t(collapsed?'展开':'收起')});
+    fold.onclick=toggle.onclick;
+    const pauseButton=el('button',{type:'button',class:'queue-action queue-pause-toggle'+(paused?' is-paused':''),text:t(paused?'继续发送':'暂停队列')});
+    pauseButton.addEventListener('pointerdown',event=>{
+      if(composition?.input)holdCompositionPress(composition.input,event);
+    });
+    pauseButton.onclick=async()=>{
+      if(!togglePause||state.chat?.id!==chatId||togglingPause.has(chatId))return;
+      const focused=document.activeElement===pauseButton;
+      togglingPause.add(chatId);
+      updateRunActions(state,t,el);
+      try{await togglePause(chatId,!paused);}
+      catch(error){onError(error);}
+      finally{
+        togglingPause.delete(chatId);
+        if(renderedChat===chatId){
+          draw();
+          if(focused&&(document.activeElement===document.body||document.activeElement===pauseButton))
+            headerActions?.button.focus({preventScroll:true});
+        }
+      }
+    };
+    headerActions={chatId,button:pauseButton,hint,paused};
+    root.append(el('div',{class:'queue-header'},[toggle,el('div',{class:'queue-header-actions'},[pauseButton,fold])]));
+    updateRunActions(state,t,el);
+    if(pauseFocus&&!pauseButton.disabled)pauseButton.focus({preventScroll:true});
     if(collapsed)return;
     const list=el('div',{class:'queue-items'});
     const movable=rows.map(row=>['queued','held'].includes(row.state)&&!busy.has(chatId+':'+row.id)&&!drafts.has(chatId+':'+row.id));
@@ -526,7 +570,9 @@ globalThis.StarportQueue=(()=>{
     for(let index=0;index<rows.length;index++){
       const row=rows[index],{label:targetLabel,seats,title}=targets[index];
       const id=chatId+':'+row.id,inFlight=!['queued','held','editing'].includes(row.state),locked=inFlight||busy.has(id),draft=drafts.get(id);
-      const item=el('div',{class:'queue-item','data-queue-id':row.id}),status=el('small',{class:'queue-status',text:row.state==='queued'?'':t(row.state==='held'?'等待你继续':row.state==='editing'?'正在修改，保存前不会发送':'正在发送…')});
+      const item=el('div',{class:'queue-item','data-queue-id':row.id});
+      const status=el('small',{class:'queue-status',
+        text:row.state==='editing'?t('正在修改，保存前不会发送'):inFlight?t('正在发送…'):''});
       const buttons=el('div',{class:'queue-actions',tabindex:'-1'});
       async function perform(type,payload){
         if(locked||busy.has(id))return;busy.add(id);draw();
@@ -679,7 +725,7 @@ globalThis.StarportQueue=(()=>{
         });
         runActions.push({node:button('',null),row,locked,perform,buttons});
         button('删除',()=>perform('delete')).classList.toggle('queue-delete',true);
-        if(row.state==='held'&&row.details?.seatSnapshotInvalid){
+        if(row.details?.seatSnapshotInvalid){
           const refresh=el('button',{type:'button',class:'queue-action queue-refresh-seats',
             text:t('改用当前席位'),disabled:locked});
           refresh.onclick=()=>perform('refresh-seats');

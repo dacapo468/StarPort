@@ -24,13 +24,16 @@ const migrated = [
   'public/files.css',
   'public/chat-transfer.css',
   'public/prompt-snippets.css',
+  'public/prompt-enhance.css',
   'public/chat-status.css',
   'public/collaboration.css',
   'public/mention-picker.css',
   'public/code-copy.css',
+  'public/theme-studio.css',
   'public/workflows.css',
   'public/mobile-responsive.css',
   'public/music-player.css',
+  'public/voice-input.css',
 ];
 const worldStyles = [
   'world.css', 'shell/stage-3a.css', 'shell/world-modals.css',

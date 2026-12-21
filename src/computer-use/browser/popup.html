@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>后台标签页</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <rect x="2.5" y="4" width="19" height="16" rx="3"/>
+      <path d="M3 9h18M8 9V4m6.5 12v-3m-1.5 1.5h3" stroke-linecap="round"/>
+    </svg>
+    <h1>后台标签页</h1><span id="status" role="status">正在检查</span>
+  </header>
+  <main>
+    <strong id="site"></strong>
+    <form id="pair" hidden>
+      <label for="code">本机配对码</label>
+      <input id="code" type="text" maxlength="38" spellcheck="false" autocomplete="off" required placeholder="粘贴电脑操作面板中的配对码">
+      <label class="option"><input id="background" type="checkbox">切到其他标签页后，仍允许操作此页</label>
+      <label class="option"><input id="sameOrigin" type="checkbox" aria-describedby="limit">允许本标签在同一站点内换页</label>
+      <label class="option"><input id="frames" type="checkbox">允许操作第一层同源内嵌页中的控件</label>
+      <label class="option" id="deeper" hidden><input id="nested" type="checkbox">也允许更深的同源内嵌页，最多四层</label>
+      <p id="limit">默认只连接当前页面，刷新或跳转即断开。</p>
+      <p>配对后请在电脑上授权。网页截图可能含跨站内嵌内容。浏览器会显示调试提示。</p>
+      <button id="connect" type="submit">连接当前页</button>
+    </form>
+    <section id="session" hidden>
+      <p id="timing"></p>
+      <p id="scope"></p>
+      <div id="vision" hidden>
+        <strong id="visionTitle">后台画面（可选）</strong>
+        <p id="visionHelp"></p>
+        <button id="share" type="button">开启此页的后台画面</button>
+      </div>
+      <button id="stop" type="button">断开连接</button>
+    </section>
+    <p id="hint" role="alert" hidden></p>
+  </main>
+</body>
+</html>

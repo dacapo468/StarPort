@@ -1,11 +1,11 @@
-﻿#mention-picker {
+﻿:is(#mention-picker, .mention-picker, .composer-completion) {
   position: absolute;
   z-index: 16;
   inset-inline-start: 0;
   bottom: calc(100% + 5px);
   width: min(300px, 100%);
   box-sizing: border-box;
-  max-height: min(264px, 34dvh);
+  max-height: min(264px, 34dvh, var(--mention-available-height, 100dvh));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -15,7 +15,8 @@
   color: var(--ink);
   box-shadow: 0 5px 24px color-mix(in srgb, var(--surface-shadow) 26.67%, transparent);
 }
-#mention-picker [role=option] {
+:is(#mention-picker, .mention-picker).opens-below { bottom: auto; top: calc(100% + 5px); }
+:is(#mention-picker, .mention-picker, .composer-completion) [role=option] {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -24,7 +25,8 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-#mention-picker [aria-selected=true], #mention-picker [role=option]:hover { background: var(--surface-selected); }
-#mention-picker .room-avatar { flex: 0 0 24px; width: 24px; height: 24px; }
-#mention-picker .mention-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#mention-picker small { flex: none; margin-inline-start: auto; color: var(--muted); }
+:is(#mention-picker, .mention-picker, .composer-completion) :is([aria-selected=true], [role=option]:hover) { background: var(--surface-selected); }
+:is(#mention-picker, .mention-picker) .room-avatar { flex: 0 0 24px; width: 24px; height: 24px; }
+:is(#mention-picker, .mention-picker) .mention-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#mention-picker, .mention-picker, .composer-completion) small { margin-inline-start: auto; color: var(--muted); }
+:is(#mention-picker, .mention-picker) small { flex: none; }

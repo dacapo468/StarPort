@@ -41,7 +41,8 @@ test('official plugins mount and unmount routes, polls and assets while mobile r
   }
   const initial = await catalog();
   const flags = id => initial.plugins.filter(p => p.id === id).map(p => [p.defaultEnabled, p.enabled, p.active]);
-  assert.deepEqual(initial.plugins.map(p => p.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'music']);
+  assert.deepEqual(initial.plugins.map(p => p.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'music', 'voice-input']);
+  assert.deepEqual(flags('voice-input'), [[true, true, true]]);
   assert.deepEqual(flags('computer-use'), [[false, false, false]]);
   assert.equal((await call('/api/computer-use','POST',{action:'state'})).status,404);
   assert.equal((await toggle('computer-use',true)).status,200);

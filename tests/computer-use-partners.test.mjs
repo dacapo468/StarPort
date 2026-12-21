@@ -110,7 +110,7 @@ test('batch two descriptors keep work modes, approval policy and login status se
     assert.equal(computerApproval('copilot',options,copilot),computerToolPolicy==='off'?'ask':'auto');
   }
   assert.match(computerSupport({provider:'copilot',capability:copilot,version:'1.0.121',options:{permissionMode:uri+'plan'}}).reason,/权限模式/);
-  assert.deepEqual(copilot.acp.serverToolArgs('fixture'),['--available-tools','fixture-computer_inspect','fixture-computer_click','fixture-computer_write_text','fixture-computer_scroll','fixture-computer_drag']);
+  assert.deepEqual(copilot.acp.serverToolArgs('fixture'),['--available-tools','fixture-computer_inspect','fixture-computer_click','fixture-computer_write_text','fixture-computer_scroll','fixture-computer_drag','fixture-computer_press_key']);
   assert.match(computerSupport({provider:'kimi',version:'0.34.0'}).reason,/子代理能调用电脑工具/);
   assert.match(computerSupport({provider:'kimi',version:'0.34.0',options:{permissionMode:'default'}}).reason,/子代理能调用电脑工具/);
   assert.match(computerCapability('kimi').acp.toolAddress('fixture'),/select_tools.*fixture/);
@@ -134,17 +134,18 @@ test('batch two descriptors keep work modes, approval policy and login status se
   assert.equal(computerSupport({provider:'grok',version:'1.0.92',options:{permissionMode:'auto'}}).supported,false);
 });
 
-test('Maa gestures use only the active MCP identity and controls-only profiles omit drag',()=>{
+test('Maa gestures use only the active MCP identity and controls-only profiles limit drag to non-pixel targets',()=>{
   for(const id of ['antigravity','codebuddy','qwen','qoder','qodercn','kimi','copilot','grok','opencode','mcode']){
     const profile=computerCapability(id).acp;
     for(const mode of ['image','controls']){
       const line=profile.toolAddress('fixture',mode);
       assert.ok(line.includes('computer_scroll'),id);
-      assert.equal(line.includes('computer_drag'),mode==='image',id);
+      assert.ok(line.includes('computer_drag'),id);
+      if(mode==='controls')assert.match(line,/不接受坐标拖动/,id);
     }
   }
   const server='starport_redacted_0123456789abcdef';
-  for(const name of ['computer_scroll','computer_drag']){
+  for(const name of ['computer_scroll','computer_drag','computer_press_key']){
     const tool='mcp__'+server+'__'+name;
     const rawInput={snapshot:'secret',x:3,y:4};
     for(const [provider,event] of [

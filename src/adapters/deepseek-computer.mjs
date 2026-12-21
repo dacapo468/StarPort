@@ -76,8 +76,8 @@ export async function armDeepseekComputer(rpc,{sessionId,resumed,options,authori
   const prefix=turnMcp.name+'__';
   const bridge=await connectDeepseekComputer(rpc,{provider,model,sessionId,expected,lazy,prefix,tools:turnMcp.tools},turnMcp,emit);
   return {...bridge,instructions:'本轮仅使用前缀为 '+prefix+' 的电脑工具。先调用 '+prefix+'computer_inspect。'+
-    '点击控件时只传 {"token":"控件 token"}，不填 snapshot、x、y。写入时只传 token 和 text。滚动控件用 computer_scroll，传 token 和 steps。'+
-    (expected.observation==='image'?'拖动用 computer_drag，传 snapshot、x、y、toX、toY。':'')+'旧名称和旧 token 已失效。\n\n'};
+    '点击控件时只传 {"token":"控件 token"}，不填 snapshot、x、y。填写空白字段用 token 和 text。追加或替换须有 editModes，并提供 mode 和 expected 原文。滚动控件用 computer_scroll，传 token 和 steps。按键用 computer_press_key，传 token 和该控件列出的 key。'+
+    (expected.observation==='image'?'拖动用 computer_drag，传 snapshot、x、y、toX、toY。':'仅控件模式。带 range 的滑块可用 computer_drag 和 token、value 调节。Excel 可按观察说明用单元格地址选区。')+'旧名称和旧 token 已失效。\n\n'};
 }
 
 export const missingDeepseekMethod=(error,method)=>error.rpcCode===-32601||

@@ -255,7 +255,10 @@ globalThis.StarportLive=(()=>{
       if(JSON.stringify(provider.verification)!==JSON.stringify(incoming)){provider.verification=incoming;providersChanged=true;}
     }
     if(data.chatId===state.chat?.id&&Array.isArray(data.queue)&&Number.isSafeInteger(data.queueVersion)&&data.queueVersion>=(state.queueVersion??-1)){
-      currentChanged=JSON.stringify(state.queue)!==JSON.stringify(data.queue);state.queue=data.queue;state.queueVersion=data.queueVersion;
+      const queuePaused=data.queuePaused??data.queue.some(row=>row.state==='held');
+      const queuePauseReason=queuePaused?data.queuePauseReason??null:null;
+      currentChanged=JSON.stringify(state.queue)!==JSON.stringify(data.queue)||state.queuePaused!==queuePaused||state.queuePauseReason!==queuePauseReason;
+      Object.assign(state,{queue:data.queue,queueVersion:data.queueVersion,queuePaused,queuePauseReason});
     }
     let patched=false,resync=false,windowResync=false;
     for(const message of [...data.inputs||[],...data.followed||[]]){
@@ -493,6 +496,7 @@ globalThis.StarportLive=(()=>{
         try{
           const packet=JSON.parse(event.data);
           globalThis.StarportWorkshop?.receive(packet);
+          if(packet.id==='voice-input'&&['install','update','remove'].includes(packet.action))globalThis.StarportVoiceSettings?.pluginChanged?.();
           void Promise.resolve(globalThis.StarportAgentsRoom?.refreshWorkshopArt?.(packet)).catch(onError);
           if(packet.item?.type==='player')void globalThis.StarportWorldPlayerSkins?.reloadWorkshopPlayerSkins?.();
         }catch(error){onError(error);}

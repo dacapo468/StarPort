@@ -2,10 +2,10 @@ import { createPublicKey, verify } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 import { validateWorkshopListingPrivacy } from './privacy.mjs';
-import { bounds, check, checkPath, failure, sha256, unpackZip } from './archive.mjs';
+import { bounds, themeBounds, check, checkPath, failure, sha256, unpackZip } from './archive.mjs';
 
-const types = new Set(['plugin', 'workflow', 'companion', 'player', 'portrait', 'world']);
-export const optionalIds = new Set(['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex']);
+const types = new Set(['plugin', 'workflow', 'companion', 'player', 'portrait', 'world', 'theme']);
+export const optionalIds = new Set(['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
 const core = new Set(['world', 'music', 'music-library', 'music-toolbar', 'prompt-snippets', 'constructor', 'prototype']);
 const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -54,6 +54,8 @@ export function verifyIdentity(item) {
     item.capabilities.every(cap => label(cap, 64)) && record(item.dependencies) &&
     Object.keys(item.dependencies).length <= 24 && Object.entries(item.dependencies).every(([id, range]) =>
       isId(id) && id !== item.id && label(range, 120) && semver.validRange(range)), '工坊包的依赖或能力声明无效');
+  if (item.type === 'theme') check(item.entry === 'theme.json' && !item.capabilities.length &&
+    !Object.keys(item.dependencies).length && item.target === undefined && !semver.intersects(item.engine, '<0.5.0'), '主题包须使用 0.5.0 或更新版本，且不能声明权限、依赖或目标');
   if (item.type === 'plugin') check(item.entry.endsWith('.mjs'), '代码插件的入口必须是 .mjs');
   if (item.type === 'portrait') {
     check(only(item.target, ['companion', 'file', 'default']) &&
@@ -77,7 +79,7 @@ export function validateListing(item, { pendingReview = false } = {}) {
     discussion.test(item.discussion), '工坊包的来源或说明无效');
   check(githubAsset.test(item.url) && item.url.endsWith('.zip') && item.url === new URL(item.url).href &&
     hash(item.sha256) && hash(item.manifestSha256) && Number.isSafeInteger(item.bytes) &&
-    item.bytes > 0 && item.bytes <= bounds.zip, '工坊包下载地址、大小或哈希无效');
+    item.bytes > 0 && item.bytes <= (item.type === 'theme' ? themeBounds.zip : bounds.zip), '工坊包下载地址、大小或哈希无效');
   if (item.preview !== undefined) {
     check(only(item.preview, ['url', 'sha256', 'bytes']) && githubAsset.test(item.preview.url) &&
       item.preview.url.endsWith('.webp') && new URL(item.preview.url).href === item.preview.url &&
@@ -135,7 +137,9 @@ export function verifyManifest(manifest, item) {
   for (const path of paths) {
     checkPath(path);
     check(!/^(?:starport\.json|receipt\.json)$/i.test(path) && hash(manifest.files[path]), '工坊文件清单无效');
-    if (manifest.type !== 'plugin') {
+    if (manifest.type === 'theme') {
+      check(path === 'theme.json' || /\.(?:png|webp|mp4|webm|md|txt)$/.test(path), '主题包包含不支持的文件');
+    } else if (manifest.type !== 'plugin') {
       check(/\.(?:png|webp|jpe?g|json|md|txt|ogg|mp3|wav)$/i.test(path), '数据包不允许包含可执行代码');
       if (manifest.type === 'world') {
         check(/^public\/world\//.test(path) || /\.(?:md|txt)$/.test(path), '小星球资源路径无效');
@@ -151,7 +155,7 @@ export function verifyManifest(manifest, item) {
 }
 export async function openPackage(bytes, item, limits) {
   check(bytes.length === item.bytes && sha256(bytes) === item.sha256, '工坊包 SHA-256 校验失败', 422);
-  const files = await unpackZip(bytes, limits), metadata = files.get('starport.json');
+  const files = await unpackZip(bytes, item.type === 'theme' ? themeBounds : limits), metadata = files.get('starport.json');
   check(sha256(metadata) === item.manifestSha256, '工坊清单 SHA-256 校验失败', 422);
   const manifest = verifyManifest(parseJson(metadata, bounds.manifest), item);
   files.delete('starport.json');

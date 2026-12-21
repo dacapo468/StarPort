@@ -3,11 +3,21 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import semver from 'semver';
 import { check, sha256 } from '../../src/workshop/archive.mjs';
-import { openPackage, optionalIds, parseJson, verifyCatalog } from '../../src/workshop/format.mjs';
+import { openPackage, optionalIds, parseJson } from '../../src/workshop/format.mjs';
+import { readSeed } from '../../src/workshop/catalog-version.mjs';
 import { WorkshopSources } from '../../src/workshop/sources.mjs';
 import { readBuiltinPortraitCatalog } from '../../src/portrait-gallery.mjs';
 import { worldAssetPack } from '../../public/world/art-packages.js';
+
+// The name is reserved even in earlier signed directories that predate dictation.
+// Continue to require every original plugin and verify voice whenever it is listed.
+export function releasePluginIds(catalog, version) {
+  const ids = new Set(optionalIds);
+  if ((!version || semver.lt(version, '0.5.0')) && !catalog.items.some(item => item.id === 'voice-input')) ids.delete('voice-input');
+  return ids;
+}
 
 export async function stageFirstView(app, sources = new WorkshopSources({
   localDir: process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES,
@@ -17,13 +27,13 @@ export async function stageFirstView(app, sources = new WorkshopSources({
   const release = parseJson(await readFile(releasePath));
   check(release.app === 'StarPort' && release.workshop === 1, 'Expected a staged StarPort application.');
   const keys = parseJson(await readFile(join(app, 'src/workshop/keys.json')));
-  const seed = verifyCatalog(parseJson(await readFile(join(app, 'src/workshop/catalog.json'))), keys);
+  const seed = readSeed(app, release.version, keys).document;
   const art = parseJson(await readFile(join(app, 'public/world/assets/manifest.json')));
   const gallery = readBuiltinPortraitCatalog(join(app, 'public/world/companion-portraits'), { includeMissing: true });
   const expected = new Map([...gallery].flatMap(([companion, group]) =>
     group.items.map(it => [it.packageId, { companion, entry: 'public' + it.src, featured: it.id === group.recommended }])));
   const groups = new Set(art.assets.map(entry => worldAssetPack(entry.id)));
-  const plugins = new Set(optionalIds);
+  const plugins = releasePluginIds(seed, release.version);
   const written = new Set();
   let total = 0;
   await mkdir(dir);

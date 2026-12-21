@@ -334,6 +334,10 @@ export function createWorldSound({ Audio = globalThis.AudioContext ?? globalThis
   const loading = new Map();
   const failed = new Map();
   const lifecycle = new AbortController();
+  function syncDictationGain() {
+    if (context && master && !disposed) target(master.gain, globalThis.StarportVoiceMix?.gain ?? 1, context.currentTime, .012);
+  }
+  globalThis.addEventListener?.('starport-dictation-gain', syncDictationGain, { signal: lifecycle.signal });
 
   function valueAt(param, value, at) {
     if (!param) return;
@@ -397,6 +401,7 @@ export function createWorldSound({ Audio = globalThis.AudioContext ?? globalThis
       if (!context) {
         context = new Audio();
         master = context.createGain();
+        master.gain.value = globalThis.StarportVoiceMix?.gain ?? 1;
         limiter = createSafetyLimiter(context);
         master.connect(limiter ?? context.destination);
         sfxBus = context.createGain();

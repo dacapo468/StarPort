@@ -69,9 +69,22 @@ jobs:
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
-          npm run package -- --platform "$PLATFORM" --version "$version-drill.1"
           npm run package -- --platform "$PLATFORM"
-          sh scripts/release/unix-drill.sh "$PLATFORM" "$version-drill.1" "$version"
+          # Exercise the actual 0.4 → 0.5 Workshop migration. A synthetic
+          # prerelease would select the wrong catalog and has no signed seed.
+          prior=0.4.0
+          case "$PLATFORM" in
+            linux-x64) ext=tar.gz; sha=f557cb811104d7f99e619a526d51d3ac8213c189fbdb0998870dbcffc2289f86 ;;
+            darwin-x64) ext=zip; sha=266b7bdd741efbe7b25d1137af87f6638e4075dd6860064bc2d72403de3a6387 ;;
+            darwin-arm64) ext=zip; sha=74bae60c0104273d58ac98941caf6295c4931aa4199c39a8da6ed7634bf960af ;;
+            *) exit 1 ;;
+          esac
+          file="StarPort-$prior-$PLATFORM.$ext"
+          path="output/release/dist/$file"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://github.com/dacapo468/StarPort/releases/download/v$prior/$file" -o "$path"
+          printf '%s  %s\n' "$sha" "$path" | shasum -a 256 -c -
+          sh scripts/release/unix-drill.sh "$PLATFORM" "$prior" "$version"
       - name: Cross-build and check Apple silicon bundle on Intel
         if: inputs.cross_arm && matrix.platform == 'darwin-arm64'
         shell: bash

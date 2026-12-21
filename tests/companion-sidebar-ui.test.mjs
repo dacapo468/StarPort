@@ -33,7 +33,7 @@ test('sidebar work clocks format the selected conversation’s partner status', 
   const runs = [];
   W.runningForChat = chatId => { assert.equal(chatId, state.chat.id); return runs; };
   W.companionWork = (_id, work) => { assert.equal(work, runs); return { started: from }; };
-  const render = (c, outsideRoom) => room.sidebarCompanionRow(c, { activeId: c.id, mentionedIds: new Set(), outsideRoom });
+  const render = (c, outsideRoom) => room.sidebarCompanionRow(c, { gear: {} }, { activeId: c.id, mentionedIds: new Set(), outsideRoom });
   const longName = { ...claude, name: 'A companion with a long name' };
   const inside = render(longName, false);
   const outside = render(gemini, true);
@@ -153,7 +153,7 @@ function sidebarFixture(companions = [claude, gemini, codex]) {
   };
   const context = {
     workbenchRosterPath: id => !id || id === 'default' ? '/workbench/roster' : '/workbench/projects/' + encodeURIComponent(id),
-    state, StarportWorkflows: W,
+    state, StarportWorkflows: W, viewRevision: 0, draftKey: () => state.chat?.id || 'new',
     StarportUI: { el, icon: () => null, avatar: () => el('span'), effortName: value => value,
       iconButton: (_icon, title, onclick, className) => el('button', { title, onclick, class: className }),
       confirmDialog: confirm => { events.push(['confirm', confirm]); }, requireGearSupport() {}, verifyGearList() {},
@@ -175,7 +175,8 @@ function sidebarFixture(companions = [claude, gemini, codex]) {
     document: { readyState: 'loading', addEventListener() {},
       getElementById: id => id === 'companion-gears' ? gears : id === 'companion-sidebar-bond' ? bondPanel : null },
     window: { innerWidth: 1280, innerHeight: 700, addEventListener() {} },
-    localStorage: { getItem: () => null, setItem() {} }, opts: () => ({}), AbortController, queueMicrotask, renderFeatures() {},
+    localStorage: { getItem: () => null, setItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, opts: () => ({}), AbortController, queueMicrotask, renderFeatures() {},
     toast: message => notices.push(message),
     provider: id => id === provider.id ? provider : undefined,
     currentId: () => state.queueTarget?.provider || state.chat?.provider || state.selected,

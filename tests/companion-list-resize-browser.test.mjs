@@ -232,8 +232,9 @@ test('gear menus share actions, preserve project history and allow first and las
   await click('#composer-provider');
   await wait(exists(person(owner)));
   await evaluate('document.querySelector('+JSON.stringify(person(owner)+' .gear-person-pick')+').focus()');
+  const ordered = await evaluate('[...document.querySelectorAll(".gear-person")].map(row => row.dataset.companionId)');
   await key('ArrowDown');
-  assert.equal(await evaluate('document.activeElement.closest(".gear-person")?.dataset.companionId'), empty);
+  assert.equal(await evaluate('document.activeElement.closest(".gear-person")?.dataset.companionId'), ordered[ordered.indexOf(owner) + 1]);
   await key('ArrowUp');
   assert.equal(await evaluate('document.activeElement.closest(".gear-person")?.dataset.companionId'), owner);
   assert.match(await evaluate('document.querySelector('+JSON.stringify(person(owner))+').textContent'), /Second/);
@@ -253,22 +254,9 @@ test('gear menus share actions, preserve project history and allow first and las
   await shot('gears-composer');
   await polishScreenshot(call,'09-composer-provider-menu-right');
   await key('Escape');
-  await evaluate('document.querySelector('+JSON.stringify(person(empty)+' .gear-person-pick')+').focus()');
-  await key('ArrowRight');
-  await wait(exists(menu+' .gear-add'));
-  await key('ArrowLeft');
-  await wait('!('+exists(menu)+')');
   await click(person(empty)+' .gear-person-pick');
-  await wait(exists(menu+' .gear-add'));
-  assert.ok(await evaluate('document.activeElement.matches(".gear-actions-menu .gear-add")'));
+  await wait('!('+exists(left)+')');
   assert.match(await evaluate('$("#composer-provider").textContent'), /Second/);
-  await key('ArrowLeft');
-  await wait('!('+exists(menu)+')');
-  await click(person(empty)+' .gear-person-expand');
-  await wait(exists(menu+' .gear-add'));
-  assert.ok(await evaluate(exists(left)));
-  assert.equal(await evaluate('document.querySelectorAll(".gear-actions-menu .gear-pick").length'), 0);
-  await click(menu+' .gear-add');
   await wait(exists(name));
   await rename('首档');
   const modelSelect = dialog+' select[aria-label="模型"]';
@@ -362,10 +350,15 @@ test('gear menus share actions, preserve project history and allow first and las
     await call('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
   };
   await tap(person(empty)+' .gear-person-pick');
-  await wait(exists(menu+' .gear-add'));
-  assert.ok(await evaluate(exists(left)));
-  await key('ArrowLeft');
-  await tap(person(owner)+' .gear-person-expand');
+  await wait(exists(dialog));
+  await clickText('取消');
+  await wait('!('+exists(dialog)+')');
+  await click('#composer-provider');
+  const expandOwner = person(owner)+' .gear-person-expand';
+  await evaluate('document.querySelector('+JSON.stringify(expandOwner)+').scrollIntoView({block:"nearest"})');
+  const center = await point(expandOwner);
+  assert.equal(await evaluate('document.elementFromPoint('+center.x+','+center.y+')?.closest(".gear-person")?.dataset.companionId'), owner);
+  await tap(expandOwner);
   await wait(exists(menu+' .gear-pick'));
   assert.ok(await evaluate('(() => {const r=$(".gear-actions-menu").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})()'));
   await key('ArrowDown');
@@ -1522,7 +1515,7 @@ test('workspace menu, toolbar and queue editor across all themes', {skip:!exists
   }
   await viewport(1440,850);await frame();
   assert.equal(await evaluate("!!$('#permissions-trigger')"),false);
-  assert.equal(await evaluate("$('#prompt').placeholder===t('写下你想继续的事…')"),true);
+  assert.equal(await evaluate("$('#prompt').placeholder===t(state.messages.length?'写下你想继续的事…':'想让伙伴帮你做什么？')"),true);
   if(await evaluate("$('.queue-toggle').getAttribute('aria-expanded')==='false'"))await click('.queue-toggle');
   const action=async label=>evaluate(`[...document.querySelectorAll('.queue-action')].find(b=>b.textContent===t(${JSON.stringify(label)})).click()`);
   await action('修改');await wait("!!$('.queue-editor')");
@@ -1566,6 +1559,8 @@ test('workspace menu, toolbar and queue editor across all themes', {skip:!exists
   assert.equal(hub.store.queue.get(chat.id,row.id).details.attachments,undefined);
   const stream=await evaluate(`(()=>{
     applyLanguage('zh');
+    // Exercise the active queue after the preceding edit paused delivery.
+    state.queuePaused=false;
     const started=new Date().toISOString(),runId='preview-run';
     const msg={id:'preview-reply',role:'assistant',status:'running',content:'',created:started,provider:'codex',
       details:{runId,activity:[],replyAuthor:{name:'Pilot',gearName:'First'},memory:{browsed:['index']}}};
@@ -1583,7 +1578,7 @@ test('workspace menu, toolbar and queue editor across all themes', {skip:!exists
     state.run=null;renderRun();return {first,normal,zero,title,receipt,zh,en,special,idle:$('#prompt').placeholder};
   })()`);
   assert.deepEqual(stream,{first:true,normal:true,zero:true,title:'First · full-model',receipt:false,
-    zh:'加入队列，可引导当前任务…',en:'Queue a message or steer this task…',special:true,idle:await evaluate("t('写下你想继续的事…')")});
+    zh:'加入队列，可引导当前任务…',en:'Queue a message or steer this task…',special:true,idle:await evaluate("t(state.messages.length?'写下你想继续的事…':'想让伙伴帮你做什么？')")});
   assert.deepEqual(errors,[]);
 });
 test('international mailboxes stay out of completion, routing, and stored recipients', {
@@ -1858,5 +1853,7 @@ test('segmented toolbar and composer geometry across themes', {skip:!existsSync(
   await viewport(800,760);await boundaries(true,false);
   await click('#sidebar-toggle');await boundaries(false,true);
   await viewport(390,844,true);await frame();
-  assert.ok(await evaluate("$('#mobile-planet-row').contains($('#theme-cover-button')) && $('#prompt').offsetHeight===32"));
+  await until(() => evaluate("$('#mobile-planet-row').contains($('#theme-cover-button')) && $('#prompt').offsetHeight===56"), 'English placeholder wraps after the mobile layout transition');
+  await evaluate('applyLanguage("zh")');
+  await until(() => evaluate("$('#prompt').offsetHeight===32"), 'Chinese placeholder returns to a single line');
 });

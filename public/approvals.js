@@ -30,8 +30,13 @@
       if(params.compatibility==='host')card.append(el('p',{text:t('自定义 ACP · 仅批准这一步')}));
       if(params.compatibility==='compatible')card.append(el('p',{text:t('兼容模式')}));
       if(params.summary?.characters!=null)card.append(el('p',{text:t('写入字符数：{count}',{count:params.summary.characters})}));
+      if(request.method==='computer/gateway'&&params.summary?.key)card.append(el('p',{text:params.summary.key}));
+      if(request.method==='computer/gateway'&&params.summary?.value!=null)
+        card.append(el('p',{text:t('目标值 {value}',params.summary)}));
       if(params.summary?.steps!=null){
-        card.append(el('p',{text:t(params.summary.steps>0?'向上滚动 {count} 格':'向下滚动 {count} 格',{count:Math.abs(params.summary.steps)})}));
+        const right=params.summary.steps>0;
+        const label=params.summary.axis==='x'?(right?'向右滚动 {count} 格':'向左滚动 {count} 格'):(right?'向上滚动 {count} 格':'向下滚动 {count} 格');
+        card.append(el('p',{text:t(label,{count:Math.abs(params.summary.steps)})}));
         if(params.summary.x!=null)card.append(el('p',{text:t('滚动位置 ({x}, {y})',params.summary)}));
       }else if(params.summary?.toX!=null&&params.summary?.toY!=null)
         card.append(el('p',{text:t('从 ({x}, {y}) 拖到 ({toX}, {toY})，用时 {durationMs} 毫秒',params.summary)}));

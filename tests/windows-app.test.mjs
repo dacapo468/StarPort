@@ -28,7 +28,7 @@ function buildTestWindowsApp(kind = 'standard') {
   return testBuilds[kind] ??= (async () => {
     const dir = await mkdtemp(join(tmpdir(), 'starport-windows-test-build-'));
     testBuildDirs.push(dir);
-    for (const file of ['scripts/windows/StarPort.cs', 'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'scripts/windows/chrome.js',
+    for (const file of ['scripts/windows/StarPort.cs', 'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'scripts/windows/VoiceInput.cs', 'scripts/windows/chrome.js',
       'public/assets/starport-desktop-azure.ico', 'public/i18n.js']) {
       const copy = join(dir, file);
       await mkdir(dirname(copy), { recursive: true });

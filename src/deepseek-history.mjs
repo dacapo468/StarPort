@@ -80,9 +80,11 @@ export function convertDeepseekEvents(events,fallback=new Date().toISOString()){
     const tool=computerToolIdentity({name,args});
     if(!tool)continue;
     if(callId)state.privateTools.set(callId,{name:tool.name,server:tool.server});
-    const text=tool.input?.text;
-    if(tool.name==='computer_write_text'&&typeof text==='string'&&text){
-      writes.add(text);writes.add(text.replace(/\r\n?/g,'\n'));
+    if(tool.name==='computer_write_text'){
+      for(const text of [tool.input?.text,tool.input?.expected]){
+        if(typeof text!=='string'||!text)continue;
+        writes.add(text);writes.add(text.replace(/\r\n?/g,'\n'));
+      }
     }
   }
   const clean=value=>{

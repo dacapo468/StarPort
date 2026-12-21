@@ -8,7 +8,8 @@ import { isAbsolute, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildContext, writeHistoryArchive, historyArchivePath, estimateTokens } from './storage.mjs';
 import { validateOptions, providerDefinition } from './providers.mjs';
-import { requireSelectedModel } from './run-model.mjs';
+import { assertDirectTarget, requireSelectedModel } from './run-model.mjs';
+import { parseMentions } from './workflows/planning.mjs';
 import { ProviderPreferences, intersectCompanionPermissions } from './provider-preferences.mjs';
 import { runCodex } from './adapters/codex.mjs';
 import { runCli } from './adapters/cli.mjs';
@@ -34,6 +35,7 @@ import { contextBinding, emptyContext, sessionFingerprint, legacySessionFingerpr
 import { validateInput, validateReply } from './interactions.mjs';
 import { contextToolHost,contextCommandBridge,usesContextBridge,contextToolInstructions,callInstructions,HISTORY_READ_TOOLS,MEMORY_READ_TOOLS,MEMORY_PROPOSE_TOOLS,CALL_TOOLS,COLLABORATION_TOOLS,KNOWLEDGE_TOOLS } from './context-tools.mjs';
 import { insideFolder } from './knowledge.mjs';
+import { describeTheme, requireThemeReference, themeRequest, themeText, finishTheme } from './themes/turn.mjs';
 import { PromptParts } from './prompt-parts.mjs';
 import { isMemoryEvidence, MODEL_MEMORY_BOUNDARY, stripMemoryProposals } from './memory.mjs';
 
@@ -392,19 +394,38 @@ export class Runner {
     const text=data.text.trim()?data.text:ids.length?'请查看这些附件。':'';
     if(!text)throw Object.assign(new Error('请输入消息'),{status:400});
     const prior=rows.slice(0,end), ref=target.details?.runRef?.messageId;
+    const edit={chatId,messageId,prior,runRef:prior.some(row=>row.id===ref)?ref:null};
+    const dispatched=Object.hasOwn(data,'dispatch');
+    const routed=Object.hasOwn(data,'collab')||Object.hasOwn(data,'workflow');
+    if(dispatched&&(routed||!data.dispatch||Object.getPrototypeOf(data.dispatch)!==Object.prototype||!this.workflows))
+      throw Object.assign(new Error('点名发送参数无效'),{status:400});
+    const companionTarget={companionId:data.companionId,gearId:data.gearId};
+    const isolated=dispatched?data.dispatch.isolated===true:
+      Object.hasOwn(data,'isolated')?data.isolated===true:target.details?.dispatch?.isolated===true;
+    let dispatch=dispatched;
+    if(!dispatched&&!routed&&this.workflows){
+      const current=this.replyCompanion(chat,companionTarget);
+      const mentions=parseMentions(text,this.workflows.chatCompanions(chat),{main:true,current});
+      dispatch=mentions.length>0&&(isolated||mentions.some(({companion})=>!companion.main));
+    }
     let result;
-    if(Object.hasOwn(data,'collab')||Object.hasOwn(data,'workflow')){
+    if(dispatch){
+      await this.maintenance?.running.get(chatId)?.done;
+      const run=await this.workflows.dispatch(chatId,{text,attachments:ids,isolated,
+        mentionRefs:data.dispatch?.mentionRefs,...companionTarget},null,undefined,edit);
+      result={id:run.run||run.id,user:run.user,assistant:run.message};
+    }else if(routed){
       const {collab,workflow}=this.resolveQueueTarget(chatId,data);
       if(!collab&&!workflow)throw Object.assign(new Error('请选择协作架构或工作流'),{status:400});
       await this.maintenance?.running.get(chatId)?.done;
-      const edit={chatId,messageId,prior}, input={text:data.text,attachments:ids};
+      const input={text:data.text,attachments:ids};
       const run=collab
         ?await this.workflows.runCollab(chatId,{...input,...collab},edit)
         :await this.workflows.runMount(workflow.mountId,input,edit);
       result={id:run.run,user:run.user,assistant:run.message};
     }else{
-      result=await this.start(chatId,text,ids,{editId:messageId,editHistory:prior,
-        runRef:prior.some(row=>row.id===ref)?ref:null,companionId:data.companionId,gearId:data.gearId});
+      result=await this.start(chatId,text,ids,{editId:messageId,editHistory:prior,themeCommand:true,
+        runRef:edit.runRef,...companionTarget});
     }
     const {messages,page}=await this.messagePage(chatId);
     return {...result,...this.snapshot(chatId,messages),page};
@@ -748,8 +769,11 @@ export class Runner {
     const definition=providerDefinition(chat.provider,customAcpEntry(this.store,chat.provider));
     let runtime, snapshot, providerVersion=definition.name;
     const {options,desk,partner,boundId,companionId:steerCompanionId}=this.turnOptions(chat,metadata);
+    assertDirectTarget(metadata.expectedTarget,chat.provider,options,partner?.id,metadata.gearId);
+    const brief=metadata.themeCommand&&!desk&&!metadata.desk&&!metadata.replyTo&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.background&&!metadata.bare&&!metadata.nativeRecovery?describeTheme(text):null;
+    if(brief==='')requireThemeReference(brief,this.checkAttachments(attachmentIds));
     const computerBinding=this.computerBinding(chat,steerCompanionId,partner);
-    const computerAuthorizationVersion=metadata.localDirect===true&&!computerGoal(chat.provider,options)?metadata.computerAuthorizationVersion:null;
+    const computerAuthorizationVersion=brief===null&&metadata.localDirect===true&&!computerGoal(chat.provider,options)?metadata.computerAuthorizationVersion:null;
     const capturedMcp=Number.isSafeInteger(computerAuthorizationVersion)&&!desk&&!metadata.desk&&!chat.options?.desk&&
       !metadata.queued&&!metadata.nativeRecovery&&!metadata.background&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.bare?
       this.turnMcp.capture({chatId,binding:computerBinding,selectionKey:this.computerSelectionKey(chatId,metadata),computerAuthorizationVersion}).filter(entry=>entry.authorization):[];
@@ -862,7 +886,10 @@ export class Runner {
       if(runtimeChanged())acceptRuntime(await prepareAuthorizedLaunch());
       const rememberPreferences = !desk && !partner && !boundId && !metadata.queued;
       if(rememberPreferences && !metadata.editId)this.preferences.remember(chat.provider,options,{updateFastMode:false});
-      const attachmentContext=this.attachments?.context(attached)||'';
+      const creation=brief!==null?await themeRequest(brief,attached,()=>this.registry.models(chat.provider,chat.workspace),options.model,chat.provider==='deepseek'?options.provider:undefined):null;
+      const modelAttachments=creation?.attached??attached;
+      const attachmentContext=this.attachments?.context(modelAttachments)||'';
+      let rawThemeReply='', rawThemeFinal;
       // Desk turns are Starport's own machinery. The active turn grants the companion memory reading
       // and/or proposals; history tools stay off. Memory is scoped to, and evidence comes from,
       // the conversation the desk works for, never the assembled desk prompt.
@@ -912,6 +939,7 @@ export class Runner {
       let session=metadata.editId||computerAcp?.freshSession?null:this.store.session(chatId,chat.provider);
       if(session&&windowGrant&&this.#dshWindowSessions.get(windowGrant)!==session.native_id)session=null;
       const allMessages=metadata.editHistory??this.store.messages(chatId);
+      if(creation&&session&&allMessages.some(row=>row.details?.sessionId===session.native_id&&row.details?.computerOperation))session=null;
       const priorEpoch=session?(allMessages.findLast(row=>row.role==='assistant'&&row.details?.sessionId===session.native_id&&row.details?.memory)?.details.memory.epoch??null):null;
       if(session&&!this.compatibleFingerprint(session.fingerprint,runtime,chat,options,deskSuffix,priorEpoch))session=null;
       // A fallback answer started without the older history. Do not keep resuming that
@@ -981,7 +1009,7 @@ export class Runner {
         const knowledgePrompt=this.store.knowledge.sessionPrompt(knowledge.folders,priorKnowledge,{save:knowledgeSave});
         const pluginPrompt=metadata.bare||chat.provider==='ollama'?'':await this.prompts.text({chat,resumed,desk:!!metadata.desk});
         toolInstructions=noContextTools?'':contextToolInstructions(chat.provider,deskTools,{parentChatId:memoryChat?.id,exam:!!proposeExam,callees:grant?.collabRoot?null:grant?.callees,collaboration:grant?.canRunCollaboration,mode:grant?.mode,knowledge:knowledgeSave,compact:resumed,proposeBlocked});
-        preamble=capturePrompt+evidencePrompt+instructionPrompt+knowledgePrompt+pluginPrompt+memoryChanges.text+recall.text+toolInstructions;
+        preamble=(creation?creation.prompt+'\n\n':'')+capturePrompt+evidencePrompt+instructionPrompt+knowledgePrompt+pluginPrompt+memoryChanges.text+recall.text+toolInstructions;
       };
       const inputCap=INPUT_BYTE_LIMITS[chat.provider];
       const toolChatId=noContextTools||deskTools&&!deskTools.has('starport_history_read')?null:memoryChat?.id;
@@ -1102,9 +1130,16 @@ export class Runner {
           this.store.replaceEditedUser(metadata.editId,user);
           if(rememberPreferences)this.preferences.remember(chat.provider,options,{updateFastMode:false});
         }else if(pendingUser)this.store.insertMessage(user);
+        const recordGear=acceptedGear&&companionId&&chat.project_bound&&this.workflows?.recordChatGear;
+        const leavePlaceholder=chat.options?.placeholderProvider===true&&!desk&&!metadata.desk&&!metadata.dispatchStep&&
+          !metadata.systemTurn&&!metadata.background&&!metadata.bare&&!metadata.nativeRecovery&&!metadata.replyTo;
+        if(recordGear||leavePlaceholder){
+          const options={...chat.options};
+          if(leavePlaceholder)delete options.placeholderProvider;
+          this.store.updateChat(chat.id,{provider:chat.provider,options});
+        }
         if(acceptedGear&&companionId){
-          if(chat.project_bound&&this.workflows?.recordChatGear){
-            this.store.updateChat(chat.id,{provider:chat.provider,options:chat.options});
+          if(recordGear){
             this.workflows.recordChatGear(chat,companionId,acceptedGear.id,{remember:true});
           }else this.workflows?.rememberWorkbenchGear?.(chat.project_id,companionId,acceptedGear.id);
           replyAuthor.gearName=acceptedGear.name;
@@ -1182,7 +1217,15 @@ export class Runner {
           ['id','kind','status','nativeType','server','phase','scope','parentId','turnId','source'].includes(key)?value:clean(value)]));
         assistant.content=clean(computerReply.content);
         if(computerReply.finalAnswer!==undefined)assistant.details.finalAnswer=clean(computerReply.finalAnswer);
-        assistant.details.activity=computerReply.activity.map(cleanRow);
+        if(creation){
+          // Use only redacted text. If writes were captured, discard the protocol
+          // too, since JSON escapes can encode write text that the raw filter misses.
+          rawThemeReply=pattern?'':assistant.content;
+          rawThemeFinal=computerReply.finalAnswer===undefined?undefined:pattern?'':assistant.details.finalAnswer;
+          assistant.content=themeText(rawThemeReply);
+          if(rawThemeFinal!==undefined)assistant.details.finalAnswer=themeText(rawThemeFinal);
+        }
+        assistant.details.activity=creation&&pattern?[]:computerReply.activity.map(cleanRow);
         assistant.details.subagents=computerReply.subagents.map(cleanRow);
         assistant.details.notices.push(...computerReply.notices.map(clean));
         if(computerReply.diagnostics.length)assistant.details.diagnostics=computerReply.diagnostics.map(cleanRow);
@@ -1203,7 +1246,14 @@ export class Runner {
         assistant.details.liveRevision++;
         run.lastEventAt=Math.max(run.lastEventAt,e.type==='subagent'?(e.updatedAt??Date.now()):Date.now());
         run.stalled=Date.now()-run.lastEventAt>3*60*1000;
-        if(computerReply&&['delta','replace','final-answer'].includes(e.type)){
+        if(!computerReply&&creation&&['delta','replace','final-answer'].includes(e.type)){
+          if(e.type==='delta')rawThemeReply+=e.text||'';
+          if(e.type==='replace')rawThemeReply=e.text||'';
+          if(e.type==='final-answer')rawThemeFinal=e.text||'';
+          assistant.content=themeText(rawThemeReply);
+          if(rawThemeFinal!==undefined)assistant.details.finalAnswer=themeText(rawThemeFinal);
+          run.patch.replaced();
+        }else if(computerReply&&['delta','replace','final-answer'].includes(e.type)){
           if(e.type==='delta')computerReply.content+=e.text||'';
           if(e.type==='replace')computerReply.content=e.text||'';
           if(e.type==='final-answer')computerReply.finalAnswer=e.text||'';
@@ -1239,7 +1289,7 @@ export class Runner {
           if(computerReply)mergeActivity(computerReply.activity,e);
           run.patch.touch('tools',event.id);run.patch.touch('activity',e.id);
         }
-        if(e.type==='activity'){
+        if(e.type==='activity'&&!(creation&&e.item?.kind==='text')){
           if(computerReply){
             if(e.item?.kind!=='thinking')mergeActivity(computerReply.activity,e);
           }else{
@@ -1348,7 +1398,7 @@ export class Runner {
           if(run.turnMcp.computer)assistant.details.computerOperation=true;
         }
         const launchedPrompt=run.turnMcp?.instructions?run.turnMcp.instructions+'\n\n'+prompt:prompt;
-        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),runtimeVersion,nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt:launchedPrompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,turnMcp:run.turnMcp,capability:run.turnMcp?.computer?this.computerCapability(chat.provider):undefined,authorizedModel,claudeCompatibilityCheck,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(attached)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
+        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),runtimeVersion,nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt:launchedPrompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,turnMcp:run.turnMcp,capability:run.turnMcp?.computer?this.computerCapability(chat.provider):undefined,authorizedModel,claudeCompatibilityCheck,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(modelAttachments)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
         deepseekModel,signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
       })
         .then(async()=>{
@@ -1394,6 +1444,7 @@ export class Runner {
             assistant.status='interrupted';
             if(chat.provider==='deepseek')this.store.clearSession(chatId,chat.provider);
           }
+      if(creation)finishTheme(assistant,user.id,run.id,rawThemeReply,rawThemeFinal);
       assistant.details.endedAt=Date.now();
       settleActivity(assistant.details,assistant.status);run.approvals.clear();
           settleSubagents(assistant.details.subagents,assistant.status,assistant.details.endedAt);
@@ -1444,7 +1495,7 @@ export class Runner {
           if(rosterChanged)this.broadcast('workflows',{reason:'workbench'});
           await run.contextBridge?.close();
           releaseRun();
-          if(assistant.status!=='complete')this.store.queue.hold(chatId,'当前任务已停止或失败，请确认后继续发送。');
+          if(assistant.status!=='complete')this.store.queue.hold(chatId,assistant.status==='interrupted'?'当前任务已停止':'当前任务已失败');
           // Send the saved, settled state directly. Completion must not wait for
           // provider discovery, full history recovery or an optional refresh hint.
           // The reply goes with its settled process log, which the page already shows.
@@ -1496,12 +1547,13 @@ export class Runner {
   }
   async stop(chatId){
     let holdError;
-    try{this.store.queue.hold(chatId,'当前任务已停止，请确认后继续发送。');}
+    try{this.store.queue.hold(chatId,'当前任务已停止');}
     catch(error){holdError=error;}
     const run=this.active.get(chatId);
     try{
-      if(run){run.controller.abort();await run.control?.stop?.();}
-      else if(!holdError)this.broadcast('message',this.packet(chatId));
+      run?.controller.abort();
+      try{if(!holdError)this.broadcast('message',this.packet(chatId));}
+      finally{await run?.control?.stop?.();}
     }finally{if(holdError)throw holdError;}
   }
   // A conversation is busy while its own model works, a queued item is being dispatched, or a workflow/collaboration holds it.
@@ -1616,6 +1668,8 @@ export class Runner {
         ...(provider==='deepseek'?{provider:options.provider}:{})};
     }
     const attachments=this.checkAttachments(data.attachments).map(row=>this.attachments.metadata(row));
+    if(!target.collab&&!target.workflow&&!data.replyTo&&!this.store.chat(chatId)?.options?.desk)
+      requireThemeReference(describeTheme(data.text),attachments);
     const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.add(chatId,{text:data.text,clientId:data.clientId,replyTo:data.replyTo,...prepared,attachments,request:data}));
     if(row.state!=='accepted'){
       this.broadcast('message',this.packet(chatId));
@@ -1631,12 +1685,29 @@ export class Runner {
     if(result.queueVersion!==data.queueVersion)this.broadcast('message',this.packet(chatId));
     return result;
   }
+  pauseQueue(chatId){
+    const result=this.store.queue.pause(chatId);
+    this.broadcast('message',this.packet(chatId));
+    return result;
+  }
+  async resumeQueue(chatId){
+    const {queue:[head]}=this.store.queue.resume(chatId);
+    this.broadcast('message',this.packet(chatId));
+    if(head&&!this.waiting(chatId)&&!this.closing){
+      try{await this.dispatchQueue(chatId,null,null,{notify:false});}
+      finally{if(!this.store.queue.get(chatId,head.id))this.publishQueueAction(chatId,head);}
+    }
+    return this.store.queue.snapshot(chatId);
+  }
   editQueued(chatId,id,data){
     const existingRow=this.store.queue.get(chatId,id);
     const targetInput=data?.target&&typeof data.target==='object'?data.target:data;
     const target=this.resolveQueueTarget(chatId,targetInput,{allowEmpty:true,existingRow});
     const attachments=Object.hasOwn(data,'attachments')?this.checkAttachments(data.attachments).map(row=>this.attachments.metadata(row)):undefined;
     const text=data.text??existingRow?.content;
+    const route=target??existingRow?.details;
+    if(describeTheme(text)===''&&!route?.collab&&!route?.workflow&&!existingRow?.details?.replyTo&&!this.store.chat(chatId)?.options?.desk)
+      requireThemeReference('',attachments??this.checkAttachments(existingRow?attachmentIds(existingRow):[]));
     const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.edit(chatId,id,data.revision,text,prepared,attachments));
     this.publishQueueAction(chatId,row);
     if(!this.waiting(chatId)&&!this.closing)this.dispatchQueue(chatId).catch(()=>{});return this.store.queue.snapshot(chatId);
@@ -1644,7 +1715,7 @@ export class Runner {
   refreshQueuedSeats(chatId,id,{revision,expectedConfig}={}){
     const row=this.store.queue.editable(chatId,id,revision);
     const collabId=row.details.collab?.collabId;
-    if(row.state!=='held'||!row.details.seatSnapshotInvalid||!collabId)
+    if(!['held','queued'].includes(row.state)||!row.details.seatSnapshotInvalid||!collabId)
       throw Object.assign(new Error('这条消息无需重新选择席位'),{status:409});
     const input={collab:{collabId,expectedConfig}};
     const target=this.resolveQueueTarget(chatId,input,{allowEmpty:true,existingRow:row,refreshSeats:true});
@@ -1660,15 +1731,18 @@ export class Runner {
     if(!options&&(current||provider===chat.provider))return current;
     return validateOptions(provider,{...(current||this.preferences.all()[provider]),...options});
   }
-  async dispatchQueue(chatId,id=null,revision=null){
+  async dispatchQueue(chatId,id=null,revision=null,{notify=true}={}){
     if(this.closing||this.waiting(chatId)){if(id)throw Object.assign(new Error('请等待当前任务结束，或选择引导'),{status:409});return;}
+    if(!id&&this.store.queue.isPaused(chatId))return;
     const queued=id?this.store.queue.editable(chatId,id,revision):this.store.queue.list(chatId)[0];if(!queued||!id&&queued.state!=='queued')return;
     if(queued.state==='editing')throw Object.assign(new Error('请先保存或取消修改'),{status:409});
     this.dispatching.add(chatId);
+    let row,launchRun;
     try{
+      row=this.store.queue.change(queued,'dispatching',{...queued.details,error:undefined,seatSnapshotInvalid:undefined});
       // A draft queued in collaboration or workflow mode keeps its seat and runs in that architecture.
-      if(queued.details?.collab)return await this.dispatchCollab(chatId,queued);
-      if(queued.details?.workflow)return await this.dispatchWorkflow(chatId,queued);
+      if(row.details?.collab)return await this.dispatchCollab(chatId,row);
+      if(row.details?.workflow)return await this.dispatchWorkflow(chatId,row);
       const chat=this.store.chat(chatId);if(!chat)throw Object.assign(new Error('对话不存在'),{status:404});
       const targetProvider=queued.provider;
       requireRegisteredProvider(this.store,targetProvider);
@@ -1678,8 +1752,10 @@ export class Runner {
       const prevCompanionId=prevCompanions&&typeof prevCompanions==='object'?prevCompanions[chatId]:undefined;
       if(chat.project_bound)this.workflows?.requireCompanion(queued.details?.companion?.id);
       const prepared=this.queuedProviderOptions(chat,queued);
-      const nextOptions=JSON.stringify(chat.options?.[targetProvider])===JSON.stringify(prepared)?chat.options:
+      const leavePlaceholder=chat.options?.placeholderProvider===true;
+      const nextOptions=!leavePlaceholder&&JSON.stringify(chat.options?.[targetProvider])===JSON.stringify(prepared)?chat.options:
         {...chat.options,[targetProvider]:prepared};
+      if(leavePlaceholder)delete nextOptions.placeholderProvider;
       let chatSwitched=false,companionSwitched=false;
       if(targetProvider!==chat.provider||nextOptions!==chat.options){
         this.store.updateChat(chatId,{provider:targetProvider,options:nextOptions});
@@ -1696,11 +1772,12 @@ export class Runner {
         if(chatSwitched||companionSwitched)this.broadcast('refresh',{chatId});
         if(companionSwitched)this.workflows?.broadcast?.('chat-companion',chatId);
       };
-      const row=this.store.queue.change(queued,'dispatching',{...queued.details,error:undefined});
       this.broadcast('message',this.packet(chatId));
       broadcastTarget();
       try{
-        return await this.start(chatId,row.content,attachmentIds(row),{queued:row,companionId:row.details.companion?.id??null,replyTo:row.details.replyTo,...(row.details.runRef!=null?{runRef:row.details.runRef}:{})});
+        const starting=this.start(chatId,row.content,attachmentIds(row),{queued:row,themeCommand:!chat.options?.desk,companionId:row.details.companion?.id??null,replyTo:row.details.replyTo,...(row.details.runRef!=null?{runRef:row.details.runRef}:{})});
+        launchRun=this.active.get(chatId);
+        return await starting;
       }catch(error){
         const remaining=this.store.queue.get(chatId,row.id);
         if(remaining){
@@ -1711,42 +1788,45 @@ export class Runner {
             else current[chatId]=prevCompanionId;
             this.store.setSetting('world.chatCompanions',current);
           }
-          this.store.queue.change(remaining,'held',{...remaining.details,error:redact(error.message)});
+          broadcastTarget();
         }
-        this.store.queue.hold(chatId,'未发送成功，请确认后继续发送。');
-        this.broadcast('message',this.packet(chatId));
-        if(remaining)broadcastTarget();
         throw error;
       }
     }catch(error){
-      const remaining=this.store.queue.get(chatId,queued.id);
-      if(remaining?.state==='queued'){
-        this.store.queue.hold(chatId,redact(error.message));
+      // A rejected claim can mean a competing edit, delete or pause already changed the row.
+      if(row){
+        const remaining=this.store.queue.get(chatId,row.id);
+        const stopped=launchRun?.controller.signal.aborted;
+        this.store.memory.atomic(()=>{
+          if(remaining)this.store.queue.change(remaining,'held',stopped?remaining.details:{
+            ...remaining.details,error:redact(error.message),...(error.seatSnapshotInvalid?{seatSnapshotInvalid:true}:{})
+          });
+          this.store.queue.hold(chatId,stopped?'当前任务已停止':'上一条未发送成功');
+        });
         this.broadcast('message',this.packet(chatId));
+        if(remaining&&!stopped&&notify&&!id&&!this.closing)
+          try{this.onFinished?.({chatId,completionId:'queue:'+queued.id+':'+queued.revision,status:'error',text:redact(error.message)});}catch{}
       }
-      if(!id&&!this.closing&&this.store.queue.get(chatId,queued.id)?.state==='held')
-        try{this.onFinished?.({chatId,completionId:'queue:'+queued.id+':'+queued.revision,status:'error',text:redact(error.message)});}catch{}
       throw error;
     }finally{this.dispatching.delete(chatId);}
   }
-  async dispatchCollab(chatId,queued){
-    const {mountId,collabId,snapshot}=queued.details.collab;
-    if(!snapshot&&mountId&&this.workflows?.collaborationStore?.mount(chatId,mountId)==null){this.store.queue.hold(chatId,'协作架构已卸下，请重新添加后再发送。');this.broadcast('message',this.packet(chatId));throw Object.assign(new Error('协作架构已卸下，请重新添加后再发送'),{status:409});}
-    const row=this.store.queue.change(queued,'dispatching',{...queued.details,error:undefined,seatSnapshotInvalid:undefined});this.broadcast('message',this.packet(chatId));
-    try{
-      requireSelectedSeats(snapshot);
-      return await this.workflows.runCollab(chatId,{text:row.content,attachments:attachmentIds(row),mountId,collabId,queued:row});
-    }
-    catch(error){const remaining=this.store.queue.get(chatId,row.id);if(remaining)this.store.queue.change(remaining,'held',{...remaining.details,error:redact(error.message),...(error.seatSnapshotInvalid?{seatSnapshotInvalid:true}:{})});this.store.queue.hold(chatId,'未发送成功，请确认后继续发送。');this.broadcast('message',this.packet(chatId));throw error;}
+  async dispatchCollab(chatId,row){
+    const {mountId,collabId,snapshot}=row.details.collab;
+    if(!snapshot&&mountId&&this.workflows?.collaborationStore?.mount(chatId,mountId)==null)
+      throw Object.assign(new Error('协作架构已卸下，请重新添加后再发送。'),{status:409});
+    requireSelectedSeats(snapshot);
+    this.broadcast('message',this.packet(chatId));
+    return this.workflows.runCollab(chatId,{text:row.content,attachments:attachmentIds(row),mountId,collabId,queued:row});
   }
-  async dispatchWorkflow(chatId,queued){
-    const mountId=queued.details.workflow.mountId,mount=this.workflows?.mount(mountId);
-    if(!mount||mount.chatId!==chatId){this.store.queue.hold(chatId,'工作流已卸下，请重新添加后再发送。');this.broadcast('message',this.packet(chatId));throw Object.assign(new Error('工作流已卸下，请重新添加后再发送'),{status:409});}
-    const row=this.store.queue.change(queued,'dispatching',{...queued.details,error:undefined});this.broadcast('message',this.packet(chatId));
-    try{return await this.workflows.runMount(mountId,{text:row.content,attachments:attachmentIds(row),queued:row});}
-    catch(error){const remaining=this.store.queue.get(chatId,row.id);if(remaining)this.store.queue.change(remaining,'held',{...remaining.details,error:redact(error.message)});this.store.queue.hold(chatId,'未发送成功，请确认后继续发送。');this.broadcast('message',this.packet(chatId));throw error;}
+  async dispatchWorkflow(chatId,row){
+    const mountId=row.details.workflow.mountId,mount=this.workflows?.mount(mountId);
+    if(!mount||mount.chatId!==chatId)
+      throw Object.assign(new Error('工作流已卸下，请重新添加后再发送。'),{status:409});
+    this.broadcast('message',this.packet(chatId));
+    return this.workflows.runMount(mountId,{text:row.content,attachments:attachmentIds(row),queued:row});
   }
   queueSteerIssue(chat,run,queued){
+    if(!chat?.options?.desk&&!queued.details?.replyTo&&describeTheme(queued.content)!==null)return '主题创作需要独立回合，消息仍在队列中';
     if(queued.details?.collab||queued.details?.workflow)return '这条排队消息属于协作架构或工作流，不能引导到当前任务';
     if(queued.provider!==run.provider)return '这条排队消息指定了其他工具，不能引导到当前任务';
     const boundaryIssue='这条排队消息的目标伙伴或权限与当前任务不同，不能引导';
@@ -1797,7 +1877,10 @@ export class Runner {
       return {user:result.user,...this.store.queue.snapshot(chatId)};
     }catch(error){
       const remaining=this.store.queue.get(chatId,id),targetChanged=error.code==='STEER_TARGET_CHANGED';
-      if(remaining)this.store.queue.change(remaining,targetChanged?queued.state:'held',{...remaining.details,error:redact(error.message)});
+      this.store.memory.atomic(()=>{
+        if(remaining)this.store.queue.change(remaining,targetChanged&&!this.store.queue.isPaused(chatId)?'queued':'held',{...remaining.details,error:redact(error.message)});
+        if(!targetChanged)this.store.queue.hold(chatId,'引导未送达');
+      });
       this.broadcast('message',this.packet(chatId));
       if(targetChanged&&!this.waiting(chatId)&&!this.closing)this.dispatchQueue(chatId).catch(()=>{});
       throw error;
@@ -1854,6 +1937,11 @@ export class Runner {
     validateInput(text);
     if(typeof clientId!=='string'||!/^[-\w]{1,100}$/.test(clientId)||typeof runId!=='string')throw new Error('补充消息标识无效');
     const rows=this.checkAttachments(attachments),ids=rows.map(row=>row.id).join();
+    const brief=!this.store.chat(chatId)?.options?.desk&&!replyTo?describeTheme(text):null;
+    if(brief!==null){
+      requireThemeReference(brief,rows);
+      throw Object.assign(new Error('主题创作需要独立回合，消息仍在队列中'),{status:409});
+    }
     const previous=this.store.guidanceReceipt(chatId,clientId),run=this.active.get(chatId),cached=run?.guidanceRequests.get(clientId);
     if(cached){if(cached.text!==text||cached.ids!==ids||run.id!==runId)throw new Error('补充消息标识已用于另一条消息');return cached.promise;}
     if(previous){if(previous.content!==text||(previous.details.attachments||[]).map(row=>row.id).join()!==ids||previous.details.guidance.runId!==runId)throw new Error('补充消息标识已用于另一条消息');return {user:previous,delivery:previous.details.guidance.state};}

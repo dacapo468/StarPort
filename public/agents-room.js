@@ -10,10 +10,9 @@ globalThis.StarportAgentsRoom = (() => {
   const { el, icon, avatar, previewAvatars, iconButton, showDialog, isCurrentDialog, closeDialog, confirmDialog, menu, effortName, requireGearSupport, gearUpgradeError, verifyGearList } = globalThis.StarportUI;
   const isImplicitDefaultGear = gear => globalThis.StarportUI?.isImplicitDefaultGear?.(gear);
   const hasModel = (gear, fallback) => !!gear?.model?.trim() && ((gear.provider || fallback) !== 'deepseek' || !!gear.service?.trim());
-  const setupTarget = id => {
-    const p = state.providers?.find(item => item.id === id);
-    return p && globalThis.StarportSetup?.needsSetup?.(p) ? p : null;
-  };
+  const setup = () => globalThis.StarportSetup;
+  const readinessLabels = { 'select-model': '请选择模型', login: '去登录', recheck: '重新检测', connect: '去接入' };
+  const readinessRank = { ready: 0, 'select-model': 1, login: 2, recheck: 2, connect: 3 };
   const gearDisplayName = gear => globalThis.StarportUI?.gearDisplayName?.(gear) || gear?.name || tr('请选择模型');
 
   const PREFS_KEY = 'starport-room-ui';
@@ -305,7 +304,7 @@ globalThis.StarportAgentsRoom = (() => {
   function activeCompanion() {
     if (W.status !== 'ready') return null;
     const qt = typeof activeQueueTarget === 'function' ? activeQueueTarget() : null;
-    const pid = typeof currentId === 'function' ? currentId() : 'codex';
+    const pid = typeof currentId === 'function' ? currentId() : null;
     const gid = currentGroupId();
     const chatId = state.chat?.id || null;
     if (qt) {
@@ -352,8 +351,9 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function activeCompanionPillText(providerObj) {
+    if (globalThis.unselectedComposerTarget?.()) return tr('请选择模型');
     const comp = activeCompanion();
-    return comp ? comp.name + ' ' + gearDisplayName(composerGear(comp, providerObj)) : providerObj?.name || '';
+    return comp ? comp.name + ' ' + gearDisplayName(composerGear(comp, providerObj)) : providerObj?.name || tr('请选择模型');
   }
 
   function composerGear(comp, providerObj) {
@@ -372,10 +372,13 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   function activeCompanionPillTitle(providerObj) {
+    if (globalThis.unselectedComposerTarget?.()) return tr('请选择模型');
     const comp = activeCompanion();
     const gear = composerGear(comp, providerObj);
-    return comp ? [comp.name, gearDisplayName(gear), gear && modelLine(withGear(comp, gear))].filter(Boolean).join(' · ') :
-      state.chat ? providerObj?.name || '' : tr('请选择模型');
+    const readiness = comp && !state.chat && companionReadiness(comp, currentGroupId(), comp);
+    return comp ? [comp.name, gearDisplayName(gear), gear && modelLine(withGear(comp, gear)),
+      readiness && readiness.state !== 'ready' && tr(readinessLabels[readiness.state])].filter(Boolean).join(' · ') :
+      providerObj?.name || tr('请选择模型');
   }
 
   function renderComposerProvider(providerObj) {
@@ -383,38 +386,85 @@ globalThis.StarportAgentsRoom = (() => {
     const pill = document.getElementById('composer-provider');
     if (!pill) return;
     const comp = activeCompanion();
+    delete pill.dataset.i18n;
+    if (globalThis.unselectedComposerTarget?.()) {
+      delete pill.dataset.readiness;
+      pill.title = pill.textContent = tr('请选择模型');
+      return;
+    }
+    if (comp && !state.chat) pill.dataset.readiness = companionReadiness(comp, currentGroupId(), comp).state;
+    else delete pill.dataset.readiness;
     pill.title = activeCompanionPillTitle(providerObj);
     pill.replaceChildren(...(comp ? [
       avatar(comp, 'composer-provider-avatar'),
       el('span', { class: 'composer-provider-name', text: comp.name }),
       el('span', { class: 'composer-provider-gear', text: gearDisplayName(composerGear(comp, providerObj)) })
-    ] : [state.chat ? providerObj?.name || '' : tr('请选择模型')]));
+    ] : [providerObj?.name || tr('请选择模型')]));
   }
 
-  let draftGearId = null;
+  let draftGearId = null, inheritedDraft = null;
+  const draftChoiceKey = groupId => 'starport-draft-target:' + (groupId ?? '');
+  function draftChoice(groupId) {
+    if (draftCompanionGroup === (groupId ?? null) && (draftCompanionId || draftDetachedProvider))
+      return { id: draftCompanionId, provider: draftDetachedProvider, gearId: draftGearId };
+    try { return JSON.parse(sessionStorage.getItem(draftChoiceKey(groupId))); } catch { return null; }
+  }
+
   function draftCompanion(groupId = currentGroupId()) {
-    const sameRoom = draftCompanionGroup === (groupId ?? null);
-    if (sameRoom && draftDetachedProvider) return null;
-    const selected = sameRoom && W.companion(draftCompanionId);
-    if (selected) return withGear(selected, selected.gears?.find(gear => gear.id === draftGearId) || rememberedGear(selected, groupId, null));
-    const ready = workbenchMembers(groupId).filter(comp => readyGear(comp, groupId));
-    const companion = ready.find(comp => comp.id === localStorage.getItem('hub-companion')) || ready[0];
-    return companion ? withGear(companion, readyGear(companion, groupId)) : null;
+    const choice = draftChoice(groupId);
+    if (choice?.provider && provider(choice.provider)) return null;
+    const selected = choice?.id && W.companion(choice.id);
+    if (selected) return withGear(selected, selected.gears?.find(gear => gear.id === choice.gearId) || rememberedGear(selected, groupId, null));
+    const inherited = inheritedDraft && inheritedDraft.groupId === groupId && W.companion(inheritedDraft.id);
+    const inheritedGear = inherited?.gears?.find(gear => gear.id === inheritedDraft.gearId);
+    if (hasModel(inheritedGear, inherited?.provider)) return withGear(inherited, inheritedGear);
+    const remembered = W.companion(localStorage.getItem('hub-companion'));
+    const rememberedChoice = remembered && rememberedGear(remembered, groupId, null);
+    if (hasModel(rememberedChoice, remembered?.provider)) return withGear(remembered, rememberedChoice);
+    const ready = workbenchMembers(groupId).map(c => W.companion(c.id) || c)
+      .flatMap(comp => {
+        const gear = readyGear(comp, groupId);
+        return gear ? [withGear(comp, gear)] : [];
+      });
+    return ready[0] || null;
   }
 
   function readyGear(companion, groupId = currentGroupId()) {
-    const ready = gear => hasModel(gear, companion.provider) && (state.providers || []).some(p => p.id === (gear.provider || companion.provider) &&
-      p.installed && !p.retired && p.loggedIn !== false && p.status !== 'check-failed' &&
-      (p.id !== 'ollama' || p.version && p.hasModels !== false));
-    const inherited = rememberedGear(companion, groupId, null);
-    return ready(inherited) ? inherited : null;
+    const chosen = rememberedGear(companion, groupId, null);
+    const ready = gear => hasModel(gear, companion.provider) && setup()?.canSelect(provider(gear.provider || companion.provider));
+    if (hasModel(chosen, companion.provider)) return ready(chosen) ? chosen : null;
+    return companion.gears?.find(ready) || null;
   }
 
-  function setDraftCompanion(id, detachedProvider = null) {
-    draftGearId = null;
+  function companionReadiness(companion, groupId = currentGroupId(), selected = activeCompanion()) {
+    const base = W.companion(companion.id) || companion;
+    const chosen = selected?.id === base.id ? composerGear(selected, null) : rememberedGear(base, groupId);
+    const configuredGear = hasModel(chosen, base.provider) ? chosen : null;
+    const preferred = configuredGear?.provider || base.provider;
+    const gear = configuredGear
+      ? (setup()?.canSelect(provider(preferred)) ? configuredGear : null)
+      : readyGear(base, groupId);
+    const readiness = setup()?.readiness(base.provider, preferred, gear, !!configuredGear) ||
+      { state: gear ? 'ready' : 'select-model', gear, id: preferred, direct: true };
+    return { ...readiness, configuredGear };
+  }
+
+  function displayMembers(members, groupId = currentGroupId()) {
+    const active = activeCompanion();
+    const entries = members.map(comp => [comp, companionReadiness(comp, groupId, active)]);
+    return W.data?.workbenchOrderCustom ? entries :
+      entries.sort(([, a], [, b]) => readinessRank[a.state] - readinessRank[b.state]);
+  }
+
+  function setDraftCompanion(id, detachedProvider = null, gearId = null) {
+    inheritedDraft = null;
+    draftGearId = gearId;
     draftCompanionId = id;
     draftCompanionGroup = state.draftGroup ?? null;
     draftDetachedProvider = detachedProvider;
+    if (id || detachedProvider) {
+      try { sessionStorage.setItem(draftChoiceKey(state.draftGroup), JSON.stringify({ id, provider: detachedProvider, gearId })); } catch {}
+    }
     return ++draftCompanionVersion;
   }
 
@@ -427,11 +477,11 @@ globalThis.StarportAgentsRoom = (() => {
     return draft?.version === draftCompanionVersion;
   }
 
-  async function confirmDraftCompanion(chat, draft) {
+  async function confirmDraftCompanion(chat, draft, gearId) {
     const id = draft?.companion?.id;
     if (id) {
       if (!Object.hasOwn(chat, 'boundCompanionId')) {
-        await bindChatCompanionOnServer(chat.id, id);
+        await bindChatCompanionOnServer(chat.id, id, gearId);
       } else if (chat.boundCompanionId !== id) {
         throw new Error(tr('草稿伙伴的生效厂商已改变，请重新选择伙伴'));
       }
@@ -516,10 +566,18 @@ globalThis.StarportAgentsRoom = (() => {
   function reconcileActiveCompanionOptions() {
     if (W.status !== 'ready' || state.chat || typeof opts !== 'function') return;
     const companion = draftCompanion();
-    if (!companion) return;
     const previous = state.selected;
-    state.selected = companion.provider;
-    state.options[companion.provider] = companionTargetOptions(companion, opts(companion.provider));
+    const detached = draftChoice(state.draftGroup)?.provider;
+    state.selected = companion?.provider || (provider(detached) ? detached : null);
+    if (companion) {
+      if (!draftChoice(state.draftGroup)) inheritedDraft = { groupId: currentGroupId(), id: companion.id, gearId: companion.gearId };
+      const current = opts(companion.provider);
+      const next = companionTargetOptions(companion, current);
+      if (JSON.stringify(state.options[companion.provider]) !== JSON.stringify(next)) {
+        state.options[companion.provider] = next;
+        if (typeof renderFeatures === 'function') return renderFeatures();
+      }
+    }
     if (previous !== state.selected && typeof renderFeatures === 'function') renderFeatures();
   }
 
@@ -548,7 +606,7 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   async function selectCompanion(comp, isCurrent = () => true) {
-    if (!comp) return;
+    if (!comp || !isCurrent()) return false;
     localStorage.setItem('hub-companion', comp.id);
     const defer = typeof queueTargetShouldDefer === 'function' ? queueTargetShouldDefer() :
       state.chat && (state.run || state.collabRunning || state.workflowRunning);
@@ -561,7 +619,7 @@ globalThis.StarportAgentsRoom = (() => {
       else scheduleRender();
       if (document.getElementById('companion-gears')) renderSidebarGears(comp, currentRoom());
       globalThis.renderRun?.();
-      return;
+      return true;
     }
     if (state.chat && typeof forgetQueueTarget === 'function') forgetQueueTarget(state.chat.id);
     const chat = state.chat;
@@ -573,8 +631,7 @@ globalThis.StarportAgentsRoom = (() => {
         if (!await bindChatCompanionOnServer(chatId, comp.id, comp.gearId) || !sameView()) return;
       } catch (error) { toast(error.message); scheduleRender(); return; }
     } else {
-      setDraftCompanion(comp.id);
-      draftGearId = comp.gearId;
+      setDraftCompanion(comp.id, null, comp.gearId);
       state.selected = comp.provider;
       state.options[comp.provider] = companionTargetOptions(comp, opts(comp.provider));
       if (comp.gearId) {
@@ -597,6 +654,7 @@ globalThis.StarportAgentsRoom = (() => {
     if (typeof renderFeatures === 'function') renderFeatures();
     else scheduleRender();
     if (document.getElementById('companion-gears')) renderSidebarGears(comp, currentRoom());
+    return true;
   }
 
   async function selectProviderOrCompanion(providerId) {
@@ -838,12 +896,12 @@ globalThis.StarportAgentsRoom = (() => {
     updateSidebarLayout();
   }
 
-  function sidebarCompanionRow(c, { activeId, mentionedIds }) {
+  function sidebarCompanionRow(c, readiness, { activeId, mentionedIds }) {
     const isActive = c.id === activeId;
     const status = memberStatus(c, isActive);
     const mentioned = mentionedIds.has(c.id);
     const statusLabel = tr(status.text);
-    const setup = setupTarget(c.provider);
+    const pick = () => pickCompanion(c, readiness);
     const side = el('span', { class: 'room-member-side' });
     const elapsed = status.since ? W.liveSince(status.since, '', {
       labels: [status.text],
@@ -896,8 +954,7 @@ globalThis.StarportAgentsRoom = (() => {
             'aria-pressed': String(isActive),
             'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
             title: `${[c.name, modelLine(c)].join(' · ')}\n${tr('点击切换当前对话伙伴')}`,
-            onclick: () => c.gearId
-              ? chooseRoomGear(W.companion(c.id), c.gearId) : openNewCompanionGear(c)
+            onclick: pick
           },
           [
             avatar(c),
@@ -906,9 +963,8 @@ globalThis.StarportAgentsRoom = (() => {
             ])
           ]
         ),
-        setup ? el('button', { type: 'button', class: 'room-text-action companion-setup-link',
-          text: tr('接入'), title: tr('接入') + ' · ' + setup.name,
-          onclick: () => StarportSetup.open(setup.id, { companion: W.companion(c.id) || c }) }) : null,
+        readiness.gear ? null : el('button', { type: 'button', class: 'room-text-action companion-setup-link',
+          text: tr('接入'), title: tr(readinessLabels[readiness.state]), onclick: pick }),
         side
       ]
     );
@@ -923,11 +979,12 @@ globalThis.StarportAgentsRoom = (() => {
   function refreshCompanionOrder() {
     renderSidebarCompanionZone();
     renderComposerTools();
+    renderWelcomeCompanions(document.getElementById('welcome-providers'));
+    sidebarGearChoice?.refreshPeople();
   }
 
-  async function moveSidebarCompanion(groupId, id, before, keepFocus = false) {
+  async function moveSidebarCompanion(groupId, id, before, previous, expectedCustom, keepFocus = false) {
     const data = W.data;
-    const previous = currentRoom().members.map(c => c.id);
     const ids = previous.filter(other => other !== id);
     const index = before === null ? ids.length : ids.indexOf(before);
     if (!previous.includes(id) || index < 0) {
@@ -945,9 +1002,11 @@ globalThis.StarportAgentsRoom = (() => {
       return;
     }
     const oldWorkbenchOrder = data.workbenchOrder;
+    const oldCustom = data.workbenchOrderCustom;
     ids.splice(index, 0, id);
     companionMoves.add(groupId);
     data.workbenchOrder = ids;
+    data.workbenchOrderCustom = true;
     refreshCompanionOrder();
     if (keepFocus) {
       const list = document.getElementById('sidebar-companion-list');
@@ -956,20 +1015,25 @@ globalThis.StarportAgentsRoom = (() => {
       button?.scrollIntoView({ block: 'nearest' });
     }
     try {
-      const result = await api(`${workbenchRosterPath(groupId)}/members/${encodeURIComponent(id)}/move`, 'POST', { before });
+      const result = await api(`${workbenchRosterPath(groupId)}/members/${encodeURIComponent(id)}/move`, 'POST', { before, baseOrder: previous, expectedCustom });
       // A refresh during the write may already include a later move from another window.
-      if (W.data.workbenchOrder === ids) W.data.workbenchOrder = result.members;
-      else await W.load();
+      if (W.data?.workbenchOrder === ids) {
+        W.data.workbenchOrder = result.members;
+        W.data.workbenchOrderCustom = result.workbenchOrderCustom ?? true;
+      } else await W.load({ fresh: true });
 
       refreshCompanionOrder();
     } catch (error) {
-      if (W.data.workbenchOrder === ids) W.data.workbenchOrder = oldWorkbenchOrder;
+      if (W.data?.workbenchOrder === ids) {
+        W.data.workbenchOrder = oldWorkbenchOrder;
+        W.data.workbenchOrderCustom = oldCustom;
+      }
       refreshCompanionOrder();
       const endpointMissing = /没有这个接口|Endpoint not found|\(404\)/.test(error.message);
       if (endpointMissing) toast(tr('当前星港后台仍是旧版本，请先重启星港'));
       else {
         toast(tr(error.message));
-        await Promise.all([W.load(), refreshWorldMeta()]);
+        await Promise.all([W.load({ fresh: true }), refreshWorldMeta()]);
         refreshCompanionOrder();
       }
     } finally {
@@ -1073,7 +1137,7 @@ globalThis.StarportAgentsRoom = (() => {
       suppressReleaseClick();
       setTimeout(clearSwallow);
       if (drag.spot && drag.groupId === roomOrderKey()) {
-        moveSidebarCompanion(drag.groupId, sortableId(drag.row), drag.spot.before);
+        moveSidebarCompanion(drag.groupId, sortableId(drag.row), drag.spot.before, drag.order, drag.custom);
       } else refreshCompanionOrder();
     }
 
@@ -1107,6 +1171,7 @@ globalThis.StarportAgentsRoom = (() => {
       companionDrag = {
         row, groupId: roomOrderKey(), pointerId: event.pointerId, cancel,
         startX: event.clientX, startY: event.clientY, startScroll: list.scrollTop, y: event.clientY,
+        order: rows.map(sortableId), custom: !!W.data?.workbenchOrderCustom,
         slots: rows.filter(other => other !== row), successor, active: false, spot: null
       };
       window.addEventListener('pointermove', onMove);
@@ -1129,7 +1194,8 @@ globalThis.StarportAgentsRoom = (() => {
       const at = rows.indexOf(row);
       const up = event.key === 'ArrowUp';
       if (!rows[at + (up ? -1 : 1)]) return;
-      moveSidebarCompanion(roomOrderKey(), sortableId(row), sortableId(rows[at + (up ? -1 : 2)]) ?? null, true);
+      moveSidebarCompanion(roomOrderKey(), sortableId(row), sortableId(rows[at + (up ? -1 : 2)]) ?? null,
+        rows.map(sortableId), !!W.data?.workbenchOrderCustom, true);
     });
   }
 
@@ -1711,22 +1777,35 @@ globalThis.StarportAgentsRoom = (() => {
   }
 
   let choiceEpoch = 0, pendingChoice = null;
-  function chooseRoomGear(base, gearId) {
+  let draftInputVersion = 0;
+  prompt()?.addEventListener('input', () => draftInputVersion++);
+  function selectionContext({ protectDraft = false } = {}) {
+    const revision = viewRevision, key = draftKey(), group = currentGroupId(), chatId = state.chat?.id;
+    const draftSnapshot = () => JSON.stringify([draftInputVersion, prompt()?.value,
+      globalThis.StarportComposer?.ids(), globalThis.StarportMentionPicker?.refs(prompt()?.value || '')]);
+    const snapshot = protectDraft ? draftSnapshot() : null;
+    return () => revision === viewRevision && key === draftKey() && group === currentGroupId() &&
+      chatId === state.chat?.id && (!protectDraft || snapshot === draftSnapshot());
+  }
+
+  function chooseRoomGear(base, gearId, { isCurrent = selectionContext(), onSelected, preserveRoute = false } = {}) {
     const choice = base.gears?.find(item => item.id === gearId);
-    if (!choice) return;
-    if (!hasModel(choice, base.provider)) return Room.openGearDialog(W.companion(base.id), gearId, chooseRoomGear);
+    if (!choice || !isCurrent()) return;
+    const applyGear = (saved, id) => chooseRoomGear(saved, id, { isCurrent, onSelected, preserveRoute });
+    if (!hasModel(choice, base.provider)) return Room.openGearDialog(W.companion(base.id), gearId, applyGear);
     const ticket = ++choiceEpoch;
     const roomId = currentGroupId() || 'default';
     const chatId = state.chat?.id;
     const sameView = () => ticket === choiceEpoch && chatId === state.chat?.id && roomId === (currentGroupId() || 'default');
     const apply = async () => {
-      if (!sameView()) return false;
+      if (!sameView() || !isCurrent()) return false;
       requireGearSupport(W.data, { equal: true });
       const selected = withGear(W.companion(base.id), base.gears.find(gear => gear.id === gearId));
-      setCollabMode(chatId, false);
-      await selectCompanion(selected, sameView);
-      if (sameView()) prompt()?.focus();
-      return sameView();
+      if (!preserveRoute) setCollabMode(chatId, false);
+      if (!await selectCompanion(selected, () => sameView() && isCurrent()) || !sameView() || !isCurrent()) return false;
+      prompt()?.focus();
+      onSelected?.();
+      return true;
     };
     const job = (pendingChoice || Promise.resolve()).then(apply).catch(err => { toast(err.message); return false; });
     pendingChoice = job;
@@ -1734,87 +1813,108 @@ globalThis.StarportAgentsRoom = (() => {
     return job;
   }
 
-  function openNewCompanionGear(comp) {
-    const pending = comp.gears?.find(g => g.id === comp.gearId && !hasModel(g, comp.provider)) ||
-      comp.gears?.find(g => !hasModel(g, comp.provider) && (g.provider || comp.provider) === comp.provider);
-    Room.openGearDialog(W.companion(comp.id) || comp, pending?.id || null, chooseRoomGear);
+  function openCompanionGear(comp, id, options = {}) {
+    const base = W.companion(comp.id) || comp;
+    const { isCurrent = selectionContext() } = options;
+    const placeholder = base.gears?.find(g => (g.provider || base.provider) === id && !hasModel(g, base.provider));
+    Room.openGearDialog(base, placeholder?.id || null,
+      (saved, gearId) => chooseRoomGear(saved, gearId, { ...options, isCurrent }), { provider: id });
   }
 
-  function requestModel() {
+  function pickCompanion(comp, readiness, options) {
+    const base = W.companion(comp.id) || comp;
+    if (readiness.gear) return chooseRoomGear(base, readiness.gear.id, options);
+    if (readiness.direct) return openCompanionGear(base, readiness.id, options);
+    return setup()?.open(readiness.id, { ...options, companion: base });
+  }
+
+  function openCompanionPicker(options) {
+    const trigger = ['composer-provider', 'prompt-enhance', 'composer-participants', 'prompt']
+      .map(id => document.getElementById(id)).find(node => node?.getClientRects().length);
+    if (!trigger) return false;
+    openGearPopup(trigger, null, options);
+    return true;
+  }
+
+  function requestModel({ origin = 'send', ...options } = {}) {
+    const roomOptions = { isCurrent: selectionContext({ protectDraft: true }), preserveRoute: true, origin, ...options };
     const comp = activeCompanion();
-    if (comp && !hasModel(composerGear(comp, currentProvider()), comp.provider)) {
-      openNewCompanionGear(comp);
+    if (comp) {
+      const p = currentProvider();
+      const readiness = setup()?.readiness(comp.defaultProvider || comp.provider, p?.id || comp.provider, null);
+      if (!readiness) return false;
+      pickCompanion(comp, readiness, roomOptions);
       return true;
     }
-    if (!comp && !state.chat) {
-      document.getElementById('composer-provider')?.click();
-      return true;
-    }
-    return false;
+    return openCompanionPicker(roomOptions);
   }
 
-  function startSetupChat(id, name, owner = id, companionId) {
-    const members = workbenchMembers();
-    const companion = companionId ? members.find(c => c.id === companionId) :
-      owner !== id && members.find(c => c.provider === owner);
-    if (companion) {
-      const base = W.companion(companion.id) || companion;
+  function startSetupChat(id, name, owner = id, companionId, options = {}) {
+    const { isCurrent = selectionContext(), selection, useCurrentModel, onSelected } = options;
+    if (!isCurrent()) return;
+    const chosen = typeof selection === 'function' ? selection() : selection;
+    if (useCurrentModel && chosen?.model?.trim() && (id !== 'deepseek' || (chosen.service || chosen.provider)?.trim())) {
+      prompt()?.focus();
+      onSelected?.();
+      return;
+    }
+    const members = W.companions();
+    const base = companionId ? W.companion(companionId) : members.find(c => c.provider === owner);
+    const pickOptions = { ...options, isCurrent };
+    if (base) {
       const ready = [rememberedGear(base), ...(base.gears || [])].find(g => g && (g.provider || base.provider) === id && hasModel(g, base.provider));
-      if (ready) return chooseRoomGear(base, ready.id);
-      const placeholder = base.gears?.find(g => (g.provider || base.provider) === id && !hasModel(g, base.provider));
-      return Room.openGearDialog(base, placeholder?.id || null, chooseRoomGear, { provider: id });
+      if (ready) return chooseRoomGear(base, ready.id, pickOptions);
+      return openCompanionGear(base, id, pickOptions);
     }
-    const matching = members.find(c => c.provider === id && c.gears?.length) ||
-      members.find(c => c.gears?.some(g => g.provider === id));
-    if (matching) {
-      const base = W.companion(matching.id);
-      const gear = [rememberedGear(base), ...base.gears].find(g => g && (g.provider || base.provider) === id);
-      if (gear) return chooseRoomGear(base, gear.id);
-    }
-    const pending = members.find(c => c.provider === id && !c.gears?.length);
-    if (pending) return openNewCompanionGear(pending);
-    const group = currentGroupId();
+    if (companionId) return;
     Room.openCompanionConfig(null, { worldMeta, defaultProvider:id, defaultName:name,
       onCreated: saved => {
-        if (!state.chat && group === currentGroupId()) return chooseRoomGear(saved, saved.gears[0].id);
+        if (isCurrent() && saved.gears[0]) return chooseRoomGear(saved, saved.gears[0].id, pickOptions);
       }
     });
   }
 
-  function createWelcomeCompanion() {
+  function createWelcomeCompanion(options) {
+    if (options?.isCurrent?.() === false) return;
+    const providers = state.providers || [];
+    const ready = providers.filter(p => setup()?.canSelect(p));
+    const current = activeCompanion()?.provider;
+    const preferred = ready.find(p => p.id === current) || ready[0] || providers.find(p => p.installed && !p.retired);
     Room.openCompanionConfig(null, {
-      worldMeta, defaultProvider: activeCompanion()?.provider || (state.providers || []).find(p => p.installed && !p.retired)?.id || 'codex'
+      worldMeta, defaultProvider: preferred?.id,
+      onCreated: options && (saved => saved.gears[0] && chooseRoomGear(saved, saved.gears[0].id, options))
     });
+  }
+
+  function extraTools(members, includeOfflineOllama = false) {
+    return (state.providers || []).filter(p => !p.retired && (
+      p.id === 'ollama' && includeOfflineOllama && p.installed ||
+      setup()?.canSelect(p) && !members.some(([comp]) => companionUsesProvider(comp, p.id))
+    ));
   }
 
   function renderWelcomeCompanions(root) {
     if (!root || state.chat || !state.loaded || W.status !== 'ready') return;
-    const setup = globalThis.StarportSetup;
+    const connection = setup();
     const groupId = currentGroupId(), active = activeCompanion();
     const providers = state.providers || [];
-    const people = workbenchMembers(groupId).map(comp => {
-      const gear = readyGear(comp, groupId);
-      const providerId = rememberedGear(comp, groupId, null)?.provider || comp.provider;
-      const target = gear ? null : setupTarget(providerId);
-      const installed = providers.some(p => p.id === providerId && p.installed && p.status !== 'missing' && !p.retired) ||
-        !!setup?.reachable?.(comp.provider);
-      return [comp, gear, target?.id, installed];
-    });
-    const hasReady = people.some(([, gear]) => gear);
-    const extra = providers.filter(p => setup?.connected(p) &&
-      !people.some(([comp]) => companionUsesProvider(comp, p.id)));
-    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people, extra.map(p => [p.id,p.name]),
-      tr('请选择模型'), tr('创建新伙伴'), tr('使用其他工具')]);
+    const people = displayMembers(workbenchMembers(groupId), groupId);
+    const hasReady = people.some(([, readiness]) => readiness.gear);
+    const extra = extraTools(people, true);
+    const intro = document.getElementById('welcome-setup-intro');
+    if (intro) intro.hidden = people.some(([, readiness]) => ['ready', 'select-model'].includes(readiness.state)) ||
+      providers.some(p => connection?.canSelect(p));
+    const signature = JSON.stringify([groupId, active?.id, active?.gearId, people,
+      extra.map(p => [p.id, p.name, connection?.phase(p)]), i18n.language, !!W.data?.workbenchOrderCustom]);
     if (root.dataset.signature === signature) return;
     root.dataset.signature = signature;
-    const card = ([comp, readyPreset, unavailable, installed]) => {
-      const selected = active?.id === comp.id;
-      const gear = selected && readyPreset ? composerGear(active, null) || readyPreset : readyPreset;
-      const pick = () => unavailable ? setup.open(unavailable, { origin: 'welcome', companion: comp }) :
-        gear ? chooseRoomGear(comp, gear.id) : openNewCompanionGear(comp);
+    const card = ([comp, readiness]) => {
+      const { gear } = readiness;
+      const selected = active?.id === comp.id && active.gearId === (gear || readiness.configuredGear)?.id;
+      const pick = () => pickCompanion(comp, readiness, { origin: 'welcome' });
       const select = el('button', { type: 'button', class: 'welcome-companion-pick',
         'aria-pressed': gear ? String(selected) : null,
-        'aria-haspopup': unavailable ? 'dialog' : null, onclick: pick
+        'aria-haspopup': gear ? null : 'dialog', onclick: pick
       }, [avatar(comp), el('strong', { text: comp.name }), selected && gear ? el('span', { class: 'welcome-companion-check', text: '✓', 'aria-hidden': 'true' }) : null]);
       const name = gearDisplayName(gear);
       const editDirectly = comp.gears?.length === 1 && isImplicitDefaultGear(gear);
@@ -1823,32 +1923,36 @@ globalThis.StarportAgentsRoom = (() => {
         'aria-haspopup': 'dialog', 'aria-expanded': 'false',
         onclick: () => editDirectly ? Room.openGearDialog(comp, gear.id, chooseRoomGear) : openGearPopup(trigger, comp)
       }, [el('span', { text: [name, gear.effort && effortName(gear.effort)].filter(Boolean).join(' · ') }), icon('chevron')]) :
-        el('button', { type: 'button', class: 'welcome-companion-waiting', text: name, 'aria-haspopup': 'dialog', onclick: pick });
-      return el('div', { class: 'welcome-companion-card' + (selected && gear ? ' selected' : '') +
-        (gear ? '' : ' pending') + (installed ? ' installed' : ''), 'data-companion-id': comp.id }, [select, trigger]);
+        el('button', { type: 'button', class: 'welcome-companion-waiting', text: tr(readinessLabels[readiness.state]),
+          title: readiness.configuredGear && gearDisplayName(readiness.configuredGear), 'aria-haspopup': 'dialog', onclick: pick });
+      return el('div', { class: 'welcome-companion-card' + (selected ? ' selected' : '') +
+        (gear ? '' : ' pending') + (readiness.state === 'select-model' ? ' installed' : ''),
+        'data-readiness': readiness.state, 'data-companion-id': comp.id }, [select, trigger]);
     };
     const grid = el('div', { class: 'welcome-companion-grid' + (hasReady ? ' ready' : '') }, people.map(card));
     root.replaceChildren(grid,
       el('div', { class: 'welcome-connection-links' }, [
         ...extra.map(p => el('button', { type: 'button', class: 'room-text-action', text: tr('使用 {name}', {name:p.name}),
-          onclick: () => setup.chat(p.id) })),
-        el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'), onclick: createWelcomeCompanion }),
+          onclick: () => connection.canSelect(p) ? connection.chat(p.id) : connection.open(p.id, { origin: 'welcome' }) })),
+        el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'), onclick: () => createWelcomeCompanion() }),
         extra.length ? null : el('button', { type: 'button', class: 'room-text-action', text: tr('使用其他工具'),
           onclick: () => StarportSettings.open('connections') })
       ]));
   }
 
-  function gearActionsMenu(base, selectedId, finish) {
+  function gearActionsMenu(base, selectedId, finish, options) {
     const gears = base.gears || [];
     const rows = el('div', { class: 'gear-rows' });
     const node = el('div', { class: 'gear-popup gear-actions-menu sp-menu', role: 'dialog', 'aria-label': tr('档位') }, rows);
     const openEditor = id => {
       finish(true);
+      if (options?.isCurrent?.() === false) return;
       Room.openGearDialog(base, id, (saved, gearId) => {
-        if (gearId !== id) return chooseRoomGear(saved, gearId);
+        if (options?.isCurrent?.() === false) return;
+        if (gearId !== id || options?.onSelected) return chooseRoomGear(saved, gearId, options);
         const active = activeCompanion();
         if (active?.id === saved.id && composerGear(active, null)?.id === gearId) {
-          return refreshSavedGlobalCompanion(saved.id);
+          return options?.preserveRoute ? chooseRoomGear(saved, gearId, options) : refreshSavedGlobalCompanion(saved.id);
         }
       });
     };
@@ -1856,7 +1960,7 @@ globalThis.StarportAgentsRoom = (() => {
       const summary = modelLine({ ...gear, provider: gear.provider || base.provider });
       const name = gearDisplayName(gear);
       const pick = el('button', { class: 'gear-pick', type: 'button', title: name,
-        'aria-pressed': String(gear.id === selectedId), onclick: () => { finish(); chooseRoomGear(base, gear.id); } }, [
+        'aria-pressed': String(gear.id === selectedId), onclick: () => { finish(); chooseRoomGear(base, gear.id, options); } }, [
         el('span', { class: 'gear-copy' }, [el('span', { text: name }), el('small', { text: summary, title: summary })]),
         gear.id === selectedId ? icon('check') : null
       ]);
@@ -1875,7 +1979,7 @@ globalThis.StarportAgentsRoom = (() => {
               gears: next, expectedGears: gears, expectedProvider: base.provider, resetRemovedGearTuning: true
             });
             verifyGearList(saved, next, { previous: gears, refreshed: W.companion(base.id) });
-            await refreshSavedGlobalCompanion(base.id);
+            if (!options?.onSelected) await refreshSavedGlobalCompanion(base.id);
             closeDialog(shell);
           } });
       }, 'gear-remove');
@@ -1898,7 +2002,8 @@ globalThis.StarportAgentsRoom = (() => {
     items[next]?.focus();
   }
 
-  function openGearPopup(trigger, base = null) {
+  function openGearPopup(trigger, base = null, options = {}) {
+    options = { isCurrent: selectionContext(), ...options };
     if (sidebarGearChoice?.trigger === trigger) return sidebarGearChoice.close(true);
     sidebarGearChoice?.close();
     composerPopup?.close();
@@ -1906,7 +2011,7 @@ globalThis.StarportAgentsRoom = (() => {
     const listeners = new AbortController();
     const signal = listeners.signal;
     const key = [state.chat?.id, currentGroupId()].join('/');
-    const list = base ? gearActionsMenu(base, activeCompanion()?.id === base.id ? composerGear(activeCompanion(), currentProvider())?.id : rememberedGear(base)?.id, close) :
+    const list = base ? gearActionsMenu(base, activeCompanion()?.id === base.id ? composerGear(activeCompanion(), currentProvider())?.id : rememberedGear(base)?.id, close, options) :
       el('div', { id: 'room-provider-popover', class: 'gear-popup room-provider-popover sp-menu', role: 'dialog', 'aria-label': tr('对话伙伴') });
     let submenu, owner, hoverTimer;
     function closeSub(restore = false) {
@@ -1968,12 +2073,13 @@ globalThis.StarportAgentsRoom = (() => {
     }
     function expand(row, comp, focus = false) {
       clearTimeout(hoverTimer);
+      if (!row.querySelector('.gear-person-expand')) return;
       if (row !== owner) {
         closeSub();
         owner = row;
         const current = activeCompanion();
         const selectedId = current?.id === comp.id ? composerGear(current, currentProvider())?.id : rememberedGear(comp)?.id;
-        submenu = gearActionsMenu(W.companion(comp.id) || comp, selectedId, close);
+        submenu = gearActionsMenu(W.companion(comp.id) || comp, selectedId, close, options);
         submenu.onpointerenter = () => clearTimeout(hoverTimer);
         document.body.append(submenu);
         row.querySelector('.gear-person-expand').setAttribute('aria-expanded', 'true');
@@ -1981,19 +2087,29 @@ globalThis.StarportAgentsRoom = (() => {
       }
       if (focus) (submenu.querySelector('[aria-pressed="true"]') || submenu.querySelector('button:not(:disabled)'))?.focus();
     }
-    if (!base) {
-      const members = W.status === 'ready' ? currentRoom().members : [];
-      for (const comp of members) {
-        const last = rememberedGear(comp);
-        const name = gearDisplayName(last);
+    let peopleSignature;
+    function refreshPeople() {
+      if (base) return;
+      const members = W.status === 'ready' ? displayMembers(currentRoom().members) : [];
+      const extra = extraTools(members);
+      const signature = JSON.stringify([i18n.language, extra.map(p => [p.id, p.name]), members.map(([comp, readiness]) =>
+        [comp.id, comp.name, comp.avatar, comp.avatarImage, readiness.state, readiness.id, readiness.direct, readiness.gear])]);
+      if (peopleSignature === signature) return;
+      peopleSignature = signature;
+      const focus = document.activeElement.closest('.gear-person') || owner;
+      const focusedId = focus?.dataset.companionId;
+      const focusExpand = document.activeElement.matches('.gear-person-expand');
+      const scroll = list.scrollTop;
+      closeSub();
+      list.replaceChildren();
+      for (const [comp, readiness] of members) {
+        const name = readiness.gear ? gearDisplayName(readiness.gear) : tr(readinessLabels[readiness.state]);
         const primary = el('button', { class: 'gear-person-pick', type: 'button', title: comp.name + ' ' + name,
-          onclick: () => {
-            if (!last) return expand(row, comp, true);
-            close(); chooseRoomGear(comp, last.id);
-          } }, [avatar(comp), el('span', { text: comp.name }), el('small', { text: name, title: name })]);
+          onclick: () => { close(); pickCompanion(comp, readiness, options); }
+        }, [avatar(comp), el('span', { text: comp.name }), el('small', { text: name, title: name })]);
         const arrow = el('button', { class: 'gear-person-expand', type: 'button', 'aria-expanded': 'false',
           'aria-label': comp.name + ' · ' + tr('档位'), onclick: () => expand(row, comp, true) }, icon('chevron'));
-        const row = el('div', { class: 'gear-person', 'data-companion-id': comp.id }, [primary, arrow]);
+        const row = el('div', { class: 'gear-person', 'data-companion-id': comp.id }, [primary, readiness.gear ? arrow : null]);
         row.onpointerenter = event => {
           clearTimeout(hoverTimer);
           if (event.pointerType === 'mouse') hoverTimer = setTimeout(() => expand(row, comp), owner ? 200 : 100);
@@ -2004,13 +2120,30 @@ globalThis.StarportAgentsRoom = (() => {
         };
         list.append(row);
       }
+      for (const p of extra) {
+        list.append(el('button', { type: 'button', class: 'gear-add gear-extra-tool', 'data-provider': p.id,
+          text: tr('使用 {name}', { name: p.name }), onclick: () => {
+            close();
+            setup().chat(p.id, p.id, undefined, options);
+          } }));
+      }
       list.append(el('button', { type: 'button', class: 'gear-add', text: '＋ ' + tr('新建伙伴'),
-        onclick: () => { close(); Room.openCompanionConfig(null, { worldMeta }); } }));
+        onclick: () => { close(); createWelcomeCompanion(options); } }));
+      list.scrollTop = scroll;
+      if (list.isConnected) {
+        position();
+        if (focusedId) {
+          const row = [...list.children].find(item => item.dataset.companionId === focusedId);
+          (row?.querySelector(focusExpand ? '.gear-person-expand' : '.gear-person-pick') ||
+            list.querySelector('button'))?.focus({ preventScroll: true });
+        }
+      }
     }
+    refreshPeople();
     document.body.append(list);
     trigger.setAttribute('aria-expanded', 'true');
     position();
-    sidebarGearChoice = { close, position, trigger };
+    sidebarGearChoice = { close, position, trigger, refreshPeople };
     (list.querySelector('[aria-pressed="true"]') || list.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
     document.addEventListener('pointerdown', event => {
       if (!trigger.contains(event.target) && !list.contains(event.target) && !submenu?.contains(event.target)) close();
@@ -2095,8 +2228,8 @@ globalThis.StarportAgentsRoom = (() => {
     renderSidebarBond(activeId, true);
     const mentionedIds = new Set(W.mentioned(prompt()?.value || '', mentionMembers()).map(c => c.id));
     const rows = [];
-    for (const c of room.members) {
-      rows.push(sidebarCompanionRow(c, { activeId, mentionedIds }));
+    for (const [c, readiness] of displayMembers(room.members)) {
+      rows.push(sidebarCompanionRow(c, readiness, { activeId, mentionedIds }));
     }
 
     if (rows.length) {
@@ -2384,7 +2517,7 @@ globalThis.StarportAgentsRoom = (() => {
 
   function composerPlaceholder({ mode, template } = composerRoute(prompt()?.value || '', mentionMembers())) {
     return mode === 'collab' ? tr('以「{name}」协作发送…', { name: W.collabName(template) }) :
-      t(prompt()?.dataset.i18nPlaceholder || '写下你想继续的事…');
+      t(state.chat && (state.messages?.length || state.messagePage?.hasOlder) ? '写下你想继续的事…' : '想让伙伴帮你做什么？');
   }
 
   let composerPopup;
@@ -3092,6 +3225,7 @@ globalThis.StarportAgentsRoom = (() => {
   function renderAll() {
     globalThis.syncChatBusy?.();
     globalThis.StarportMentionPicker?.refresh();
+    globalThis.StarportThemeCommand?.refresh();
     globalThis.StarportLegacyBrowserImport?.maybeMigrate();
     if (!state.chat && (draftCompanionId || draftDetachedProvider) &&
         draftCompanionGroup !== (state.draftGroup ?? null)) setDraftCompanion(null);
@@ -3102,6 +3236,7 @@ globalThis.StarportAgentsRoom = (() => {
     renderPanel();
     renderWelcomeCompanions(document.getElementById('welcome-providers'));
     renderComposerTools();
+    sidebarGearChoice?.refreshPeople();
     // A collaboration starting or finishing changes what the queue offers; it has no run of its own.
     globalThis.renderRun?.();
   }
@@ -3254,9 +3389,18 @@ globalThis.StarportAgentsRoom = (() => {
     confirmDraftCompanion,
     draftCompanionIsCurrent,
     finishDraftCompanion: draft => {
-      if (draftCompanionIsCurrent(draft)) setDraftCompanion(null);
+      if (draftCompanionIsCurrent(draft)) {
+        try { sessionStorage.removeItem(draftChoiceKey(state.draftGroup)); } catch {}
+        setDraftCompanion(null);
+      }
     },
-    clearDraftCompanion: () => setDraftCompanion(null),
+    clearDraftCompanion: (reset = false) => {
+      if (reset) {
+        try { sessionStorage.removeItem(draftChoiceKey(null)); } catch {}
+      }
+      setDraftCompanion(null);
+    },
+    selectionContext, openCompanionPicker,
     renderWelcomeCompanions, startSetupChat, requestModel, renderComposerProvider, rememberedGear, withGear,
     activeCompanionPillText, activeCompanionPillTitle, resolveComposerGear, reconcileActiveCompanionOptions, pendingGearChoice: () => pendingChoice,
     replyCompanion,

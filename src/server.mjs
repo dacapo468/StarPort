@@ -1,3 +1,4 @@
+import { assertDirectTarget } from './run-model.mjs';
 import { homedir } from 'node:os';
 import { dataDirectory, installedRelease } from './install-layout.mjs';
 import { beforeSchemaChange, markSchema } from '../scripts/package-data.mjs';
@@ -55,10 +56,14 @@ import { avatarBodyLimit, readAvatar, updateUserProfile, userProfile } from './u
 import { Intimacy, withTx } from './intimacy.mjs';
 import { MAX_CHART_BYTES } from '../public/world/rhythm/chart.js';
 import { PluginHost, coreChangedSince } from './plugins.mjs';
+import { Themes, handleThemes } from './themes/store.mjs';
+import { describeTheme, requireThemeReference } from './themes/turn.mjs';
 import { Workshop } from './workshop/manager.mjs';
 import { disabledEditor, handleWorkshop, withoutLatex, workshopStatic } from './workshop/http.mjs';
 import { createPluginAI } from './plugin-ai.mjs';
 import { createPluginTextAI } from './plugin-text-ai.mjs';
+import { createVoiceService } from './voice/service.mjs';
+import { createPromptEnhancer } from './prompt-enhance.mjs';
 import { createWorldLightChat } from './world-light-chat.mjs';
 import { Notifications } from './notifications.mjs';
 import { WindowsNotifier } from './notifier-windows.mjs';
@@ -76,6 +81,10 @@ function remoteRun(packet){
   return packet.run?{...packet,run:{...packet.run,approvals:[],inputReady:false,inputMode:null,steerableQueueIds:[]}}:packet;
 }
 async function body(req,limit=20*1024*1024,tooLarge){
+  if(Number(req.headers['content-length'])>limit){
+    req.resume();
+    throw Object.assign(new Error(tooLarge||'请求内容过长'),{status:413});
+  }
   let size=0;const chunks=[];
   // Keep the socket open long enough to send 413 if a streaming body exceeds its limit.
   for await(const chunk of req.iterator({destroyOnReturn:false})){
@@ -151,6 +160,8 @@ function worldAttentionTargets(store, runner) {
 
 export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(process.env.HARNESS_HUB_PORT||3210),mobilePort=port?port+1:0,mobileOptions,registry:customRegistry,antigravitySettingsFile=customRegistry?undefined:join(homedir(),'.gemini','antigravity-cli','settings.json'),implementations,historyConnect,claudeHistory,antigravityHistory,deepseekHistory,fileActions:customFileActions,clipboardActions:customClipboardActions,windowLauncher:customWindowLauncher,openUrl=openExternal,accountCenter=null,notifier:customNotifier=null,nativeNotifications=false,muteAlerts=process.env.STARPORT_MUTE_ALERTS==='1',examRoot=process.env.STARPORT_EXAM_ROOT||null,onShutdown,scheduleRestart=scheduleIdleRestart,hasCoreUpdate,intimacyClock={},pluginDir,pluginAi=null,modelManagerOptions,worldWeatherOptions={},seedBuiltinWorkbenchCompanions=!customRegistry,firstLanguage=false,workshopOptions}={}) {
   const release=installedRelease(root),workspaceDefault=release?homedir():dirname(root);
+  const appVersion=release?.version??JSON.parse(readFileSync(join(existsSync(join(root,'package.json'))?root:ROOT,'package.json'),'utf8')).version;
+  const versionAttribute=String(appVersion).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   mkdirSync(dataDir,{recursive:true});
   const desktopFullscreen=createDesktopFullscreen();
   const staticFile=createStaticCache();
@@ -243,11 +254,15 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const contextPacks=new ContextPacks({store,maintenance});
   runner.contextPack=contextPacks;runner.maintenance=maintenance;
   const aiService=pluginAi||createPluginAI({store,runner,workflows,registry,dataDir});
-  worldLightChat=createWorldLightChat({store,workflows,intimacy,inference:createPluginTextAI({root,dataDir,registry})});
+  const inference=createPluginTextAI({root,dataDir,registry});
+  const promptEnhancer=createPromptEnhancer({store,ai:aiService,inference});
+  worldLightChat=createWorldLightChat({store,workflows,intimacy,inference});
   const exportDownloads=chatExportDownloads();
-  const workshop=new Workshop({root,dataDir,store,release,...workshopOptions});
+  const themes=new Themes({dataDir,store,appVersion:release?.version,notify:snapshot=>broadcast('themes',snapshot)});
+  const workshop=new Workshop({root,dataDir,store,release,...workshopOptions,themes});
+  const voice=createVoiceService({workshop,workflows,store,inference});
   const plugins=new PluginHost({dir:pluginDir,dataDir,turnMcp:runner.turnMcp,onUiChange:manifest=>broadcast('plugins',manifest),
-    services:{store,attachments,root,workshop,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),
+    services:{store,attachments,root,workshop,voice,computerTarget:(chatId,metadata)=>runner.computerTarget(chatId,metadata),
       computerApprovalDetail:(chatId,id,runId)=>runner.computerApprovalDetail(chatId,id,runId),
       computerSelectionKey:(...args)=>runner.computerSelectionKey(...args),prompts:runner.prompts,ai:aiService,broadcast,worldWeatherOptions,seedBuiltinWorkbenchCompanions,focusTimerOptions:{muteAlerts}}});
   plugins.queue.then(({failed})=>{if(failed.length)console.warn('部分插件未能加载：',failed);});
@@ -285,7 +300,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     const activeTasks=runner.foreground().length+Number(memoryScan.busy),runningWorkflows=workflows.runs.size,startingWorkflows=workflows.starting.size;
     const jobIds=new Set([desktopLink.status().jobId,...profiles.status().profiles.map(profile=>profile.connection?.jobId)].filter(Boolean));
     const remoteJobs=jobIds.size,modelJobs=modelManager.activeJobs;
-    const busyCount=activeTasks+runningWorkflows+startingWorkflows+remoteJobs+modelJobs;
+    const busyCount=activeTasks+runningWorkflows+startingWorkflows+remoteJobs+modelJobs+Number(voice.busy)+Number(promptEnhancer.busy);
     return {activeTasks,runningWorkflows,startingWorkflows,remoteJobs,modelJobs,busyCount,busy:busyCount>0};
   }
   function runtimeStatus(port){
@@ -336,10 +351,15 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     }
     json(res,data,status,headers);
   }
-  function pluginRequest(req,res,url,source='remote'){
+  function pluginRequest(req,res,url,source='remote',desktop=false){
     const gone=new AbortController();
     res.once('close',()=>{if(!res.writableFinished)gone.abort();});
-    return Object.freeze({url,headers:req.headers,signal:gone.signal,source});
+    return Object.freeze({url,headers:req.headers,signal:gone.signal,source,
+      ...(url.pathname.startsWith('/api/latex/')?{desktop,
+        ...(desktop&&source==='local'&&url.pathname==='/api/latex/open-reference'?{
+          resolveFile:(reference,workspace)=>fileActions.resolve(reference,workspace)
+        }:{})
+      }:{})});
   }
   async function handle(req,res,isRemoteChannel){
     const address=server.address(), currentPort=typeof address==='object'?address?.port:port;
@@ -377,7 +397,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
       json(res,{error:'资源不存在'},404);return;
     }
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
-    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     if(!isRemoteChannel&&req.headers.origin && req.headers.origin!==base){json(res,{error:'拒绝跨站请求'},403);return;}
     if(req.headers['sec-fetch-site']==='cross-site' && path.startsWith('/api/')){json(res,{error:'拒绝跨站请求'},403);return;}
     try{
@@ -424,7 +444,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           }
         }
       }
-      if(path==='/health' && req.method==='GET'){json(res,{app:'harness-hub',version:release?.version||'0.2.0',port:currentPort,root,pid:process.pid,startedAt,dataDir,...release?{packaged:true}:{}});return;}
+      if(path==='/health' && req.method==='GET'){json(res,{app:'harness-hub',version:appVersion,port:currentPort,root,pid:process.pid,startedAt,dataDir,...release?{packaged:true}:{}});return;}
       const groupWindowRoute=/^\/group-windows\/([A-Za-z0-9_-]{43})(?:\/api(\/.*))?$/.exec(path);
       if(groupWindowRoute){const[,windowId,route]=groupWindowRoute;if(!route){if(req.method!=='GET')throw Object.assign(Error('请求方法无效'),{status:405});const html=await groupWindows.html(windowId);res.writeHead(200,{'Content-Type':mime['.html'],'Cache-Control':'no-store'});res.end(html);return;}if(!['GET','HEAD'].includes(req.method)&&req.headers.origin!==base)throw Object.assign(Error('操作需要同源来源'),{status:403});const result=await groupWindows.api(windowId,req.headers['x-starport-group-window'],route+url.search,req.method,['GET','HEAD'].includes(req.method)?undefined:await body(req,200000));if(route==='/windows'&&windowLauncher.mode==='windows'){await windowLauncher.openLocal(base+'/group-windows/'+result.windowId);result.opened=true;}json(res,result);return;}
       if(path.startsWith('/api/')) {
@@ -536,6 +556,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           const deviceRoute=/^\/api\/mobile\/devices\/([a-z0-9-]+)$/.exec(path);
           if(deviceRoute&&req.method==='DELETE'){json(res,mobileLink.revoke(deviceRoute[1]));return;}
         }
+        if(path==='/api/themes'||path.startsWith('/api/themes/')){
+          if(!isRemoteChannel&&!['GET','HEAD'].includes(req.method)&&!equal(req.headers['x-hub-token'],token)){
+            json(res,{error:'操作需要本机令牌'},403);return;
+          }
+          await handleThemes({themes,req,res,url,remote:isRemoteChannel,json,body:(limit,tooLarge)=>body(req,limit,tooLarge)});return;
+        }
         if(path==='/api/events'&&req.method==='GET'){
           const page=url.searchParams.get('client');
           const busy=page==='world-2d'?intimacy.busySnapshot():null;
@@ -545,6 +571,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive',...isRemoteChannel?{'X-Accel-Buffering':'no'}:{}});res.write(': connected\n\n');clients.add(res);
           if(deviceId)mobileLink.onChange({connectionChanged:true});
           const timer=setInterval(()=>res.write('event: heartbeat\ndata: {}\n\n'),15000);notifications.connect(page);
+          res.write('event: themes\ndata: '+JSON.stringify(themes.snapshot())+'\n\n');
           if(busy)res.write(`event: world-busy\ndata: ${JSON.stringify(busy)}\n\n`);
           res.on('close',()=>{clearInterval(timer);clients.delete(res);if(deviceId)mobileLink.onChange({connectionChanged:true});notifications.disconnect(page);});return;
         }
@@ -680,6 +707,22 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         if(contextResult){json(res,contextResult.data,contextResult.status);return;}
         const maintenanceResult=await maintenance.handle(req.method,path,null,url);
         if(maintenanceResult){json(res,maintenanceResult.data,maintenanceResult.status);return;}
+        if(path==='/api/prompt-enhance'){
+          if(req.method!=='POST'){json(res,{error:'enhance_request'},405);return;}
+          if(!localWorkshop&&!(isRemoteChannel&&deviceId)){json(res,{error:'enhance_request'},403);return;}
+          const {signal}=pluginRequest(req,res,url,source);
+          json(res,await promptEnhancer.generate(await body(req,90000),signal));
+          return;
+        }
+        if(path.startsWith('/api/voice/')){
+          if(req.method!=='POST'){json(res,{error:'voice_request'},405);return;}
+          if(!localWorkshop&&!(isRemoteChannel&&deviceId)){json(res,{error:'voice_desktop'},403);return;}
+          const action=path.slice('/api/voice/'.length);
+          const input=await body(req,action==='audio'?90000:16384);
+          const {signal}=pluginRequest(req,res,url,source);
+          json(res,await voice.request(action,input,{plugins,signal,device:deviceId}));
+          return;
+        }
         if(path==='/api/workshop'||path.startsWith('/api/workshop/')){
           const {signal}=pluginRequest(req,res,url,source);
           const result=await handleWorkshop({workshop,path,method:req.method,read:limit=>body(req,limit),local:localWorkshop,signal});
@@ -730,7 +773,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         }
         const pluginBodyLimit=(path==='/api/world/avatar'||path==='/api/world/prop')?96*1024*1024:path==='/api/world/portrait'?33*1024*1024:path==='/api/world/companion-avatar'?16*1024*1024:4*1024*1024;
         const pluginResult=await plugins.handle(req.method,path,limit=>body(req,Math.min(Number(limit)||pluginBodyLimit,96*1024*1024)),
-          pluginRequest(req,res,url,source));
+          pluginRequest(req,res,url,source,!isRemoteChannel&&!forwarded));
         if(pluginResult?.status===200&&path==='/api/world/state'&&req.method==='GET'){
           json(res,{...pluginResult.data,attentionTargets:worldAttentionTargets(store,runner)},200,pluginResult.headers);return;
         }
@@ -898,8 +941,9 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           res.writeHead(200,{...headers,'Content-Length':file.bytes.length});
           res.end(req.method==='HEAD'?undefined:file.bytes);return;
         }
-        const fileActionRoute=path.match(/^\/api\/files\/(resolve|open|run|reveal|open-with)$/);
+        const fileActionRoute=path.match(/^\/api\/files\/(resolve|open|run|reveal|open-with|open-tex-default)$/);
         if(fileActionRoute&&req.method==='POST'){
+          if(fileActionRoute[1]==='open-tex-default'&&!localWorkshop)throw Object.assign(new Error('此操作仅限本机同源请求'),{status:403});
           const data=await body(req,16384),chat=data.chatId?store.chat(data.chatId):null;
           if(data.chatId&&!chat)throw Object.assign(new Error('对话不存在'),{status:404});
           if(chat&&!chat.workspace)throw new Error('当前对话没有工作目录');
@@ -1218,6 +1262,8 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
 
           }
           const options=runner.preferences.newChatOptions(data.options);
+          if(workbench&&data.directToolSelected===true)options.directToolSelected=true;
+          else if(workbench&&data.placeholderProvider===true&&!data.companionId)options.placeholderProvider=true;
           const provider=data.provider||'codex';
           const {chat,boundCompanionId}=withTx(store.db,()=>{
             requireRegisteredProvider(store,provider);
@@ -1230,6 +1276,7 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             const boundCompanionId=requested?.id??null;
             const chat=store.newChat({title:typeof data.title==='string'&&data.title.trim()?data.title.trim().slice(0,200):'新对话',provider,workspace,workspaces:initialWorkspaces,options,project_bound:Number(workbench),project_id:workbench?project?.id||null:null,world_visible:Number(!workbench),follow_project:Number(follow&&!!project)});
             if(workbench&&boundCompanionId)return {chat:workflows.bindWorkbenchCompanion(chat,data),boundCompanionId};
+            if(workbench)assertDirectTarget(data.expectedTarget,provider,options[provider],null,null);
             if(boundCompanionId)store.setSetting('world.chatCompanions',{
               ...store.setting('world.chatCompanions',{}),[chat.id]:boundCompanionId
             });
@@ -1242,6 +1289,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         const queueRoute=path.match(/^\/api\/chats\/([\w-]+)\/queue(?:\/([\w-]+)(?:\/(steer|send|edit|cancel-edit|refresh-seats))?)?$/);
         if(queueRoute){
           const[,id,item,action]=queueRoute;if(!store.chat(id))throw Object.assign(new Error('对话不存在'),{status:404});
+          if(!action&&req.method==='POST'){
+            if(item==='pause'){json(res,runner.pauseQueue(id));return;}
+            if(item==='resume'){json(res,await runner.resumeQueue(id));return;}
+          }
           if(!item&&req.method==='GET'){json(res,store.queue.snapshot(id));return;}
           if(!item&&req.method==='PATCH'){json(res,runner.moveQueued(id,await body(req)));return;}
           if(!item&&req.method==='POST'){
@@ -1345,6 +1396,11 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
             const provider=patch.provider||chat.provider;
             if(raw.options){validateOptions(provider,raw.options);patch.options={...chat.options,[provider]:validateOptions(provider,{...chat.options[provider],...raw.options})};}
             else if(patch.provider&&!Object.hasOwn(chat.options,provider))patch.options={...chat.options,[provider]:validateOptions(provider,runner.preferences.all()[provider])};
+            if(chat.project_bound&&!chat.options?.desk&&(patch.provider||
+              chat.options.placeholderProvider&&typeof raw.options?.model==='string'&&raw.options.model.trim())){
+              patch.options={...(patch.options||chat.options),directToolSelected:true};
+              delete patch.options.placeholderProvider;
+            }
             store.updateChat(id,patch);projectFolders.sync([id]);
             if(raw.options&&raw.rememberPermissions!==false&&!chat.options?.desk&&
               !Object.hasOwn(store.setting('world.chatCompanions',{})||{},id)){
@@ -1354,11 +1410,14 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
           }
           if(action==='messages'&&req.method==='POST'){
             const data=await body(req);
-            if(source==='local'&&data.computerAuthorizationVersion!=null&&!Number.isSafeInteger(data.computerAuthorizationVersion))
+            const themeBrief=!chat.options?.desk&&!data.replyTo?describeTheme(data.text):null;
+            if(themeBrief==='')requireThemeReference(themeBrief,runner.checkAttachments(data.attachments??[]));
+            const themeTurn=themeBrief!==null;
+            if(source==='local'&&!themeTurn&&data.computerAuthorizationVersion!=null&&!Number.isSafeInteger(data.computerAuthorizationVersion))
               throw Object.assign(new Error('电脑操作授权版本无效。'),{status:400});
             const accepted=await intimacy.request('chat_message',id,data,(workId,receipt)=>runner.start(id,data.text,data.attachments||[],{
-              publicDeskSend:!!chat.options?.desk,replyTo:data.replyTo,companionId:data.companionId,gearId:data.gearId,disableContextTools:data.disableContextTools===true,workId,receipt,localDirect:source==='local',...data.runRef!=null?{runRef:data.runRef}:{},
-              computerAuthorizationVersion:source==='local'?(data.computerAuthorizationVersion??null):null,
+              publicDeskSend:!!chat.options?.desk,themeCommand:!chat.options?.desk,replyTo:data.replyTo,companionId:data.companionId,gearId:data.gearId,expectedTarget:data.expectedTarget,disableContextTools:data.disableContextTools===true,workId,receipt,localDirect:source==='local',...data.runRef!=null?{runRef:data.runRef}:{},
+              computerAuthorizationVersion:source==='local'&&!themeTurn?(data.computerAuthorizationVersion??null):null,
             }));
             if(!data.replyTo)drafts.consume(id,data.draftReceipt);
             json(res,accepted,202);return;
@@ -1441,11 +1500,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
         }
         let html=(await readFile(join(root,'public','index.html'),'utf8')).replace('__HUB_TOKEN__',isRemoteChannel?'':token).replace('<!--HUB_STORAGE-->',()=>seed)
           .replace('<!--FIRST_LANGUAGE-->',languageMeta)
+          .replace('<!--STARPORT_VERSION-->',()=>'<meta name="starport-version" content="'+versionAttribute+'">')
           .replace('<!--FIRST_THEME-->',!isRemoteChannel&&store.setting('workbench.firstTheme',false)?'<meta name="starport-first-theme">':'');
         if(workshop.managed)html=withoutLatex(html);
         if(isRemoteChannel){
           // The inline loading view can paint without waiting for the desktop bootstrap scripts.
-          html=html.replace(/<script src="\/(boot-guard|window-profile|theme)\.js"/g,'<script defer src="/$1.js"');
+          html=html.replace(/<script src="\/(boot-guard|window-profile|theme-engine|theme)\.js"/g,'<script defer src="/$1.js"');
           const inlineBoot=html.match(/<script id="starport-mobile-boot-script">([\s\S]*?)<\/script>/)?.[1];
           if(inlineBoot){
             const hash=createHash('sha256').update(inlineBoot.replace(/\r\n?/g,'\n')).digest('base64');
@@ -1573,9 +1633,10 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
   const server=createServer((req,res)=>dispatch(req,res,false));
   const mobileServer=createServer((req,res)=>dispatch(req,res,true));
   const mobileLink=new MobileLink({...mobileOptions,root,openUrl,store,server:mobileServer,port:mobilePort,clients,onChange:data=>broadcast('mobile-devices',data||{})});
-  const hub={server,mobileServer,mobileLink,workshop,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,modelManager,
+  const hub={server,mobileServer,mobileLink,workshop,themes,store,registry,runner,workflows,notifications,attachments,token,intimacy,memorySync,desktopLink,profiles,groupWindows,hosting,compactor,maintenance,contextPacks,plugins,modelManager,
     async listen(){
       await workshop.ready;
+      await themes.ready();
       await new Promise((ok,fail)=>{server.once('error',fail);server.listen(port,'127.0.0.1',ok);});
       await mobileLink.resume().catch(error=>console.warn(error.message));
       memorySync.start();workflows.start();maintenance.start();await hosting.resume();await desktopLink.resume();await profiles.resume();
@@ -1600,10 +1661,12 @@ export function createHub({root=ROOT,dataDir=dataDirectory(root),port=Number(pro
     async close(){
       workflows.closing=runner.closing=true;
       worldLightChat.close();
+      promptEnhancer.close();
+      voice.close();
       const maintenanceDone=Promise.allSettled([maintenance.close(),memoryScan.close()]);
       const results=await Promise.allSettled([workflows.close(),runner.close(),modelManager.close()]);
       await mobileLink.close();notifications.close();await profiles.close();await desktopLink.close();await hosting.close();
-      await workshop.close();await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();
+      await workshop.close();await themes.close();await plugins.close();await memorySync.close();await history.close();for(const c of clients)c.end();server.closeAllConnections();
       await new Promise(ok=>server.close(ok));
       await registry.menu?.writing;
       exportDownloads.clear();

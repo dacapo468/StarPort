@@ -300,10 +300,14 @@ async function fetchProviderModels(providerId, refresh = false, reopen = false) 
 }
 globalThis.StarportModelCatalog = { fetch: fetchProviderModels, peek: peekProviderModels };
 
+const currentModelCatalog = ({ provider, workspace, data }) =>
+  workspace === modelWorkspace() && !!data && data === peekProviderModels(provider);
+
 document.addEventListener('starport-model-catalog', ({ detail }) => {
+  if (!currentModelCatalog(detail)) return;
   const p = resolveProviderById(detail.provider);
   const { runtimeId, verification } = detail.data;
-  if (p && runtimeId) {
+  if (p && runtimeId && !detail.data.loading) {
     if (p.runtimeId && p.runtimeId !== runtimeId) {
       p.error = '';
       p.version = '';
@@ -313,7 +317,8 @@ document.addEventListener('starport-model-catalog', ({ detail }) => {
     p.verification = verification || null;
     refreshConnectionStatus(p);
   }
-  if (detail.provider !== currentId() || detail.workspace !== modelWorkspace()) return;
+  globalThis.StarportAgentsRoom?.scheduleRender();
+  if (detail.provider !== currentId()) return;
   renderModelField();
   renderEffortField();
   renderNativePermissionChoices();
@@ -558,9 +563,22 @@ function renderEffortField() {
 }
 
 function renderFeatures() {
-  const p = currentProvider();
-  if (!p) { globalThis.StarportPermissions?.render(); return; }
+  const p = globalThis.unselectedComposerTarget?.() ? null : currentProvider();
   const form = $('#provider-options');
+  if (!p) {
+    watchOptions?.();
+    watchOptions = watchedOptions = null;
+    delete form.dataset.provider;
+    form.replaceChildren();
+    $('#provider-note').textContent = '';
+    globalThis.StarportAgentsRoom?.renderComposerProvider(null);
+    globalThis.StarportComposer?.render();
+    globalThis.StarportPermissions?.render();
+    globalThis.StarportContext?.render();
+    renderWelcome();
+    globalThis.StarportAgentsRoom?.scheduleRender();
+    return;
+  }
   const values = opts();
   const restoreFastModeFocus = document.activeElement?.id === 'option-fastMode' && form.dataset.provider === p.id;
   form.dataset.provider = p.id;
@@ -670,6 +688,7 @@ function renderFeatures() {
   renderEffortField();
   globalThis.StarportComposer?.render();
   globalThis.StarportPermissions?.render();
+  globalThis.StarportContext?.render();
   renderWelcome();
   globalThis.StarportAgentsRoom?.scheduleRender();
 }

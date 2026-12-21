@@ -6,19 +6,27 @@ English · [简体中文](zh-CN/plugins.md)
 
 Open **Workshop** in the sidebar to browse all categories. To see just plugins, choose **Plugins → Browse plugins in Workshop**. Combine search with source and type filters. The source filter offers **Official**, **Community**, **Installed**, and **Updates available**. Types include plugins, collaboration workflows, companion packs, player packs, portraits, and Small Planet art. Select an item's name to see its details, version, and **Discussion** link. Choose **Install**, **Download**, or **Update** on the item.
 
-StarPort 0.4.0 includes five signed plugin archives for offline installation. Select **Install** to add Citation Check, Focus Timer, Microsoft Edge and Video Captions, LaTeX Editor, or Computer Use. The workbench, Little Planet, saved prompts, and music player remain core features. **Computer Use** is enabled when first installed from Workshop. Download the driver and authorize a window before using it. If you switch off the plugin, reinstalling it preserves that choice.
+StarPort includes signed plugin archives. Select **Install** to add Citation Check, Focus Timer, Microsoft Edge and Video Captions, LaTeX Editor, Computer Use, or Offline dictation. The workbench, Little Planet, saved prompts, and music player remain core features. **Computer Use** is enabled when first installed from Workshop. Download the driver and authorize a window before using it. If you switch off the plugin, reinstalling it preserves that choice.
 
 After installing **LaTeX Editor**, select the TeX icon in the chat toolbar. This also works in a new chat. If the chat has no working folder, choose one and then select your main `.tex` file. Canceling folder selection keeps your draft without creating a conversation.
 
 When the online catalog is unavailable, you can browse a cached catalog or the one included with the app. Online downloads use GitHub by default and require no account. If a separate mirror is configured, **Auto** reuses a working source and falls back to the other source on failure. Choose **Refresh catalog** to check for new listings.
 
+### Dictation
+
+Click the microphone in the composer to install offline dictation and the recognition model. Smart cleanup runs locally by default once setup finishes. Choose the dictation mode and cleanup model under **Settings → General → Dictation settings**. The Windows desktop app also supports a global shortcut. See [dictation settings, privacy and offline setup](voice-input.md).
+
 ### Computer Use with MaaFramework
 
 On Windows x64, enable **Computer Use** and select **+ → Computer Use → Download driver** in a local chat. StarPort fetches the runtime separately from the [official MaaFramework 6.0.0 release](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0) (about 85 MB) and verifies the archive and DLL hashes. The old Cua driver stays on disk and is no longer started. Review the companion, model and permissions before selecting a window. **Emergency stop** interrupts work and revokes access. It cannot undo messages already sent.
 
-- Other windows may fully cover the target. For a minimized window, StarPort tries to restore it briefly with zero opacity, click-through and no activation, then minimizes it again. The app may receive restore and resize events. Per-pixel layered windows, elevated apps, some games and GPU-rendered views may be unsupported.
-- Click controls, write up to 1,800 UTF-16 units into supported empty native Edit or RichEdit controls with readback, or scroll a control by 1 to 10 wheel steps. Positive values scroll up and negative values scroll down. StarPort sends wheel messages directly to the control and uses native edit insertion for long text without using the clipboard.
-- When the model can see a valid screenshot, it can also click or scroll at a point and drag with the left button within the same native control for 100 to 1,200 ms. Inspect again after each operation. Apps may ignore messages. In our WPF test window, buttons, lists and sliders received mouse messages without changing state. Editors accessible only through UI Automation are read-only here because writing can bring the window to the foreground. StarPort never retries with the physical mouse.
+- **Covered or minimized windows** can stay in that state. The default minimized path uses controls and layout coordinates without requesting a screenshot. A separate compatibility option allows a desktop window to be briefly restored with zero opacity and then minimized again. The app can receive restore and resize events. Elevated apps, games, per-pixel layered windows and custom-drawn views may be unsupported.
+- **Edge and Chrome** use the extension directory shown in the panel. Load it as an unpacked extension and enter the local pairing code on the page to authorize. Switching tabs disconnects by default. An opt-in at pairing lets you switch to another tab while the original page stays connected. The browser can remain minimized. The page uses its existing session and may receive focus and visibility events. Pair again after a reload, navigation, freeze, close or disconnection. The browser path works without the desktop runtime.
+- **Windows controls** support a subset of Win32, WinForms, WPF and Qt. Use the available actions to click, toggle, select list items, adjust sliders or press a listed key. Scroll 1 to 10 steps at a time. Positive steps move up or right, negative steps move down or left. Drag within a supported native control for 100 to 1,200 ms. Inspect after each action. Apps can ignore messages. StarPort never retries with the physical mouse.
+- **Office** supports selecting Word text and Excel ranges by visible points. Excel also supports visible A1 references. Text entry uses Office interfaces for eligible short documents and single plain-text cells. It does not evaluate formulas. Replacing a Word body affects the entire eligible body.
+- **Text access** defaults to filling empty targets. Reading a few plain fields and visible Office text requires a separate grant. Editing existing text requires its own grant and an exact match with the original value. Input and result are each limited to 1,800 UTF-16 units. A basic grant can still expose screenshots and control labels. Avoid sensitive windows and review your client's history policy.
+
+A [standalone MCP server and optional skill](../apps/background-agent/README.md) can also run independently of StarPort.
 
 To use a trusted compatible build, set `STARPORT_MAA_DIR` before launching StarPort. Use an absolute path to the directory containing `MaaFramework.dll`, `MaaWin32ControlUnit.dll` and their dependencies (Windows x64, compatible 6.x ABI). Custom builds run native code and do not need to match the official hashes. Driver cleanup leaves that directory intact. The model provider may receive window contents. See [third-party notices](../THIRD_PARTY_NOTICES.md).
 
@@ -26,7 +34,7 @@ To use a trusted compatible build, set `STARPORT_MAA_DIR` before launching StarP
 
 On Windows x64, install and enable **Computer Use** in StarPort. Choose a DeepSeek provider and model, then select **+ → Computer Use** in a local chat and authorize one window. StarPort loads the tools into the DSH process for that turn. No separate DSH installation step or configuration change is needed.
 
-StarPort checks the installed program's capabilities again after DSH updates. If it cannot verify the main agent, model, or permissions, computer use pauses and ordinary chat stays available. Read-only mode disables computer use. The default workspace-write mode asks before each click, write, scroll and drag. Full access executes these actions directly. Text entry requires a supported blank field.
+StarPort checks the installed program's capabilities again after DSH updates. If it cannot verify the main agent, model, or permissions, computer use pauses and ordinary chat stays available. Read-only mode disables computer use. The default workspace-write mode asks before each modifying action. Full access executes these actions directly. Both respect the selected window and text permissions.
 
 Image-capable models can receive window screenshots. Controls-only mode sends control information without a screenshot. **Emergency stop** stops the operation and revokes access. After revocation, StarPort continues from the redacted chat history. DSH may retain screenshots and tool arguments in its own history.
 
@@ -55,7 +63,7 @@ Work from a StarPort source checkout that includes the Workshop packer. Use Node
   "id": "reply-style",
   "version": "1.0.0",
   "type": "plugin",
-  "engine": ">=0.4.0 <0.5.0",
+  "engine": ">=0.4.0 <0.6.0",
   "entry": "reply-style.mjs",
   "capabilities": [],
   "dependencies": {},

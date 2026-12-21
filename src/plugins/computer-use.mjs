@@ -1,20 +1,27 @@
 import {COMPUTER_MODE_UNSUPPORTED,COMPUTER_READ_ONLY_UNSUPPORTED,COMPUTER_PARTNER_UNSUPPORTED} from '../computer-use/capabilities.mjs';
 import {fileURLToPath} from 'node:url';
+import {downloadDetails} from '../net-proxy.mjs';
 import {createComputerGateway} from '../computer-use/gateway.mjs';
 import {DRIVER_VERSION,driverFiles,driverError} from '../computer-use/maa-runtime.mjs';
 import {windowsDriver} from '../computer-use/maa-driver.mjs';
+import {createWebTab,withWebTab} from '../computer-use/web-tab.mjs';
 
 export const name='computer-use';
 export const inject=['store','pluginDataDir','routes','ui','turnMcp','broadcast','computerTarget','computerSelectionKey','computerApprovalDetail'];
-export const meta={title:'电脑操作',description:'通过 MaaFramework 在一扇授权的 Windows 窗口内后台点击、写入、滚动和拖动。',optional:true,defaultEnabled:false};
+export const meta={title:'电脑操作',description:'授权一扇 Windows 窗口或一个 Edge、Chrome 标签页，后台点击、输入、按键、滚动和拖动。支持的窗口可保持最小化。',optional:true,defaultEnabled:false};
 
 export function apply(ctx){
   const root=ctx.pluginDataDir(name);
-  const files=driverFiles(root),driver=windowsDriver(root,files);
-  let download,closed=false,installed=false,clearing=false,disabling=false;
+  const files=driverFiles(root);
+  let download,driverProgress,closed=false,installed=false,clearing=false,disabling=false;
   const changed=()=>{if(!closed)ctx.broadcast('plugin-event',{pluginId:name,type:'computer-use-changed',version:gateway.publicState().version});};
+  const web=createWebTab({
+    changed:()=>{if(!closed)gateway.publish();},
+    disconnected:()=>{void gateway.revoke({targetDisconnected:true}).catch(()=>{});},
+  });
+  const driver=withWebTab(windowsDriver(root,files),web,{installed:()=>installed});
   const gateway=createComputerGateway({driver,changed,initialVersion:Date.now()*1000});
-  const state=()=>({...gateway.publicState(),driverVersion:DRIVER_VERSION,engine:'MaaFramework',customRuntime:files.custom,installed,downloading:!!download,clearing,
+  const state=()=>({...gateway.publicState(),web:web.state(),driverVersion:DRIVER_VERSION,engine:'MaaFramework',customRuntime:files.custom,installed,downloading:!!download,clearing,driverProgress,
     supported:process.platform==='win32'&&process.arch==='x64'});
   function updateDriver(){return files.verified().then(()=>{installed=true;},()=>{installed=false;});}
   void updateDriver().then(changed);
@@ -81,10 +88,28 @@ export function apply(ctx){
           const {binding,...publicTarget}=support;
           return response({...state(),target:{...publicTarget,authorized},windows});
         }
+        case 'web-pair':{
+          const binding=await requireTarget(args);
+          gateway.versioned(args.version);
+          const status=state();
+          if(!status.supported)throw driverError('windows_x64_required');
+          if(status.active||status.authorization||status.stopError||status.stopping||closed||clearing||disabling||download)
+            throw driverError('computer_busy');
+          const webPair=await web.pair({chatId:args.chatId,selectionKey:binding.selectionKey});
+          gateway.publish();
+          return response({...state(),webPair});
+        }
+        case 'web-cancel':{
+          gateway.versioned(args.version);
+          web.disconnect();
+          return response(state());
+        }
         case 'authorize':
           const binding=await requireTarget(args);
-          if(!installed||download||clearing||disabling)throw driverError('driver_unavailable');
-          await gateway.authorize(args.chatId,args.selectionToken,args.version,binding);
+          if(!installed&&!web.target()||download||clearing||disabling||closed)throw driverError('driver_unavailable');
+          await gateway.authorize(args.chatId,args.selectionToken,args.version,binding,
+            {allowRead:args.allowRead===true,allowEdit:args.allowEdit===true,allowRestore:args.allowRestore===true,
+              allowCanvas:args.allowCanvas===true});
           return response(state());
         case 'approval-detail':
           return response({detail:typeof args.chatId==='string'&&typeof args.id==='string'?
@@ -97,17 +122,32 @@ export function apply(ctx){
           gateway.versioned(args.version);
           if(download||clearing||disabling||gateway.publicState().active)throw driverError('computer_busy');
           const controller=new AbortController();
-          const done=files.install(controller.signal).then(()=>{installed=true;},error=>{
-            if(!controller.signal.aborted)return fail(error);
-          });
+          const taskId=crypto.randomUUID();
+          driverProgress={taskId,phase:'download',received:0,total:0};
+          const done=files.install(controller.signal,progress=>{
+            driverProgress={taskId,...progress};
+          }).then(()=>{
+            installed=true;
+            driverProgress=undefined;
+          },error=>{
+            const code=['archive_integrity','driver_integrity','download_too_large'].includes(error?.code)
+              ?error.code:'download_failed';
+            const reason=code==='archive_integrity'||code==='driver_integrity'?'integrity':'network';
+            driverProgress=controller.signal.aborted?undefined:{
+              ...driverProgress,taskId,phase:'failed',error:code,
+              ...downloadDetails(error,reason,driverProgress?.proxy||'direct')
+            };
+          }).finally(()=>{download=null;gateway.publish();});
           download={controller,done};
           gateway.publish();
-          const result=await done;
-          download=null;gateway.publish();
-          return result||response(state());
+          await done;
+          return response(state());
         }
         case 'cancel-install':
-          download?.controller.abort();
+          if(download){
+            driverProgress={...driverProgress,phase:'cancelling'};
+            download.controller.abort();
+          }
           return response(state());
         case 'clear-and-disable':
         case 'clear': {
@@ -118,7 +158,7 @@ export function apply(ctx){
           try{
             download?.controller.abort();await download?.done;
             await gateway.revoke({stopConversation:true});
-            await files.clear();installed=false;
+            await files.clear();installed=false;driverProgress=undefined;
             if(args.action==='clear-and-disable')return response(await ctx.disableSelf());
           }finally{clearing=false;gateway.publish();}
           return response(state());
@@ -135,7 +175,7 @@ export function apply(ctx){
     void stopping.catch(()=>{});
     return response({...state(),notice:'已撤销操作权限。已发出的系统消息无法撤回。'});
   },{immediate:true}));
-  ctx.effect(()=>ctx.turnMcp.add(name,context=>installed&&!clearing&&!disabling?gateway.prepare({...context,profileDir:root}):null,
+  ctx.effect(()=>ctx.turnMcp.add(name,context=>(installed||web.target())&&!clearing&&!disabling&&!closed?gateway.prepare({...context,profileDir:root}):null,
     context=>gateway.capture(context)));
   ctx.effect(()=>ctx.turnMcp.onSelectionChange(chatId=>{
     const selections=new Map();

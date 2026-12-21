@@ -11,6 +11,8 @@
     if (seed && localStorage.length === 0) {
       const saved = JSON.parse(seed.textContent || 'null');
       for (const [key, value] of Object.entries(saved || {})) {
+        // Microphone preferences, global hotkeys and cloud consent are per device/profile.
+        if (key === 'starport-dictation-v1') continue;
         if (key.startsWith('starport-draft-') || key.startsWith('hub-draft-') && key !== 'hub-draft-new' &&
             saved['starport-draft-meta:' + key.slice('hub-draft-'.length)]) continue;
         if (typeof value === 'string') localStorage.setItem(key, value);
@@ -24,6 +26,7 @@
     const entries = {};
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
+      if (key === 'starport-dictation-v1') continue;
       if (key.startsWith('starport-draft-') || key.startsWith('hub-draft-') && key !== 'hub-draft-new' &&
           localStorage.getItem('starport-draft-meta:' + key.slice('hub-draft-'.length))) continue;
       entries[key] = localStorage.getItem(key);

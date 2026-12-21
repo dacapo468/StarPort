@@ -134,10 +134,9 @@ test('Edge first launch uses the current theme and saves Chinese from the keyboa
     await shot('sea-narrow');
 
     await escape();
-    await wait(`!!document.querySelector('${themeModal}')`);
+    assert.deepEqual(await evaluate(`[document.querySelector(${modal})?.open ?? false, !!document.querySelector('${themeModal}')]`), [true, false]);
     assert.equal(await evaluate("localStorage.getItem('starport-language')"), null);
-    await navigate(browser, f.origin);
-    await wait(`!!document.querySelector(${modal})`);
+    assert.equal((await (await f.api('workbench/draft-meta')).json()).language, null);
     await call('Page.bringToFront');
     await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });

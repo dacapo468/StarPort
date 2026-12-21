@@ -651,6 +651,117 @@ test('Edge shows one collaboration card, folds legacy rows, and retries an inter
   assert.deepEqual(errors,[]);
 });
 
+test('Edge keeps folded collaboration formulas from extending the conversation',
+  {skip:!existsSync(edge),timeout:50000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'starport-collab-math-'));
+  const registry={list:async()=>[{...PROVIDERS.codex,installed:true}],resolve:()=>({}),probe:async()=>({loggedIn:true}),record(){}};
+  const hub=createHub({dataDir:join(dir,'data'),port:0,mobilePort:0,registry});
+  t.after(()=>hub.close());
+  const {store}=hub;
+  const project=store.workbench.create({name:'折叠公式验收',workspace:dir});
+  const chat=store.newChat({project_id:project.id,project_bound:1,world_visible:0,workspace:dir,title:'折叠公式验收'});
+  const started=new Date().toISOString();
+  const paragraphs='这一段说明推导的步骤，并记录每一步使用的条件。\n\n'.repeat(42);
+  const wideFormula=Array(70).fill('x^2').join('+');
+  const output=paragraphs+'最后得到 $E=mc^2$。\n\n$$\n'+wideFormula+'\n$$';
+  const table='| 展开式 | 结果 |\n| --- | --- |\n| $'+String.raw`\underbrace{${wideFormula}}_{n}`+'$ | $y$ |';
+  const seat={companionId:'reviewer',companionName:'复核伙伴'};
+  store.message(chat.id,'user',null,'请两位伙伴分别检查推导。');
+  store.message(chat.id,'assistant',null,'','complete',{workflowRun:{
+    id:'exam_math',kind:'exam',trigger:'exam',status:'proposed',title:'公式考场',started,steps:[],
+    exam:{instruction:paragraphs+'计算 $a^2+b^2$。\n\n'+table,seats:[seat],paper:{path:dir,files:1}}
+  }});
+  store.message(chat.id,'assistant',null,'','complete',{workflowRun:{
+    id:'collab_math',kind:'collab',collabEngine:'council',trigger:'collab',title:'推导复核',status:'done',started,
+    steps:[
+      {key:'reviewer',...seat,status:'done',output:'已核对推导的前提。'},
+      {key:'writer',companionId:'writer',companionName:'推导伙伴',status:'done',output}
+    ]
+  }});
+  const {evaluate,call,errors}=await browser(t,join(dir,'browser'));
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:10,retryDelay:200}));
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:760,deviceScaleFactor:1,mobile:false});
+  await call('Page.navigate',{url:'http://127.0.0.1:'+await hub.listen()});
+  await until(()=>evaluate('typeof openChat==="function" && state.chats.length'),'Desktop boot');
+  await evaluate(`openChat(${JSON.stringify(chat.id)})`);
+  const card='[data-run-id="collab_math"]';
+  const reply=card+' .wf-step:last-of-type .wf-step-output';
+  const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  await click(card+' .wf-card-head');
+  await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(reply+' .katex-mathml')}).length===2`),
+    'The last reply renders both KaTeX formulas');
+  await evaluate('document.fonts.ready.then(() => true)');
+
+  const measureBottom=()=>evaluate(`(() => {
+    const conversation=document.querySelector('#conversation');
+    const card=document.querySelector(${JSON.stringify(card)});
+    const output=document.querySelector(${JSON.stringify(reply)});
+    cancelStickToBottom();
+    conversation.scrollTo({top:conversation.scrollHeight,behavior:'instant'});
+    const outputBottom=output.getBoundingClientRect().bottom;
+    return {
+      height:conversation.scrollHeight,
+      scrollRange:conversation.scrollHeight-conversation.clientHeight,
+      atBottom:Math.abs(conversation.scrollHeight-conversation.clientHeight-conversation.scrollTop)<=1,
+      bottomGap:conversation.getBoundingClientRect().bottom-card.getBoundingClientRect().bottom,
+      padding:parseFloat(getComputedStyle(conversation).paddingBottom),
+      clamped:output.classList.contains('clamped'),
+      mathBelowOutput:[...output.querySelectorAll('.katex-mathml')].filter(node=>node.getBoundingClientRect().top>outputBottom).length,
+      mathContained:[...output.querySelectorAll('.katex-mathml')].every(node=>node.offsetParent && output.contains(node.offsetParent))
+    };
+  })()`);
+  const assertBottom=layout=>{
+    assert.ok(layout.scrollRange>0 && layout.atBottom,JSON.stringify(layout));
+    assert.ok(Math.abs(layout.bottomGap-layout.padding)<=2,JSON.stringify(layout));
+  };
+  const folded=await measureBottom();
+  assert.equal(folded.clamped,true);
+  assert.equal(folded.mathBelowOutput,2);
+  assertBottom(folded);
+  assert.equal(folded.mathContained,true);
+
+  const toggle=reply+' + .room-text-action';
+  await click(toggle);
+  const expanded=await measureBottom();
+  assert.equal(expanded.clamped,false);
+  assert.equal(expanded.mathBelowOutput,0);
+  assert.ok(expanded.height>folded.height);
+  assertBottom(expanded);
+  assert.deepEqual(await evaluate(`(() => {
+    const display=document.querySelector(${JSON.stringify(reply+' .katex-display')});
+    const conversation=document.querySelector('#conversation');
+    const outerWidth=conversation.scrollWidth;
+    display.scrollLeft=display.scrollWidth;
+    return {
+      contained:display.querySelector('.katex-mathml').offsetParent===display,
+      localScroll:display.scrollLeft>0,
+      outerFits:outerWidth===conversation.clientWidth && outerWidth===conversation.scrollWidth
+    };
+  })()`),{contained:true,localScroll:true,outerFits:true});
+
+  await click(toggle);
+  const refolded=await measureBottom();
+  assertBottom(refolded);
+  assert.deepEqual(refolded,folded);
+
+  await click('[data-run-id="exam_math"] .wf-exam-task > summary');
+  assert.deepEqual(await evaluate(`(() => {
+    const task=document.querySelector('.wf-exam-task-body');
+    task.scrollTo({top:task.scrollHeight,behavior:'instant'});
+    const table=task.querySelector('table');
+    table.scrollLeft=table.scrollWidth;
+    return {
+      contained:task.querySelector('p .katex-mathml').offsetParent===task,
+      localScroll:task.scrollTop>0,
+      tableScroll:table.scrollLeft>0,
+      tableContained:table.querySelector('td:last-child .katex-mathml').offsetParent===table,
+      taskFits:task.scrollWidth===task.clientWidth
+    };
+  })()`),{contained:true,localScroll:true,tableScroll:true,tableContained:true,taskFits:true});
+  assertBottom(await measureBottom());
+  assert.deepEqual(errors,[]);
+});
+
 test('Edge adds and edits collaboration seats with the models shown in the partner menu',
   {skip:!existsSync(edge),timeout:50000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'starport-collab-seat-gear-'));

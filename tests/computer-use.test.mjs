@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import sharp from 'sharp';
 import {mergeActivity,blockText} from '../src/activity.mjs';
 import {parseCodexActivity} from '../src/adapters/codex-events.mjs';
+import {createAcpComputerHost} from '../src/adapters/custom-acp-computer.mjs';
 import {parseClaudeEvent} from '../src/adapters/claude-events.mjs';
 import {parseAntigravityEvent} from '../src/adapters/antigravity-events.mjs';
 import {convertTurns} from '../src/history.mjs';
@@ -113,6 +114,65 @@ const fixture=()=>{
 };
 
 const customFixture=fileURLToPath(new URL('./fixtures/custom-acp-computer.mjs',import.meta.url));
+test('custom ACP translates approved background actions without sending the gateway references',async()=>{
+  const dropdown={role:'ComboBox',options:[{optionIndex:0,label:'disabled',disabled:true},{optionIndex:1,label:'draft'}]};
+  const slider={role:'Slider',range:{min:0,value:20,max:90,step:1}};
+  const web={page:true},excel={officeView:{kind:'excel'}},editable={editModes:['empty','append','replace']};
+  const cases=[
+    [web,dropdown,['choose',1,1],['click',{optionIndex:1}]],
+    [{},{...dropdown,actions:['choose']},['choose',1,1],['click',{optionIndex:1}]],
+    [{},{...dropdown,actions:['choose']},['choose',1,0]],
+    [{},{range:{min:0,max:90,step:.5,base:.25}},['range',1,3.75],['drag',{value:3.75}]],
+    [{},{range:{min:0,max:90,step:.5,base:.25}},['range',1,3.5]],
+    [{controlActionsOnly:true},{},['drag',1,2,3,4]],
+    [web,{},['hover',1],['click',{gesture:'hover'}]],
+    [web,{},['double',1],['click',{gesture:'double'}]],
+    [{},{keys:['ArrowDown']},['key',1,'ArrowDown'],['press_key',{key:'ArrowDown'}]],
+    [{},slider,['range',1,63],['drag',{value:63}]],
+    [{gestures:['double']},{},['double',1],['click',{gesture:'double'}]],
+    [{},{actions:['expand']},['expand',1],['click',{gesture:'expand'}]],
+    [{},{actions:['expand']},['collapse',1]],
+    [{editModes:['patch']},{editable:true},['patch',1,'a bc','bc','z'],
+      ['write_text',{mode:'patch',expected:'a bc',match:'bc',text:'z'}]],
+    [{via:true},{},['path',[[10,12],[62,13],[10,12]]],['drag',{x:10,y:12,toX:10,toY:12,via:[{x:62,y:13}]}]],
+    [{via:true},{},['path',[[0,0],[21,999],[101,32]]]],
+    [{},{},['path',[[0,0],[25,35],[62,22]]]],
+    [{},{},['scrollX',1,-2],['scroll',{axis:'x',steps:-2}]],
+    [excel,{},['cell','B3'],['click',{cell:'B3'}]],
+    [excel,{},['cells','D3','B1'],['drag',{cell:'D3',toCell:'B1'}]],
+    ...['append','replace'].map(mode=>[editable,{editable:true},[mode,1,'PRIVATE_OLD','PRIVATE_NEW'],
+      ['write_text',{mode,expected:'PRIVATE_OLD',text:'PRIVATE_NEW'}]]),
+    [web,dropdown,['choose',1,0]], [{},dropdown,['choose',1,1]],
+    [{},slider,['range',1,90.5]], [{},slider,['range',1,2.5]],
+    [{},{keys:['Home']},['key',1,'End']], [{},{},['hover',1]],
+    [{},{editable:true},['append',1,'PRIVATE_OLD','PRIVATE_NEW']], [editable,{},['replace',1,'a','b']],
+    [{},{},['scrollX',1,0]], [excel,{},['cells','A1','A1']], [{},{},['cell','A1']],
+  ];
+  for(const [extras,control,command,expected] of cases)for(const mode of ['image','controls']){
+    const allowed=expected&&(command[0]!=='path'||mode==='image');
+    const observation={...extras,controls:[{token:'PRIVATE_REF',...control}],snapshot:'PRIVATE_FRAME',layout:{width:720,height:480}};
+    const calls=[],events=[],abort=new AbortController();
+    const turnMcp={name:'computer-use',observation:mode,signal:abort.signal,async call(name,input){
+      calls.push([name,input]);
+      return {structuredContent:{summary:{},...name==='computer_inspect'?{observation}:{}}};
+    }};
+    const rpc={async request(method,{prompt}){
+      assert.equal(method,'session/prompt');
+      assert.doesNotMatch(JSON.stringify(prompt),/PRIVATE_REF|PRIVATE_FRAME/);
+      const key=prompt.at(-1).text.match(/\["([a-f0-9]{20})","/)?.[1];
+      assert.ok(key);
+      assert.ok(host.append({type:'text',text:JSON.stringify([key,...calls.length?command:['inspect']])}));
+      return {stopReason:'end_turn'};
+    }};
+    const host=createAcpComputerHost({rpc,sessionId:'s',signal:abort.signal,turnMcp,emit:e=>events.push(e),current:()=>true});
+    if(allowed)await host.run('fixture',[]);
+    else await assert.rejects(host.run('fixture',[]),/单步操作/);
+    const ref=expected?.[1]?.cell||command[0]==='path'?{snapshot:'PRIVATE_FRAME'}:{token:'PRIVATE_REF'};
+    assert.deepEqual(calls,[['computer_inspect',{}],...allowed?[['computer_'+expected[0],{...ref,...expected[1]}]]:[]]);
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE_/);
+  }
+});
+
 function customWindow(){
   const f=fixture();
   f.tree.push({role:'Button',label:'PRIVATE_BUTTON',enabled:true,element_token:'PRIVATE_NATIVE_BUTTON',element_index:3});
@@ -910,8 +970,8 @@ test('Maa runtime rejects modified DLLs, cleans owned runtime files, and refuses
 test('invalid and cancelled driver downloads remove the staged files',{skip:process.platform!=='win32'||process.arch!=='x64'},async t=>{
   const root=await mkdtemp(join(tmpdir(),'starport-driver-download-test-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  const files=driverFiles(root,{custom:''});
-  const mock=t.mock.method(globalThis,'fetch',async()=>new Response('corrupt archive'));
+  const mock=t.mock.fn(async()=>new Response('corrupt archive'));
+  const files=driverFiles(root,{custom:'',fetcher:mock});
   await assert.rejects(files.install(new AbortController().signal),/archive_integrity/);
   assert.deepEqual(await readdir(root),[]);
   const started=Promise.withResolvers(),cancel=new AbortController();
@@ -1515,8 +1575,8 @@ for(const scenario of ['ask','deny','full','text','resume','legacy','plan','chil
     const prompt=rows.find(row=>row.prompt);
     assert.equal(!!prompt,!preflight);
     if(prompt){
-      assert.deepEqual(prompt.main,['computer_click',...includeImage?['computer_drag']:[],
-        'computer_inspect','computer_scroll','computer_write_text']);
+      assert.deepEqual(prompt.main,['computer_click','computer_drag',
+        'computer_inspect','computer_press_key','computer_scroll','computer_write_text']);
       assert.equal(prompt.child,0);
       assert.equal(prompt.delegation,false);
     }
@@ -1546,12 +1606,12 @@ test('DSH tool arguments, result blocks and native metadata stay out of imported
     {type:'turn/start'},
     {type:'assistant/message',data:{message:{content:[{type:'text',text:'Writing private-'},{type:'text',text:'arguments'}]}}},
     {type:'tool/result',data:{message:{source:{callId:'t'},content:[{type:'text',text:'private-restored'}]}}},
-    {type:'tool/call',data:{callId:'t',name,arguments:'{"text":"private-arguments"}'}},
+    {type:'tool/call',data:{callId:'t',name,arguments:'{"mode":"replace","text":"private-arguments","expected":"private-before"}'}},
     {type:'tool/result',data:{message:{source:{callId:'t'},content:[{type:'text',text:'private-result'}]},meta:{raw:'private-meta'}}},
     {type:'assistant/message',data:{message:{content:[{type:'text',text:'OK'}]}}},
     {type:'tool/call',data:{callId:'ordinary',name:'read',arguments:'{"path":"example"}'}},
     {type:'tool/result',data:{message:{toolCallId:'ordinary',content:[{type:'text',text:'normal output'}]},meta:{info:'normal metadata'}}},
-    {type:'turn/end',data:{reason:{kind:'error',message:'Failed: private-arguments'}}},
+    {type:'turn/end',data:{reason:{kind:'error',message:'Failed: private-arguments replacing private-before'}}},
   ]);
   assert.doesNotMatch(JSON.stringify(rows),/private-/);
   assert.match(JSON.stringify(rows),/computer_write_text/);

@@ -69,6 +69,9 @@ export class MessageQueue {
         PRIMARY KEY(chat_id,client_id));`);
     if(!this.db.prepare('PRAGMA table_info(queued_messages)').all().some(column=>column.name==='position'))
       this.db.exec('ALTER TABLE queued_messages ADD COLUMN position INTEGER');
+    const versions=new Set(this.db.prepare('PRAGMA table_info(queue_versions)').all().map(column=>column.name));
+    if(!versions.has('paused'))this.db.exec('ALTER TABLE queue_versions ADD COLUMN paused INTEGER NOT NULL DEFAULT 0');
+    if(!versions.has('pause_reason'))this.db.exec('ALTER TABLE queue_versions ADD COLUMN pause_reason TEXT');
     const columns=new Set(this.db.prepare('PRAGMA table_info(queue_acceptances)').all().map(column=>column.name));
     if(!columns.has('request_hash'))this.db.exec('ALTER TABLE queue_acceptances ADD COLUMN request_hash TEXT');
     if(!columns.has('draft_receipt'))this.db.exec('ALTER TABLE queue_acceptances ADD COLUMN draft_receipt TEXT');
@@ -79,15 +82,39 @@ export class MessageQueue {
         json_extract(details,'$.queuedMessage.inputHash'),COALESCE(json_extract(details,'$.queuedMessage.hashVersion'),0)
       FROM messages WHERE chat_id=? AND rowid>=? AND json_extract(details,'$.queuedMessage.clientId') IS NOT NULL
         AND json_extract(details,'$.queuedMessage.id') IS NOT NULL AND json_extract(details,'$.queuedMessage.inputHash') IS NOT NULL`);
-    for(const row of this.db.prepare("SELECT DISTINCT chat_id FROM queued_messages WHERE state!='held'").all())
-      this.hold(row.chat_id,'服务已重新启动，请确认后继续发送。',true);
+    for(const {chat_id,ready,pause_reason} of this.db.prepare(`SELECT q.chat_id,MAX(q.state!='held') AS ready,v.pause_reason
+      FROM queued_messages q LEFT JOIN queue_versions v ON v.chat_id=q.chat_id
+      GROUP BY q.chat_id HAVING ready OR COALESCE(v.paused,0)=0`).all()){
+      this.store.memory.atomic(()=>{
+        // Old versions copied these queue-wide reasons into each row.
+        this.db.prepare(`UPDATE queued_messages SET details=json_remove(details,'$.error')
+          WHERE chat_id=? AND json_extract(details,'$.error') IN (
+            '当前任务已停止，请确认后继续发送。','当前任务已停止或失败，请确认后继续发送。',
+            '当前任务已失败，请确认后继续发送。','当前任务需要处理，请确认后继续发送。',
+            '服务已重新启动，请确认后继续发送。','已从备份恢复，请确认后继续发送。',
+            '未发送成功，请确认后继续发送。')`).run(chat_id);
+        this.hold(chat_id,ready?'服务已重新启动':pause_reason||'服务已重新启动',true);
+      });
+    }
   }
   decode(row){return row?{...row,details:JSON.parse(row.details)}:null;}
   list(chatId){return this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? ORDER BY position,rowid').all(chatId).map(row=>this.decode(row));}
   get(chatId,id){return this.decode(this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? AND id=?').get(chatId,id));}
   receipt(chatId,clientId){return this.decode(this.db.prepare('SELECT * FROM queued_messages WHERE chat_id=? AND client_id=?').get(chatId,clientId));}
-  snapshot(chatId){return {queue:this.list(chatId),queueVersion:this.db.prepare('SELECT version FROM queue_versions WHERE chat_id=?').get(chatId)?.version||0};}
-  bump(chatId){this.db.prepare('INSERT INTO queue_versions VALUES(?,1) ON CONFLICT(chat_id) DO UPDATE SET version=version+1').run(chatId);}
+  meta(chatId){return this.db.prepare('SELECT version,paused,pause_reason FROM queue_versions WHERE chat_id=?').get(chatId);}
+  snapshot(chatId){
+    const queue=this.list(chatId),meta=this.meta(chatId);
+    const queuePaused=queue.length>0&&(!!meta?.paused||queue.some(row=>row.state==='held'));
+    return {queue,queueVersion:meta?.version||0,queuePaused,queuePauseReason:queuePaused?meta?.pause_reason||null:null};
+  }
+  isPaused(chatId){
+    return !!this.db.prepare(`SELECT 1 FROM queued_messages q LEFT JOIN queue_versions v ON v.chat_id=q.chat_id
+      WHERE q.chat_id=? AND (v.paused=1 OR q.state='held') LIMIT 1`).get(chatId);
+  }
+  bump(chatId){this.db.prepare('INSERT INTO queue_versions (chat_id,version) VALUES(?,1) ON CONFLICT(chat_id) DO UPDATE SET version=version+1').run(chatId);}
+  setPause(chatId,paused,reason){
+    this.db.prepare('UPDATE queue_versions SET paused=?,pause_reason=? WHERE chat_id=?').run(paused?1:0,reason,chatId);
+  }
   move(chatId,{id,overId,queueVersion}={}){
     return this.store.memory.atomic(()=>{
       const current=this.snapshot(chatId),rows=current.queue;
@@ -174,7 +201,7 @@ export class MessageQueue {
     return this.store.memory.atomic(()=>{
       this.db.prepare(`INSERT INTO queued_messages (id,chat_id,provider,content,state,revision,client_id,details,created,updated,position)
         VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE chat_id=?))`)
-        .run(id,chatId,rowProvider,text,'queued',0,clientId,JSON.stringify(details),now,now,chatId);
+        .run(id,chatId,rowProvider,text,this.isPaused(chatId)?'held':'queued',0,clientId,JSON.stringify(details),now,now,chatId);
       this.remember.run(chatId,clientId,id,inputHash,details.hashVersion,request?requestDigest(request):null,JSON.stringify(receiptData(request?.draftReceipt)));
       this.store.touchChatActivity(chatId,now);
       this.bump(chatId);
@@ -188,15 +215,17 @@ export class MessageQueue {
   }
   change(row,state,details=row.details,content=row.content,provider=row.provider){
     const updated=this.db.prepare('UPDATE queued_messages SET state=?,provider=?,details=?,content=?,revision=revision+1,updated=? WHERE id=? AND chat_id=? AND revision=?').run(state,provider,JSON.stringify(details),content,new Date().toISOString(),row.id,row.chat_id,row.revision);
-    if(!updated.changes)throw conflict('消息已改变，请刷新队列');this.bump(row.chat_id);return this.get(row.chat_id,row.id);
+    if(!updated.changes)throw conflict('消息已改变，请刷新队列');this.bump(row.chat_id);
+    if(state==='held'&&!this.meta(row.chat_id).paused)this.setPause(row.chat_id,true,null);
+    return this.get(row.chat_id,row.id);
   }
   beginEdit(chatId,id,revision){const row=this.editable(chatId,id,revision);return this.change(row,'editing',{...row.details,editingFrom:row.state==='editing'?row.details.editingFrom||'held':row.state});}
-  cancelEdit(chatId,id,revision){const row=this.editable(chatId,id,revision);return row.state==='editing'?this.change(row,row.details.editingFrom||'held',{...row.details,editingFrom:undefined,revised:true}):row;}
+  cancelEdit(chatId,id,revision){const row=this.editable(chatId,id,revision);return row.state==='editing'?this.change(row,this.isPaused(chatId)?'held':'queued',{...row.details,editingFrom:undefined,revised:true}):row;}
   edit(chatId,id,revision,text,target=null,attachments){
     const row=this.editable(chatId,id,revision);
     if(typeof text==='string'&&!text.trim()&&(attachments??row.details.attachments)?.length)text='请查看这些附件。';
     validateInput(text);
-    const nextState=row.state==='editing'?row.details.editingFrom||'held':row.state;
+    const nextState=this.isPaused(chatId)?'held':'queued';
     const details={...row.details,editingFrom:undefined,revised:true};
     if(!row.details.seatSnapshotInvalid||target){delete details.error;delete details.seatSnapshotInvalid;}
     // inputHash identifies the original enqueue request, including after an edit/retry.
@@ -243,11 +272,48 @@ export class MessageQueue {
       this.remember.run(row.chat_id,row.client_id,row.id,inputHash,row.details.hashVersion??0,null,null);
       this.db.prepare('DELETE FROM queued_messages WHERE id=? AND chat_id=?').run(row.id,row.chat_id);
       this.bump(row.chat_id);
+      if(!this.db.prepare('SELECT 1 FROM queued_messages WHERE chat_id=? LIMIT 1').get(row.chat_id))
+        this.setPause(row.chat_id,false,null);
     });
   }
-  hold(chatId,error,all=false){
-    const changed=this.db.prepare("UPDATE queued_messages SET state='held',revision=revision+1,details=json_set(json_remove(details,'$.editingFrom'),'$.error',?),updated=? WHERE chat_id=? AND "+(all?"state!='held'":"state IN ('queued','editing')")).run(error,new Date().toISOString(),chatId);
-    if(changed.changes)this.bump(chatId);
+  hold(chatId,reason='',all=false){
+    this.store.memory.atomic(()=>{
+      if(!this.db.prepare('SELECT 1 FROM queued_messages WHERE chat_id=? LIMIT 1').get(chatId))return;
+      const meta=this.meta(chatId),pauseReason=reason||null;
+      const changed=this.db.prepare("UPDATE queued_messages SET state='held',revision=revision+1,details=json_remove(details,'$.editingFrom'),updated=? WHERE chat_id=? AND "+(all?"state!='held'":"state IN ('queued','editing')"))
+        .run(new Date().toISOString(),chatId);
+      if(changed.changes||!meta?.paused||meta.pause_reason!==pauseReason){
+        this.bump(chatId);
+        this.setPause(chatId,true,pauseReason);
+      }
+    });
+  }
+  pause(chatId,reason=null){
+    return this.store.memory.atomic(()=>{
+      const current=this.snapshot(chatId);
+      if(!current.queue.length||current.queuePaused&&!current.queue.some(row=>row.state==='queued'))return current;
+      this.db.prepare("UPDATE queued_messages SET state='held',revision=revision+1,updated=? WHERE chat_id=? AND state='queued'")
+        .run(new Date().toISOString(),chatId);
+      this.bump(chatId);
+      this.setPause(chatId,true,reason||null);
+      return this.snapshot(chatId);
+    });
+  }
+  resume(chatId){
+    return this.store.memory.atomic(()=>{
+      const current=this.snapshot(chatId);
+      if(!current.queue.length){
+        this.setPause(chatId,false,null);
+        return current;
+      }
+      if(!current.queuePaused)return current;
+      this.db.prepare(`UPDATE queued_messages SET state='queued',revision=revision+1,updated=?,
+        details=CASE WHEN json_extract(details,'$.seatSnapshotInvalid') THEN details ELSE json_remove(details,'$.error') END
+        WHERE chat_id=? AND state='held'`).run(new Date().toISOString(),chatId);
+      this.bump(chatId);
+      this.setPause(chatId,false,null);
+      return this.snapshot(chatId);
+    });
   }
   consume(row,details={}){
     return this.store.memory.atomic(()=>{

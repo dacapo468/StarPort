@@ -59,7 +59,7 @@ node scripts/build-android.mjs both --test
 ## iPhone 与 iPad
 
 - **Safari 网页或主屏幕 Web App**。用系统相机扫配对码，或在 Safari 打开电脑「手机连接」显示的配对链接。配对后可从网页顶栏进入多机列表，也可通过当前电脑地址的 `/mobile/hub` 打开列表。在 Safari 的分享菜单选择 **添加到主屏幕**。手动配对时，在 `/mobile/hub` 填写可达的电脑地址和 8 位配对码。
-- **原生应用**。在 macOS 的 Xcode 打开 [Starport.xcodeproj](ios/Starport.xcodeproj)，选择 Starport scheme。最低支持 iOS/iPadOS 16。真机运行需设置自己的 Developer Team 和签名，并允许相机和本地网络权限。[GitHub Actions iOS build](../../.github/workflows/ios.yml) 可生成未签名的模拟器构建。
+- **原生应用**。在 macOS 的 Xcode 打开 [Starport.xcodeproj](ios/Starport.xcodeproj)，选择 Starport scheme。最低支持 iOS/iPadOS 16。真机运行需设置自己的 Developer Team 和签名，并按使用需要允许相机、本地网络和麦克风权限。[GitHub Actions iOS build](../../.github/workflows/ios.yml) 可生成未签名的模拟器构建。
 
 ## 隔离验收
 

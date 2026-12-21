@@ -43,6 +43,10 @@
   font-size: 18px;
 }
 
+.file-choice-dialog .dialog-footer {
+  flex-wrap: wrap;
+}
+
 .file-choice-reference {
   color: var(--muted);
   font-size: 12px;
@@ -151,6 +155,25 @@
 .file-image-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .file-image-controls .secondary-button { min-height: 40px; }
 .file-image-controls a:not([hidden]) { display: inline-flex; align-items: center; text-decoration: none; }
+
+.file-latex-hint {
+  position: fixed;
+  z-index: 40;
+  inset-inline-end: 16px;
+  inset-block-end: 16px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
+}
+body:has(#toast:not([hidden])) .file-latex-hint { inset-block-end: 84px; }
+.file-latex-hint span { flex: 1 1 auto; }
 
 @media (max-width: 600px) {
   .file-actions-menu button {

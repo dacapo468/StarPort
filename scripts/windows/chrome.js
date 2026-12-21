@@ -84,6 +84,7 @@
     webview.postMessage.bind(webview);
   const desktop = Object.freeze({
     managesRestart: config.managed,
+    globalDictation: !!config.voiceHost && ['/', '/index.html'].includes(location.pathname),
     minimize: () => send('minimize'),
     toggleMaximize: () => send('toggleMaximize'),
     close: () => send('close'),
@@ -117,7 +118,8 @@
       const currentTheme = root?.dataset.theme || window.StarportTheme?.theme || localStorage.getItem('starport-theme') || 'sea';
       const next = { immersive: isImmersive() ? '1' : '0', name: window.name, storage,
         language: window.StarportI18n?.language || localStorage.getItem('starport-language') || 'en',
-        theme: Object.prototype.hasOwnProperty.call(palette, currentTheme) ? currentTheme : 'sea' };
+        theme: root?.dataset.customTheme === 'preview' ? '' :
+          Object.prototype.hasOwnProperty.call(palette, currentTheme) ? currentTheme : 'sea' };
       const signature = JSON.stringify(next);
       if (signature !== previous) { previous = signature; send('session', next); }
     };
@@ -519,8 +521,9 @@
           updateState();
         }
         const meta = document.querySelector('meta[name="theme-color"]')?.content?.trim();
-        const themeName = Object.prototype.hasOwnProperty.call(palette, root.dataset.theme) ? root.dataset.theme : '';
-        const color = palette[themeName] || (/^#[\da-f]{6}$/i.test(meta) ? meta : palette.sea);
+        const base = Object.prototype.hasOwnProperty.call(palette, root.dataset.theme) ? root.dataset.theme : 'sea';
+        const themeName = root.dataset.customTheme === 'preview' ? '' : base;
+        const color = root.dataset.customTheme && /^#[\da-f]{6}$/i.test(meta) ? meta : palette[base];
         if (color !== previousColor || (themeName && themeName !== previousTheme)) {
           previousColor = color;
           if (themeName) previousTheme = themeName;
@@ -538,7 +541,7 @@
       }
     }
     const observer = new MutationObserver(sync);
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-custom-theme', 'data-theme-revision', 'lang'] });
     if (document.head) observer.observe(document.head, { subtree: true, childList: true, characterData: true,
       attributes: true, attributeFilter: ['content'] });
     updateState();

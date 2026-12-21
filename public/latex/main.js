@@ -15,10 +15,16 @@ import { createLatexWindows, DOCK_SIDE_KEY, DOCK_UNAVAILABLE, findLatexDock, POP
 const $ = selector => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const chatId = params.get('chat') || '';
+const standalone = params.get('standalone') === '1' && /^tex-[\da-f-]{36}$/.test(chatId);
 const embedded = params.get('embed') === '1' && window.parent !== window;
 const inWorld = embedded && params.get('world') === '1';
 const windowId = !embedded ? requestId() : null;
 const moveCursor = new URLSearchParams(location.hash.slice(1));
+let initialReference = null;
+if (moveCursor.has('open')) {
+  try { initialReference = JSON.parse(moveCursor.get('open')); } catch {}
+  history.replaceState(null, '', location.pathname + location.search);
+}
 let place = embedded ? (params.get('place') === 'left' ? 'left' : 'right') : 'window';
 let token = document.querySelector('meta[name="hub-token"]')?.content || '';
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('starport-latex') : null;
@@ -184,6 +190,11 @@ async function refreshToken(previous = token) {
 }
 async function request(path, { method = 'GET', body, query = {}, keepalive = false }, binary = false, retried = false) {
   const url = new URL('/api/latex/' + path, location.origin);
+  const workspace = state.project?.workspace;
+  if (workspace && path !== 'project' && path !== 'open-reference') {
+    if (method === 'GET') query = { ...query, workspace: query.workspace ?? workspace };
+    else body = { ...body, workspace: body?.workspace ?? workspace };
+  }
   if (method === 'GET') { url.searchParams.set('chatId', chatId); for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value); }
   const sentToken = token;
   const response = await fetch(url, {
@@ -376,14 +387,14 @@ function setupTreeResize() {
 let refreshing = null;
 function refreshFiles() {
   refreshing ??= api('project')
-    .then(data => { if (data.root && data.root === state.project?.root) { state.project = { ...state.project, files: data.files, engine: data.engine }; renderFiles(); } })
+    .then(data => { if (data.root && data.root === state.project?.root && data.workspace === state.project.workspace) { state.project = { ...state.project, files: data.files, engine: data.engine }; renderFiles(); } })
     .catch(() => {})
     .finally(() => { refreshing = null; });
   return refreshing;
 }
 let fileRequest = 0, editorFocusRevision = 0;
 window.addEventListener('blur', () => { editorFocusRevision++; });
-async function openFile(path, { line, column, focus = true, context, file, current = () => true } = {}) {
+async function openFile(path, { line, column, focus = true, context, file, preserveMain = false, current = () => true } = {}) {
   const request = ++fileRequest;
   const focusRevision = editorFocusRevision;
   const wanted = () => request === fileRequest && current() && !source.view.compositionStarted;
@@ -414,7 +425,7 @@ async function openFile(path, { line, column, focus = true, context, file, curre
   renderFiles(); tree?.reveal(data.path); renderSave(); diagnose();
   reveal(data.text);
   presence();
-  await followMain(data.path, data.text);
+  if (!preserveMain) await followMain(data.path, data.text);
 }
 // A file that is a document of its own (an uncommented \documentclass) becomes the main file when
 // it is opened, so building, the PDF and SyncTeX follow what is being edited. A part brought in
@@ -537,7 +548,7 @@ function hideBanner() { const banner = $('#banner'); banner.hidden = true; delet
 // LuaLaTeX reads outside the main file's folder, so it waits for the user's own yes (build.mjs).
 async function allowLua(allowed) {
   try {
-    const data = await buildRequest('lua', { allowed });
+    const data = await buildRequest('lua', { allowed, root: state.project?.root });
     if (!data) return;
     state.project = { ...state.project, luaAllowed: data.allowed };
     visual?.clearFigures(); source?.redrawVisual();
@@ -849,6 +860,7 @@ const MAX_QUOTE = 20000;
 let quotedKey = '';
 const quoteKey = selection => (selection ? [state.path, selection.fromLine, selection.toLine, selection.text].join('\0') : '');
 function publishSelection(selection) {
+  if (standalone) return;
   clearTimeout(selectionTimer);
   const usable = selection?.text.trim() && selection.text.length <= MAX_QUOTE ? selection : null, key = quoteKey(usable);
   if (key === quotedKey) return;
@@ -861,6 +873,7 @@ function selected(selection) {
   selectionTimer = setTimeout(() => publishSelection(selection), 180);
 }
 function keepSelection() {
+  if (standalone) return false;
   const selection = source?.selection();
   if (!selection?.text.trim()) return false;
   clearTimeout(selectionTimer);
@@ -963,7 +976,7 @@ function setupPlaces() {
   }
 
   const dockButton = $('#dock-editor-btn');
-  dockButton.hidden = embedded;
+  dockButton.hidden = embedded || standalone;
   dockButton.addEventListener('click', dockBack);
   const modeButton = $('#world-tex-mode-btn');
   modeButton.hidden = !inWorld;
@@ -1000,6 +1013,39 @@ async function saveForMove() {
 }
 
 let movingEditor = false;
+
+async function openReference(input) {
+  if (movingEditor) return;
+  if (source?.view.compositionStarted) { toast(t('请先完成输入，再切换编辑器')); return; }
+  movingEditor = true;
+  $('#bar').inert = true;
+  $('#work').inert = true;
+  $('#setup').inert = true;
+  try {
+    if (!(await saveForMove()) || !pluginEnabled) return;
+    ++fileRequest;
+    ++buildRevision;
+    const { project, file } = await api('open-reference', { method: 'POST', body: input });
+    if (!pluginEnabled) return;
+    const cursor = { line: input.line, column: input.column, file, preserveMain: true };
+    try { window.focus(); } catch {}
+    if (state.view === 'pdf') setView('split');
+    if (!state.file || project.workspace !== state.project.workspace || project.root !== state.project.root) {
+      applyProject(project);
+      await start(cursor);
+    } else {
+      state.project = project;
+      await openFile(file.path, cursor);
+    }
+  } catch (error) { toast(error.message); }
+  finally {
+    $('#bar').inert = false;
+    $('#work').inert = false;
+    $('#setup').inert = false;
+    if (pluginEnabled && !state.conflict) source?.focus();
+    movingEditor = false;
+  }
+}
 
 function dockAcknowledgement(id, target, timeout, send) {
   return waitForLatexMessage(channel, data => data.type === 'docked' && data.chatId === chatId &&
@@ -1055,7 +1101,7 @@ async function saveAndCloseForDock({ requestId: id, hostId }) {
 }
 
 // --- start ---------------------------------------------------------------------------------------
-async function start() {
+async function start(cursor) {
   const data = state.project;
   showOwner(data.chatTitle);
   if (!data.root) {
@@ -1090,16 +1136,17 @@ async function start() {
       pdf = await createPdf({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), zoomLabel: $('#zoom-fit'), onPoint: toSource, onHistory: count => { $('#pdf-back').hidden = !count; } });
       pdfInitError = '';
     } catch (error) { pdfInitError = t('PDF 预览没能加载：{error}', { error: error.message }); }
-    if (pdf) createSnip({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), button: $('#pdf-snip'), pdf: () => pdf, onSnip: attachSnip, onError: error => toast(error.message) });
+    if (pdf && !standalone) createSnip({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), button: $('#pdf-snip'), pdf: () => pdf, onSnip: attachSnip, onError: error => toast(error.message) });
   }
   const remembered = store.get('starport-latex-file:' + chatId);
   const movedPath = moveCursor.get('path');
-  const restoreCursor = movedPath && data.files?.includes(movedPath);
+  const restoreCursor = movedPath && (movedPath === data.root || data.files?.includes(movedPath));
   state.path = null; state.file = null;
-  await openFile(restoreCursor ? movedPath : data.files?.includes(remembered) ? remembered : data.root, restoreCursor ? {
+  await openFile(cursor?.file.path || (restoreCursor ? movedPath : data.files?.includes(remembered) ? remembered : data.root), cursor || (restoreCursor ? {
     line: Number(moveCursor.get('line')) || 1,
     column: Number(moveCursor.get('column')) || 0,
-  } : {});
+    preserveMain: true,
+  } : { preserveMain: true }));
   if (moveCursor.has('path')) {
     for (const key of ['path', 'line', 'column']) moveCursor.delete(key);
     history.replaceState(null, '', location.pathname + location.search);
@@ -1112,7 +1159,7 @@ async function start() {
   fitTree();
   if (state.project === data) {
     onBuild(data.build);
-    if (data.tex && !data.build?.at) compile();
+    if (data.tex && !data.build?.at && (state.auto || (!cursor && !standalone))) compile();
   }
 }
 // Every 1.5 s (4 s while hidden), and at once when the editor is looked at again.
@@ -1122,13 +1169,25 @@ async function poll() {
   if (!pluginEnabled || polling) return;
   polling = true;
   try {
-    if (state.project) {
+    if (state.project && !movingEditor) {
       const revision = buildRevision, watchedFile = state.file;
-      const current = () => pluginEnabled && revision === buildRevision;
+      const current = () => pluginEnabled && !movingEditor && revision === buildRevision;
       const data = await api('watch', { query: { path: state.path || '', auto: state.auto && !manualBuild && !state.saving ? '1' : '0' } }), stamp = data.file;
       if (!current()) return;
       showOwner(data.chatTitle);
       if (!buildPending) {
+        if (Object.hasOwn(data, 'workspace') && data.workspace !== state.project.workspace) {
+          if (state.dirty || state.saving || state.conflict || source?.view.compositionStarted) {
+            showDiskTrouble(t('TeX 项目已在另一个窗口切换，请保留此处的未保存更改。'));
+            return;
+          }
+          const project = await api('project');
+          if (!current() || state.dirty || state.saving || state.conflict || source?.view.compositionStarted) return;
+          $('#work').inert = true;
+          try { applyProject(project); await start(); }
+          finally { if (!movingEditor) $('#work').inert = false; }
+          return;
+        }
         if (Object.hasOwn(data, 'root') && data.root !== state.project.root) {
           const project = await api('project');
           if (!current()) return;
@@ -1162,6 +1221,7 @@ async function boot() {
   setupTreeResize();
   setupPlaces();
   setupVisual();
+  $('#pdf-snip').hidden = standalone;
   if (!chatId) { $('#setup').hidden = false; $('#setup').replaceChildren(el('p', { text: t('请从星港的对话里打开 LaTeX 编辑器。') })); return; }
   $('#auto-compile').checked = state.auto;
   $('#auto-compile').addEventListener('change', event => { state.auto = event.target.checked; store.set('starport-latex-auto', state.auto ? '1' : '0'); });
@@ -1195,15 +1255,19 @@ async function boot() {
   new ResizeObserver(fitTree).observe($('.source-pane'));
   channel?.addEventListener('message', event => {
     const message = event.data;
-    if (!pluginEnabled || message?.chatId !== chatId || (message.windowId && message.windowId !== windowId)) return;
+    if (!pluginEnabled || standalone || message?.chatId !== chatId || (message.windowId && message.windowId !== windowId)) return;
+    if (message.type === 'open-reference' && !embedded && message.windowId === windowId) void openReference(message.request);
     if (message.type === 'reveal' && message.path && (!message.worldEmbedded || inWorld)) {
       void (async () => {
         await editorReady;
+        const guarded = message.workspace != null;
+        const current = () => !guarded || (state.project?.root && state.project.workspace === message.workspace);
+        if (!current()) { toast(t('当前 TeX 项目与这条核查记录的目录不同。')); return; }
         if (message.focus) { try { window.focus(); } catch {} }
         if (!source) return;
         const line = message.line || 1, column = message.column, focus = message.focus === true;
         if (message.path === state.path) source.reveal(line, { column, focus, keepSelection: !focus && column == null });
-        else await openFile(message.path, { line, column, focus });
+        else await openFile(message.path, { line, column, focus, current, preserveMain: guarded });
       })().catch(error => toast(error.message));
     }
     if (message.type === 'where' && !inWorld) post({ type: 'here', place, windowId, requestId: message.requestId });
@@ -1218,6 +1282,8 @@ async function boot() {
   });
   addEventListener('message', event => {
     if (!pluginEnabled || event.origin !== location.origin) return;
+    if (embedded && event.source === window.parent && event.data?.type === 'starport-tex-reference' && event.data.chatId === chatId)
+      void openReference(event.data.request);
     if (event.data?.type === 'starport-world-tex-focus' && inWorld) {
       requestLocalEditorFocus();
     }
@@ -1234,21 +1300,35 @@ async function boot() {
     publishSelection(null);
     if (state.dirty) save({ keepalive: true });
     api('presence', { method: 'POST', body: { open: false }, keepalive: true }).catch(() => {});
-    if (!embedded) post({ type: 'closed', place, windowId });
+    if (!embedded && !standalone) post({ type: 'closed', place, windowId });
   });
   setInterval(() => { if (!document.hidden) presence(); }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
   addEventListener('focus', () => poll());
-  if (!embedded) post({ type: 'opened', place, windowId });
+  if (!embedded && !standalone) post({ type: 'opened', place, windowId });
   await loadProject();
   poll();
 }
 
 function loadProject() {
-  editorReady = api('project').then(data => {
-    state.project = data;
+  editorReady = (async () => {
+    const input = initialReference;
+    initialReference = null;
+    if (input) {
+      try {
+        const { project, file } = await api('open-reference', { method: 'POST', body: input });
+        state.project = project;
+        if (pluginEnabled) {
+          if (state.view === 'pdf') setView('split');
+          await start({ line: input.line, column: input.column, file, preserveMain: true });
+          source?.focus();
+        }
+        return;
+      } catch (error) { toast(error.message); }
+    }
+    state.project = await api('project');
     if (pluginEnabled) return start();
-  }).catch(error => {
+  })().catch(error => {
     if (!pluginEnabled) return;
     $('#setup').hidden = false; $('#setup').replaceChildren(el('p', { text: error.message }));
   });

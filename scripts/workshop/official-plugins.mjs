@@ -18,8 +18,8 @@ const plugins = [
   },
   {
     id: 'computer-use', title: '电脑操作', titleEn: 'Computer Use',
-    description: '通过 MaaFramework 在一扇授权的 Windows 窗口内后台点击、写入、滚动和拖动。',
-    descriptionEn: 'Use MaaFramework to click, type, scroll and drag in one authorized Windows window in the background.',
+    description: '授权一扇 Windows 窗口或一个 Edge、Chrome 标签页，后台点击、输入、按键、滚动和拖动。支持的窗口可保持最小化。',
+    descriptionEn: 'Click, type, press keys, scroll and drag in one authorized Windows window or Edge or Chrome tab. Supported targets can stay minimized.',
     paths: ['src/computer-use/'],
   },
   {
@@ -40,6 +40,12 @@ const plugins = [
     descriptionEn: 'Edit LaTeX source, build and preview PDFs, and quote selected source in conversations.',
     paths: ['src/latex/', 'public/latex/', 'public/latex-dock.css', 'public/latex-dock.js', 'public/latex-keybinds.js',
       'public/vendor/codemirror-LICENSE.txt', 'public/vendor/codemirror.mjs', 'public/vendor/latex-vendor.json', pdfjs],
+  },
+  {
+    id: 'voice-input', title: '离线语音输入', titleEn: 'Offline dictation',
+    description: '在自己的电脑上实时识别中英文。首次使用时按需下载引擎和模型。',
+    descriptionEn: 'Transcribe Chinese and English on your computer. Download the engine and model when you first use the microphone.',
+    paths: ['src/voice-input/'],
   },
 ].map(plugin => ({ ...plugin, entry: 'src/plugins/' + plugin.id + '.mjs' }));
 

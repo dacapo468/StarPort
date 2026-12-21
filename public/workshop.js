@@ -19,7 +19,7 @@ globalThis.StarportWorkshop = (() => {
   const origins = { all: '全部来源', official: '官方', community: '社区', installed: '已安装', updates: '可更新' };
   const types = {
     all: '全部类型', plugin: '插件', workflow: '协作架构', companion: '伙伴包',
-    player: '主角包', portrait: '立绘', world: '小星球美术'
+    player: '主角包', portrait: '立绘', world: '小星球美术', theme: '自由主题'
   };
   const sources = { auto: '自动', cn: '中国镜像', github: 'GitHub' };
   const itemPath = id => '/workshop/' + encodeURIComponent(id);
@@ -47,7 +47,7 @@ globalThis.StarportWorkshop = (() => {
   }
   function visual(item) {
     const official = { 'focus-timer': 'clock', 'citation-check': 'book', latex: 'exam', 'edge-bridge': 'external', 'computer-use': 'sliders' };
-    const symbols = { workflow: 'flow', companion: 'collab', player: 'heart', portrait: 'star', world: 'star', plugin: 'process' };
+    const symbols = { workflow: 'flow', companion: 'collab', player: 'heart', portrait: 'star', world: 'star', theme: 'star', plugin: 'process' };
     const symbol = item.source === 'official' && Object.hasOwn(official, item.id) ? official[item.id] : symbols[item.type];
     const icon = StarportUI.icon(symbol, 'workshop-symbol');
     if (item.type !== 'portrait' || item.preview?.split('?')[0] !== '/api/workshop/preview/' + encodeURIComponent(item.id)) return icon;
@@ -246,8 +246,11 @@ globalThis.StarportWorkshop = (() => {
       .find(node => node.dataset.workshopFocus === key && !node.disabled);
   }
 
+  let itemToFocus;
   function render() {
     if (!visible) return;
+    const focusItem = itemToFocus && catalog?.items.some(item => item.id === itemToFocus);
+    if (focusItem) { selectedId = itemToFocus; itemToFocus = null; }
     previewObserver?.disconnect();
     const githubOnly = catalog?.mirrorAvailable === false && !catalog.localAvailable;
     source.hidden = githubOnly;
@@ -278,6 +281,7 @@ globalThis.StarportWorkshop = (() => {
     if (item) {
       if (item.type !== 'portrait') largePreview.reset();
       results.replaceChildren(renderDetails(item));
+      if (focusItem) $('#workshop-item-name')?.focus({ preventScroll: true });
     } else {
       largePreview.reset();
       const words = search.value.trim().normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
@@ -436,7 +440,7 @@ globalThis.StarportWorkshop = (() => {
       browser.hidden = !value;
       if (visible === value) return;
       visible = value;
-      selectedId = null;
+      selectedId = itemToFocus = null;
       if (visible) {
         search.value = '';
         origin.value = 'all';
@@ -448,6 +452,12 @@ globalThis.StarportWorkshop = (() => {
         largePreview.reset();
         clearTimeout(timer);
       }
+    },
+    focusItem(id) {
+      if (!visible) return;
+      itemToFocus = id;
+      render();
+      if (itemToFocus) void refresh();
     },
     refresh,
     renderPortraitDetails() {

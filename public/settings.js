@@ -458,6 +458,7 @@ globalThis.StarportSettings = (() => {
     toggle.setAttribute('aria-checked', String(enabled));
     try {
       const result = await api('/plugins/' + encodeURIComponent(plugin.id), 'PATCH', confirmed ? { enabled, confirmed } : { enabled });
+      if (plugin.id === 'voice-input') globalThis.StarportVoiceSettings?.pluginChanged?.();
       await applyPluginChange(result);
       const updated = result.catalog.plugins.find(entry => entry.id === plugin.id);
       if (enabled && updated?.error) toast(updated.error);

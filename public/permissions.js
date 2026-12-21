@@ -9,8 +9,16 @@ globalThis.StarportPermissions = (() => {
     if (button.getAttribute('aria-expanded') === 'true') globalThis.StarportUI.closeMenu(focus);
   };
 
-  function render() {
+  const selected = () => {
+    if (globalThis.unselectedComposerTarget?.()) return null;
     const p = provider(currentId());
+    if (!p || p.retired) return null;
+    if (state.chat) return p;
+    return isDraftModelReady(p) ? p : null;
+  };
+
+  function render() {
+    const p = selected();
     const view = JSON.stringify([state.chat?.id, p?.id]);
     button.hidden = !isDirectChat() || !profiles(p).length;
     button.disabled = !!state.run || saving;
@@ -29,7 +37,7 @@ globalThis.StarportPermissions = (() => {
   }
 
   async function save(p, changes) {
-    if (saving || !isDirectChat() || state.run || currentId() !== p.id) return;
+    if (!p || saving || !isDirectChat() || state.run || selected()?.id !== p.id) return;
     if (!state.partialProviderPermissions) {
       toast('当前星港后台仍是旧版本，请先重启星港');
       return;
@@ -93,7 +101,7 @@ globalThis.StarportPermissions = (() => {
   }
 
   function open() {
-    const p = provider(currentId());
+    const p = selected();
     if (!profiles(p).length || !isDirectChat() || state.run || saving) return;
     globalThis.StarportUI.menu(button, permissionItems(p), 'permission-menu', { heading: scope(p), above: true });
   }

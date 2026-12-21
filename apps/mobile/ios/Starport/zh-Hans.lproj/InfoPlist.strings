@@ -1,4 +1,5 @@
 "CFBundleDisplayName" = "星港";
 "CFBundleName" = "星港";
 "NSCameraUsageDescription" = "使用相机扫描电脑上的星港配对二维码。";
+"NSMicrophoneUsageDescription" = "仅在听写时使用麦克风，由配对电脑将语音转为文字。";
 "NSLocalNetworkUsageDescription" = "发现并连接局域网内的星港电脑。";

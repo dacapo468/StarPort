@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { bounds, check, checkPath, sha256 } from './archive.mjs';
+import { bounds, themeBounds, check, checkPath, sha256 } from './archive.mjs';
 import { isId, parseJson, verifyItem, verifyManifest } from './format.mjs';
 
 export async function atomicWrite(path, bytes, valid = () => true) {
@@ -74,6 +74,8 @@ export class PackageStorage {
     check(sha256(bytes) === item.manifestSha256, '已安装的工坊清单哈希不符', 422);
     const manifest = verifyManifest(parseJson(bytes, bounds.manifest), item);
     const names = Object.keys(manifest.files), files = new Map();
+    const theme = item.type === 'theme';
+    if (theme) check(names.length < themeBounds.count, '主题包包含过多文件', 413);
     let total = 0;
     // Reject extra files as well: a dependency imported through relative paths
     // must not be allowed to pick up an unlisted script or package.json.
@@ -91,9 +93,9 @@ export class PackageStorage {
     }
     for (let i = 0; i < names.length; i += 8) {
       await Promise.all(names.slice(i, i + 8).map(async path => {
-        const content = await regularFile(dir, path, bounds.file);
+        const content = await regularFile(dir, path, theme ? themeBounds.file : bounds.file);
         total += content.length;
-        check(total <= bounds.expanded && sha256(content) === manifest.files[path], '已安装工坊包的文件哈希不符', 422);
+        check(total <= (theme ? themeBounds.expanded : bounds.expanded) && sha256(content) === manifest.files[path], '已安装工坊包的文件哈希不符', 422);
         if (!['plugin', 'world'].includes(item.type)) files.set(path, content);
       }));
     }

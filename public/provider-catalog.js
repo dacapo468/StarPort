@@ -43,7 +43,7 @@ globalThis.StarportProviderCatalog = (() => {
 
   function invalidate(entry, runtime) {
     entry.serial++;
-    entry.pending = null;
+    entry.pending = entry.queuedRefresh = null;
     entry.nextRead = 0;
     const loading = entry.data = { ...empty, ...runtime, loading: true };
     queueMicrotask(() => {
@@ -55,10 +55,13 @@ globalThis.StarportProviderCatalog = (() => {
     if (entry.pending) {
       if (!refresh || entry.forcing) return entry.pending;
       // Finish the existing probe before bypassing the server cache.
-      return entry.queuedRefresh ??= entry.pending.then(() => {
+      if (entry.queuedRefresh) return entry.queuedRefresh;
+      const queued = entry.pending.then(data => {
+        if (entry.queuedRefresh !== queued) return data;
         entry.queuedRefresh = null;
         return read(entry, { refresh: true });
       });
+      return entry.queuedRefresh = queued;
     }
     const force = refresh || (reopen && degraded(entry.data));
     if (!force && !reopen && !revalidate && Date.now() < entry.nextRead && entry.data) return Promise.resolve(entry.data);
@@ -77,7 +80,7 @@ globalThis.StarportProviderCatalog = (() => {
         entry.nextRead = Date.now() + (degraded(result) ? 4000 : 5000);
         publish(entry, result);
         if (force) channel?.postMessage({ provider: entry.id, workspace: entry.workspace, refreshed: true });
-        return result;
+        return entry.data;
       });
     return entry.pending;
   }
@@ -117,6 +120,7 @@ globalThis.StarportProviderCatalog = (() => {
       invalidate(entry);
       if (hasModelWatch(entry) && !document.hidden) void read(entry);
     }
+    document.dispatchEvent(new CustomEvent('starport-model-catalog-invalidated', { detail: { provider } }));
   }
   const hasModelWatch = entry => [...entry.listeners].some(listener => !listener.runtime && listener.active());
   channel?.addEventListener('message', ({ data }) => {

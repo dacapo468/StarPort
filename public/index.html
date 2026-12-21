@@ -95,7 +95,9 @@
   <!--HUB_STORAGE-->
   <!--FIRST_LANGUAGE-->
   <!--FIRST_THEME-->
+  <!--STARPORT_VERSION-->
   <script src="/window-profile.js"></script>
+  <script src="/theme-engine.js"></script>
   <script src="/theme.js"></script>
   <script defer src="/queue.js"></script>
   <script defer src="/memory-protocol.js"></script>
@@ -106,7 +108,9 @@
   <link rel="stylesheet" href="/spaceport.css">
   <link rel="stylesheet" href="/deep-space.css">
   <link rel="stylesheet" href="/workbench-surfaces.css">
+  <link rel="stylesheet" href="/theme-studio.css">
   <link rel="stylesheet" href="/primitives.css">
+  <link rel="stylesheet" href="/voice-input.css">
   <link rel="stylesheet" href="/files.css">
   <link rel="stylesheet" href="/activity.css">
   <link rel="stylesheet" href="/cover.css">
@@ -161,6 +165,8 @@
   <script defer src="/app-folders.js"></script>
   <script defer src="/runtime-restart.js"></script>
   <script defer src="/workbench-drafts.js"></script>
+  <script defer src="/theme-wallpaper.js"></script>
+  <script defer src="/theme-studio.js"></script>
   <script defer src="/app-start.js"></script>
   <script defer src="/world-keybinds.js"></script>
   <script defer src="/world-player-skins.js"></script>
@@ -172,6 +178,11 @@
   <script defer src="/external-tools.js"></script>
   <script defer src="/subagents.js"></script>
   <script defer src="/composer.js"></script>
+  <script defer src="/voice-mix.js"></script>
+  <script defer src="/voice-capture.js"></script>
+  <script defer src="/download-status.js"></script>
+  <script defer src="/voice-settings.js"></script>
+  <script defer src="/voice-input.js"></script>
   <script defer src="/permissions.js"></script>
   <script defer src="/chat-transfer.js"></script>
   <script defer src="/history-memory.js"></script>
@@ -198,6 +209,7 @@
   <script defer src="/mention-syntax.js"></script>
   <script defer src="/workflows.js"></script>
   <script defer src="/mention-picker.js"></script>
+  <script defer src="/theme-command.js"></script>
   <link rel="stylesheet" href="/mention-picker.css">
   <script defer src="/workflow-cards.js"></script>
   <script defer src="/workflow-process.js"></script>
@@ -214,6 +226,8 @@
   <script defer src="/project-delete.js"></script>
   <link rel="stylesheet" href="/prompt-snippets.css">
   <script defer src="/prompt-snippets.js"></script>
+  <link rel="stylesheet" href="/prompt-enhance.css">
+  <script defer src="/prompt-enhance.js"></script>
   <link rel="stylesheet" href="/music-player.css">
   <script defer src="/music-player.js"></script>
   <link rel="stylesheet" href="/mobile-connect.css">
@@ -419,6 +433,7 @@
     <section id="welcome" class="welcome">
       <img class="welcome-icon" src="/icon.svg" width="48" height="48" alt="">
       <h1 data-i18n="选一位伙伴，开始新对话">选一位伙伴，开始新对话</h1>
+      <p id="welcome-setup-intro" class="muted" data-i18n="星港可以连接你常用的 AI 工具和本地模型。选择一位伙伴，跟随指引完成接入。" hidden>星港可以连接你常用的 AI 工具和本地模型。选择一位伙伴，跟随指引完成接入。</p>
       <div id="welcome-providers" role="group" aria-label="对话伙伴" data-i18n-aria-label="对话伙伴"></div>
       <div id="welcome-profile-hint" hidden>
         <button id="welcome-profile-hint-btn" type="button" aria-haspopup="dialog" data-i18n="设置你的称呼">设置你的称呼</button>
@@ -479,9 +494,32 @@
         <div id="composer-quote" class="attachment-list" aria-live="polite" hidden></div>
         <div id="composer-attachments" aria-live="polite" hidden></div>
         <div id="composer-mode" class="composer-mode"></div>
+        <div id="voice-strip" hidden>
+          <div class="voice-toolbar">
+            <div class="voice-meter" aria-hidden="true"></div>
+            <time id="voice-time"></time>
+            <span id="voice-state" role="status"></span>
+            <button type="button" id="voice-retry" data-i18n="重试" hidden>重试</button>
+            <button type="button" id="voice-revert" hidden></button>
+            <button type="button" id="voice-copy" data-i18n="复制" hidden>复制</button>
+            <button type="button" id="voice-cancel" class="icon-button sp-close" aria-label="取消听写" data-i18n-aria-label="取消听写"></button>
+          </div>
+          <div id="voice-preview" dir="auto" hidden></div>
+        </div>
         <label class="sr-only" for="prompt"><b class="i18n-text" data-i18n="发送消息">发送消息</b></label>
         <div class="composer-input-row">
-          <textarea id="prompt" placeholder="写下你想继续的事…" data-i18n-placeholder="写下你想继续的事…" rows="1" maxlength="100000"></textarea>
+          <textarea id="prompt" placeholder="想让伙伴帮你做什么？" data-i18n-placeholder="想让伙伴帮你做什么？" rows="1" maxlength="100000"></textarea>
+          <button id="prompt-enhance" type="button" aria-haspopup="dialog" aria-controls="enhance-dialog" aria-label="增强提示词" title="增强提示词" data-i18n-aria-label="增强提示词" data-i18n-title="增强提示词" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m3 18 10.5-10.5 3 3L6 21a1 1 0 0 1-1.4 0L3 19.4a1 1 0 0 1 0-1.4ZM10 11l3 3M18 2v4m-2-2h4M6 4v4M4 6h4m11 8v5m-2.5-2.5h5"/>
+            </svg>
+          </button>
+          <button id="voice-mic" type="button" aria-pressed="false" aria-label="语音输入" data-i18n-aria-label="语音输入" aria-controls="voice-strip" hidden>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <g class="voice-microphone"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 10.5v.5a7 7 0 0 0 14 0v-.5M12 18v3.5M9 21.5h6"/></g>
+              <rect class="voice-finish" x="5" y="5" width="14" height="14" rx="3" stroke="none" fill="currentColor"/>
+            </svg>
+          </button>
           <button id="send" class="send composer-action" type="submit" aria-label="发送消息" title="发送 · Enter">
             <svg class="send-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
@@ -494,7 +532,7 @@
       </form>
       <div class="composer-foot" id="composer-toolbar">
         <div class="composer-toolbar-start">
-          <button id="composer-provider" type="button" class="provider-pill">Codex</button>
+          <button id="composer-provider" type="button" class="provider-pill" data-i18n="请选择模型">请选择模型</button>
           <div id="composer-participants" hidden></div>
         </div>
         <div class="composer-toolbar-end">
@@ -506,7 +544,7 @@
             </svg>
           </button>
           <div class="composer-context-slot">
-            <button id="context-indicator" type="button" aria-haspopup="dialog"></button>
+            <button id="context-indicator" type="button" hidden aria-haspopup="dialog"></button>
           </div>
         </div>
       </div>
@@ -793,7 +831,7 @@
   </defs>
 </svg>
 
-<dialog id="first-language-dialog" class="sp-dialog" aria-labelledby="first-language-title">
+<dialog id="first-language-dialog" class="sp-dialog" closedby="none" aria-labelledby="first-language-title">
   <h2 id="first-language-title" tabindex="-1" autofocus>
     <span lang="zh-CN">选择界面语言</span>
     <span lang="en">Choose your language</span>
@@ -803,6 +841,7 @@
     <button type="submit" class="sp-btn" value="en" lang="en">English</button>
   </form>
 </dialog>
+<aside id="theme-studio" class="theme-studio sp-card" aria-labelledby="theme-studio-title" hidden></aside>
 <dialog id="settings-dialog" class="sp-dialog sp-dialog-standard settings-dialog app-settings" aria-labelledby="settings-heading">
   <div class="dialog-heading">
     <div>
@@ -858,7 +897,7 @@
         <div class="settings-row settings-row-stack">
           <div class="settings-text">
             <h3><b class="i18n-text" data-i18n="界面主题">界面主题</b></h3>
-            <p><b class="i18n-text" data-i18n="只改变这台设备上的样子。">只改变这台设备上的样子。</b></p>
+            <p><b class="i18n-text" data-i18n="已连接的手机会同步外观。">已连接的手机会同步外观。</b></p>
           </div>
           <div class="theme-cards" role="group" aria-label="界面主题" data-i18n-aria-label="界面主题">
             <button type="button" class="theme-card" data-theme-choice="light" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="晴空">晴空</b><small class="i18n-text" data-i18n="自然纸白">自然纸白</small></button>
@@ -866,6 +905,14 @@
             <button type="button" class="theme-card" data-theme-choice="port" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="星港">星港</b><small class="i18n-text" data-i18n="未来星际飞船港">未来星际飞船港</small></button>
             <button type="button" class="theme-card" data-theme-choice="deep-space" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="深空">深空</b><small class="i18n-text" data-i18n="星际飞船航站">星际飞船航站</small></button>
           </div>
+        </div>
+        <section id="my-themes"></section>
+        <div class="settings-row" id="voice-settings-row" hidden>
+          <div class="settings-text">
+            <h3 data-i18n="语音输入">语音输入</h3>
+            <p id="voice-summary"></p>
+          </div>
+          <button id="voice-config" type="button" class="secondary-button" aria-haspopup="dialog" data-i18n="语音设置">语音设置</button>
         </div>
         <div class="settings-row" id="chat-wallpaper-setting">
           <div class="settings-text">
@@ -914,7 +961,7 @@
         </div>
         <details class="about">
           <summary><b class="i18n-text" data-i18n="关于星港">关于星港</b></summary>
-          <p><b class="i18n-text" data-i18n="Starport 0.2 · 前端和对话数据独立运行。">Starport 0.2 · 前端和对话数据独立运行。</b></p>
+          <p><b class="i18n-text" id="starport-about-version"></b></p>
           <p><b class="i18n-text" data-i18n="复用">复用</b> <a href="https://github.com/Misaka16384/magi" target="_blank" rel="noreferrer">MAGI 2.8.0</a> <b class="i18n-text" data-i18n="的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。">的宿主注册表与本地 Markdown / KaTeX 资源。MAGI 原作者：Misaka16384，MIT 许可。</b></p>
         </details>
       </section>
@@ -1079,6 +1126,107 @@
   </div>
 </dialog>
 
+<dialog id="enhance-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="enhance-heading">
+  <div class="dialog-heading">
+    <h2 id="enhance-heading" data-i18n="增强提示词">增强提示词</h2>
+    <button id="enhance-close" type="button" class="icon-button sp-close" aria-label="关闭" data-i18n-aria-label="关闭"></button>
+  </div>
+  <div class="dialog-body">
+    <div class="enhance-options">
+      <span id="enhance-model" dir="auto"></span>
+      <label id="enhance-scope"><input id="enhance-context" type="checkbox" checked><span data-i18n="参考最近对话">参考最近对话</span></label>
+    </div>
+    <div class="enhance-comparison">
+      <section aria-labelledby="enhance-source-heading">
+        <h3 id="enhance-source-heading" data-i18n="原稿">原稿</h3>
+        <div id="enhance-source" class="enhance-text" dir="auto" tabindex="0"></div>
+      </section>
+      <section id="enhance-preview" aria-labelledby="enhance-output-heading" hidden>
+        <h3 id="enhance-output-heading" data-i18n="增强稿">增强稿</h3>
+        <div id="enhance-output" class="enhance-text" dir="auto" tabindex="0"></div>
+      </section>
+    </div>
+    <section id="enhance-tips" aria-labelledby="enhance-tips-heading" hidden>
+      <h3 id="enhance-tips-heading" data-i18n="可补充的信息（不会写入草稿）">可补充的信息（不会写入草稿）</h3>
+      <ul></ul>
+    </section>
+    <p id="enhance-status" role="status" aria-live="polite"></p>
+  </div>
+  <div class="dialog-footer">
+    <button id="enhance-dismiss" class="sp-btn sp-btn-ghost" type="button" data-i18n="保留原稿">保留原稿</button>
+    <button id="enhance-recover" class="sp-btn sp-btn-ghost" type="button" hidden></button>
+    <button id="enhance-run" type="button" class="primary-button" data-i18n="生成预览">生成预览</button>
+    <button id="enhance-apply" type="button" class="primary-button" data-i18n="采纳到草稿" hidden>采纳到草稿</button>
+  </div>
+</dialog>
+
+<dialog id="voice-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="voice-heading">
+  <div class="dialog-heading">
+    <h2 id="voice-heading" data-i18n="语音输入">语音输入</h2>
+    <button type="button" id="voice-close" class="icon-button sp-close" aria-label="关闭" data-i18n-aria-label="关闭"></button>
+  </div>
+  <div class="dialog-body">
+    <div class="voice-block">
+      <div class="voice-row">
+        <strong id="voice-engine-label" data-i18n="中英文离线识别">中英文离线识别</strong>
+        <select id="voice-engine" aria-label="语音识别方式" data-i18n-aria-label="语音识别方式" hidden>
+          <option value="offline" data-i18n="本机识别">本机识别</option>
+          <option value="cloud" data-i18n="OpenAI 云端识别">OpenAI 云端识别</option>
+        </select>
+        <button type="button" class="primary-button" id="voice-install" hidden></button>
+        <button type="button" class="sp-btn sp-btn-ghost" id="voice-remove" data-i18n="移除模型" hidden>移除模型</button>
+      </div>
+      <div id="voice-progress" role="progressbar" aria-labelledby="voice-engine-label" aria-describedby="voice-status" hidden><span></span></div>
+      <p id="voice-status" role="status"></p>
+      <details id="voice-offline" class="sp-disclosure" hidden>
+        <summary data-i18n="离线安装说明">离线安装说明</summary>
+        <p id="voice-offline-path"></p>
+        <ul id="voice-offline-files"></ul>
+        <p data-i18n="离线包仅提供语音文件，正式版仍校验插件签名。">离线包仅提供语音文件，正式版仍校验插件签名。</p>
+      </details>
+    </div>
+    <div class="voice-block">
+      <div class="voice-row">
+        <strong id="voice-kind" data-i18n="听写模式">听写模式</strong>
+        <div class="sp-segmented voice-modes" role="group" aria-labelledby="voice-kind" aria-describedby="voice-kind-note">
+          <button type="button" data-voice-kind="literal" aria-pressed="true" data-i18n="原文听写">原文听写</button>
+          <button type="button" data-voice-kind="smart" aria-pressed="false" data-i18n="智能整理">智能整理</button>
+        </div>
+      </div>
+      <p id="voice-kind-note"></p>
+      <label for="voice-editor" class="voice-row" id="voice-editor-row" hidden>
+        <span data-i18n="整理用模型">整理用模型</span>
+        <select id="voice-editor" aria-describedby="voice-editor-note" disabled>
+          <option value="" data-i18n="本机整理（无需额外模型）">本机整理（无需额外模型）</option>
+        </select>
+      </label>
+      <p id="voice-editor-note" hidden></p>
+    </div>
+    <div class="voice-block" id="voice-keys">
+      <div class="voice-row">
+        <strong data-i18n="听写快捷键">听写快捷键</strong>
+        <button type="button" id="voice-shortcut" class="secondary-button"></button>
+      </div>
+      <p id="voice-key-note"></p>
+      <div class="voice-row" id="voice-global-row" hidden>
+        <label for="voice-global" data-i18n="在其他应用中听写">在其他应用中听写</label>
+        <button type="button" id="voice-global" class="sp-switch" role="switch" aria-checked="false" aria-label="在其他应用中听写" data-i18n-aria-label="在其他应用中听写"><span></span></button>
+      </div>
+      <p id="voice-global-note" role="status" hidden></p>
+    </div>
+    <div class="voice-block">
+      <label for="voice-words"><strong data-i18n="自定义词库">自定义词库</strong></label>
+      <textarea id="voice-words" autocapitalize="none" spellcheck="false" maxlength="3000" rows="2" placeholder="每行一个词，最多 80 个" data-i18n-placeholder="每行一个词，最多 80 个" aria-describedby="voice-words-note"></textarea>
+      <p id="voice-words-note" data-i18n="已自动加入伙伴、工作流、项目名称和常用技术术语。">已自动加入伙伴、工作流、项目名称和常用技术术语。</p>
+    </div>
+    <p id="voice-alert" role="alert" hidden></p>
+  </div>
+  <div class="dialog-footer">
+    <small id="voice-guide" data-i18n="点击麦克风开始或结束，长按松开即可完成。">点击麦克风开始或结束，长按松开即可完成。</small>
+    <button type="button" id="voice-apply" class="primary-button">完成</button>
+  </div>
+</dialog>
+
 <dialog id="user-profile-dialog" class="sp-dialog sp-dialog-standard" aria-labelledby="user-profile-heading">
   <form id="user-profile-form">
     <div class="dialog-heading">
@@ -1159,6 +1307,10 @@
 <dialog id="usage-dialog" class="sp-dialog sp-dialog-standard usage-dialog" aria-labelledby="usage-heading"></dialog>
 <dialog id="context-dialog" class="sp-dialog sp-dialog-standard context-dialog" aria-labelledby="context-heading"></dialog>
 <dialog id="memory-dialog" class="sp-dialog sp-dialog-standard memory-dialog" aria-labelledby="memory-heading"></dialog>
+<div id="voice-permission" popover="manual" aria-hidden="true" hidden>
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V3m-7 7 7-7 7 7"/></svg>
+  <span data-i18n="请在左上角点「允许」（Allow）">请在左上角点「允许」（Allow）</span>
+</div>
 <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

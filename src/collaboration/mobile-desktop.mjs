@@ -72,7 +72,7 @@ export function mobileDesktop({ store, runner }) {
         if (previous.content !== text) throw Error('该发送标识已用于其他消息');
         return { accepted: true };
       }
-      await runner.start(chatId, text, [], { mobileSubmission: key });
+      await runner.start(chatId, text, [], { mobileSubmission: key, themeCommand: true });
       return { accepted: true };
     }
 

@@ -1,12 +1,16 @@
 'use strict';
 
-globalThis.StarportMentionPicker = (() => {
-  const input = document.getElementById('prompt');
+let mentionPickerSequence = 0;
+
+function createMentionPicker(input, { initialRefs = [], container = input.form, placement = 'auto', draft = false } = {}) {
   const W = globalThis.StarportWorkflows;
   const { el, avatar } = globalThis.StarportUI;
-  const list = el('div', { id: 'mention-picker', role: 'listbox' });
+  const id = draft ? 'mention-picker' : 'edit-mention-picker-' + ++mentionPickerSequence;
+  const list = el('div', { id, ...(draft ? {} : { class: 'mention-picker' }), role: 'listbox' });
   let rows = [], start = 0, end = 0, active = 0;
-  let signature = '', enterHeld = false, currentKey = '', lastText = '', spans = [], edit = null;
+  let signature = '', enterHeld = false, currentKey = '', lastText = input.value;
+  let spans = initialRefs.map(ref => ({ ...ref })), edit = null, composingInput = false;
+  const revisions = [];
   const storageKey = draft => 'starport-mention-refs-' + draft;
   const key = () => storageKey(draftKey());
   // This marker avoids keeping a second copy of the user's draft.
@@ -16,6 +20,7 @@ globalThis.StarportMentionPicker = (() => {
     return value.length + ':' + h;
   }
   function save() {
+    if (!draft) return;
     try {
       if (spans.length) localStorage.setItem(currentKey, JSON.stringify({ marker:marker(lastText), spans }));
       else localStorage.removeItem(currentKey);
@@ -25,8 +30,9 @@ globalThis.StarportMentionPicker = (() => {
   // Keep identities on untouched text. Replacing any part of a mention removes its binding.
   function sync() {
     const value = input.value;
-    if (currentKey !== key()) {
+    if (draft && currentKey !== key()) {
       currentKey = key();
+      revisions.length = 0;
       lastText = value;
       spans = [];
       edit = null;
@@ -58,7 +64,31 @@ globalThis.StarportMentionPicker = (() => {
     spans.push({start:from, end:from + person.name.length + 1, companionId:person.id});
     save();
   }
-  const composing = () => globalThis.StarportComposer?.isComposing?.();
+  // A whole-draft replacement can move a mention and rewrite text on both
+  // sides of it. Native undo only knows the text, not which namesake was
+  // picked. Keep a bounded set of identities for these exact transitions.
+  function bindRevision(previous, before, after) {
+    sync();
+    if (!before.length) return;
+    revisions.push({ from: marker(previous), to: marker(lastText), before, after });
+    if (revisions.length > 16) revisions.shift();
+    spans = after.slice();
+    save();
+  }
+  input.addEventListener('input', event => {
+    if (!revisions.length || currentKey !== key()) return;
+    const undo = event.inputType === 'historyUndo';
+    if (!undo && event.inputType !== 'historyRedo') return;
+    const from = marker(undo ? input.value : lastText), to = marker(undo ? lastText : input.value);
+    const entry = revisions.findLast(r => r.from === from && r.to === to &&
+      JSON.stringify(undo ? r.after : r.before) === JSON.stringify(spans));
+    if (!entry) return;
+    spans = (undo ? entry.before : entry.after).slice();
+    lastText = input.value;
+    edit = null;
+    save();
+  }, true);
+  const composing = () => draft ? globalThis.StarportComposer?.isComposing?.() : composingInput;
   input.addEventListener('beforeinput', event => {
     if (event.isComposing || composing()) return;
     sync();
@@ -124,20 +154,36 @@ globalThis.StarportMentionPicker = (() => {
     });
     // An SSE repaint must preserve an option under the pointer between pointerdown and click.
     const next = JSON.stringify(rows.map((c, i) => [c.id, c.name, c.avatar, c.avatarImage, statuses[i]]));
-    if (next === signature) return;
+    if (next === signature) {
+      positionList();
+      return;
+    }
     signature = next;
     list.setAttribute('aria-label', t('点名伙伴'));
     list.replaceChildren(...rows.map((person, i) => {
-      const row = el('div', { role: 'option', id: 'mention-option-' + i }, [
+      const row = el('div', { role: 'option', id: (draft ? 'mention-option-' : id + '-option-') + i }, [
         avatar(person), el('span', { class: 'mention-name', text: person.name }), el('small', { text: statuses[i] })
       ]);
       row.addEventListener('pointerdown', event => event.preventDefault());
       row.addEventListener('click', () => choose(person.id));
       return row;
     }));
-    if (!list.isConnected) input.form.append(list);
+    if (!list.isConnected) container.append(list);
+    positionList();
     input.setAttribute('aria-controls', list.id);
     select(Math.max(0, rows.findIndex(c => c.id === previous)));
+  }
+
+  function positionList() {
+    if (draft) return;
+    const bounds = container.getBoundingClientRect();
+    const scroll = input.closest('.conversation')?.getBoundingClientRect();
+    const above = bounds.top - Math.max(0, scroll?.top ?? 0) - 8;
+    const below = Math.min(innerHeight, scroll?.bottom ?? innerHeight) - bounds.bottom - 8;
+    const desired = Math.min(list.scrollHeight + 2, 264, innerHeight * 0.34);
+    const down = placement === 'below' || (placement === 'auto' && above < desired && below > above);
+    list.classList.toggle('opens-below', down);
+    list.style.setProperty('--mention-available-height', Math.max(0, down ? below : above) + 'px');
   }
 
   input.addEventListener('input', event => {
@@ -150,15 +196,16 @@ globalThis.StarportMentionPicker = (() => {
   });
   input.addEventListener('click', render);
   input.addEventListener('blur', () => { enterHeld = false; close(); });
-  input.addEventListener('compositionstart', close);
+  input.addEventListener('compositionstart', () => { composingInput = true; close(); });
+  if (!draft) input.addEventListener('compositionend', () => { composingInput = false; sync(); render(); });
   input.addEventListener('keyup', event => {
     if (event.key === 'Enter') enterHeld = false;
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) render();
   });
 
   return {
-    bind,
-    refs(value) { if (value !== input.value || composing()) return []; sync(); return spans.map(ref => ({...ref})); },
+    bind, bindRevision,
+    refs(value = draft ? undefined : input.value) { if (value !== input.value || composing()) return []; sync(); return spans.map(ref => ({...ref})); },
     clearSent(draft, previous, rest) {
       const k = storageKey(draft);
       try {
@@ -205,4 +252,9 @@ globalThis.StarportMentionPicker = (() => {
       return true;
     }
   };
-})();
+}
+
+globalThis.StarportMentionPicker = {
+  ...createMentionPicker(document.getElementById('prompt'), { draft: true }),
+  attach(input, options) { return createMentionPicker(input, options); }
+};

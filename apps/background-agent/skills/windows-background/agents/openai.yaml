@@ -1,0 +1,4 @@
+interface:
+  display_name: "Windows 后台操作"
+  short_description: "用已授权的本机窗口或浏览器标签页后台工作，保留前台键鼠"
+  default_prompt: "请用 $windows-background 在我授权的窗口中完成这项任务，核对结果并保持窗口状态。"

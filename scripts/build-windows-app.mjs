@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 
 const project = resolve(import.meta.dirname, '..');
 const sourceFiles = ['scripts/windows/StarPort.cs', 'scripts/windows/chrome.js', 'public/assets/starport-desktop-azure.ico',
-  'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'public/i18n.js'];
+  'scripts/windows/DesktopSession.cs', 'scripts/windows/TaskbarPin.cs', 'scripts/windows/VoiceInput.cs', 'public/i18n.js'];
 const platforms = { x64: 'x64', ia32: 'x86', arm64: 'anycpu' };
 
 function buildPaths(root, output) {
@@ -65,7 +65,7 @@ function publishExecutable(candidate, app) {
 
 export function buildWindowsApp(root = project, outputDirectory = join(dataDirectory(root), 'windows-app')) {
   if (process.platform !== 'win32' || !platforms[process.arch]) throw Error('Build the Starport desktop app on Windows.');
-  const { inputs: [source, chrome, icon, session, taskbar], output, app, messages } = buildPaths(root, outputDirectory);
+  const { inputs: [source, chrome, icon, session, taskbar, voice], output, app, messages } = buildPaths(root, outputDirectory);
   if (existsSync(app)) return app;
   const framework = join(process.env.WINDIR || 'C:/Windows', 'Microsoft.NET');
   const compiler = ['Framework64', 'Framework'].map(folder => join(framework, folder, 'v4.0.30319', 'csc.exe')).find(path => existsSync(path));
@@ -81,9 +81,11 @@ export function buildWindowsApp(root = project, outputDirectory = join(dataDirec
       '/nologo', '/target:winexe', '/optimize+', '/codepage:65001', '/platform:' + platforms[process.arch],
       '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll',
       '/reference:System.Runtime.WindowsRuntime.dll', '/reference:System.Management.dll',
+      ...['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase'].map(name =>
+        '/reference:' + join(dirname(compiler), 'WPF', name + '.dll')),
       '/win32icon:' + icon, '/resource:' + icon + ',StarPort.Icon.ico',
       '/resource:' + translations + ',StarPort.Tray.json', '/resource:' + chrome + ',StarPort.Chrome.js',
-      '/out:' + executable, source, session, taskbar
+      '/out:' + executable, source, session, taskbar, voice
     ], { windowsHide: true, timeout: 30000 });
     mkdirSync(dirname(app), { recursive: true });
     publishExecutable(executable, app);

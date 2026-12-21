@@ -72,7 +72,7 @@ export async function ollamaModels(host,signal){
     let capabilities=[];
     try{capabilities=(await ollamaRequest(host,'/api/show',{body:{model:row.name},signal})).capabilities||[];}catch{}
     const size=row.details?.parameter_size,levels=ollamaEffortLevels(row.name,capabilities);
-    return {id:row.name,label:size?`${row.name} · ${size}`:row.name,effortLevels:levels};
+    return {id:row.name,inputModalities:capabilities.includes('vision')?['text','image']:['text'],label:size?`${row.name} · ${size}`:row.name,effortLevels:levels};
   }));
 }
 

@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: dacapo468/StarPort
-          ref: v0.4.0
+          ref: v0.5.0
           path: validator
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -39,10 +39,10 @@ jobs:
           set -euo pipefail
           args=()
           if [ -n "$BASE_COMMIT" ]; then args+=(--base "$BASE_COMMIT"); fi
-          node scripts/workshop/index.mjs --index ../proposed --out ../candidate --online "${args[@]}"
+          node scripts/workshop/index.mjs --index ../proposed --out ../candidate --online --version 0.5.0 "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: unsigned-workshop-candidate
-          path: candidate/catalog.candidate.json
+          path: candidate/catalog*.candidate.json
           if-no-files-found: error
           retention-days: 7

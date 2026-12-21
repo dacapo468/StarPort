@@ -12,6 +12,61 @@ import { edge, startEdge } from './edge-session.mjs';
 const qoder = { installed: true, status: 'installed', loggedIn: true, version: '1.0.62' };
 const registry = Object.values(PROVIDERS).map(p => p.id === 'qodercn' ? { ...p, ...qoder } : { ...p, installed: false, status: 'missing' });
 
+test('Edge restarts an invalidated channel probe and ignores superseded results', {
+  skip: !existsSync(edge), timeout: 45000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-channel-refresh-edge-'));
+  const hub = createHub({ port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true,
+    seedBuiltinWorkbenchCompanions: true, registry: { list: async () => registry.map(p => ({ ...p })) } });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const url = 'http://127.0.0.1:' + await hub.listen();
+  browser = await startEdge(join(dir, 'profile'));
+  const { call, evaluate, wait } = browser;
+  await call('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    window.channelRequests = [];
+    const request = window.fetch;
+    window.channelResult = id => ({ source:'native', models:[{id, label:id}] });
+    window.fetch = (url, options) => String(url).startsWith('/api/providers/qodercn/models')
+      ? new Promise(resolve => { channelRequests.push(id => resolve(Response.json(channelResult(id)))); })
+      : request(url, options);
+  })()` });
+  await call('Page.navigate', { url });
+  const card = 'document.querySelector("#welcome-providers [data-companion-id=default_qwen]")';
+  await wait(card + '?.dataset.readiness === "connect" && channelRequests.length === 1');
+
+  await t.test('refresh during detection starts the replacement without another interaction', async () => {
+    await evaluate('void StarportProviderCatalog.fetch("qodercn", modelWorkspace(), api, true)');
+    await evaluate('StarportProviderCatalog.invalidate("qodercn")');
+    await wait('channelRequests.length === 2');
+    await evaluate('channelRequests[1]("qwen3-coder-plus")');
+    await wait(card + '?.dataset.readiness === "select-model"');
+    await evaluate('channelRequests[0]("unrelated-model")');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate(card + '.dataset.readiness'), 'select-model');
+    assert.equal(await evaluate('channelRequests.length'), 2);
+    assert.equal(await evaluate('StarportProviderCatalog.peek("qodercn", modelWorkspace()).models[0].id'), 'qwen3-coder-plus');
+  });
+
+  await t.test('a stale catalog event from the current directory cannot confirm a channel', async () => {
+    await evaluate('StarportProviderCatalog.invalidate()');
+    await wait('channelRequests.length === 3');
+    await evaluate('channelRequests[2]("unrelated-model")');
+    await wait(card + '?.dataset.readiness === "connect" && StarportProviderCatalog.peek("qodercn", modelWorkspace())?.models[0]?.id === "unrelated-model"');
+    await evaluate(`document.dispatchEvent(new CustomEvent("starport-model-catalog", { detail: {
+      provider:"qodercn", workspace:modelWorkspace(), data:channelResult("qwen3-coder-plus")
+    } }));`);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.equal(await evaluate(card + '.dataset.readiness'), 'connect');
+    assert.equal(await evaluate('StarportSetup.readiness("qwen", "qwen", null).alternate'), undefined);
+  });
+  assert.deepEqual(browser.errors, []);
+});
+
 test('Edge lets a companion connect through another tool that runs its model', {
   skip: !existsSync(edge), timeout: 90000
 }, async t => {
@@ -57,7 +112,7 @@ test('Edge lets a companion connect through another tool that runs its model', {
       return realFetch(url, options);
     };
   })()`);
-  await evaluate('applyLanguage("zh")');
+  await evaluate('StarportProviderCatalog.invalidate("qodercn"); applyLanguage("zh"); StarportAgentsRoom.scheduleRender()');
   const dialog = 'document.querySelector(".setup-dialog[open]")';
   const output = process.env.STARPORT_PROVIDER_SETUP_SCREENSHOTS;
   if (output) await mkdir(output, { recursive: true });
@@ -71,7 +126,8 @@ test('Edge lets a companion connect through another tool that runs its model', {
   // The Qwen card stays lit because a connected tool can already run Qwen.
   await wait('document.querySelector("[data-companion-id=default_qwen]").classList.contains("installed")');
   assert.equal(await evaluate('document.querySelector("[data-companion-id=default_kimi]").classList.contains("installed")'), false);
-  await evaluate('Object.assign(provider("opencode"), window.channelStatus.opencode)');
+  await evaluate('Object.assign(provider("opencode"), window.channelStatus.opencode); StarportAgentsRoom.scheduleRender()');
+  await wait('document.querySelector("#welcome-providers [data-companion-id=default_chatgpt]").dataset.readiness === "select-model"');
   await click('[data-companion-id=default_qwen] .welcome-companion-pick');
   await wait(`${dialog}?.dataset.state === "pending" && !${dialog}.querySelector(".setup-probe").disabled`);
   assert.equal(await evaluate(dialog + '.querySelector("#setup-title").textContent'), 'Qwen');

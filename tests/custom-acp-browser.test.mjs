@@ -179,8 +179,8 @@ test('Edge manages multiple custom ACP tools across settings, composer and compa
   await until(()=>evaluate('document.querySelector("#agent-desk-dialog").open'),'Delete confirmation did not open');
   assert.match(await text('#agent-desk-dialog h2'),/Remove custom ACP CLI/);
   await click('#agent-desk-dialog button[type=submit]');
-  await until(()=>evaluate('!document.querySelector("#custom-acp-list [data-provider=acp-cedar-bridge]") && state.selected==="codex"'),'Deletion did not refresh selection');
-  assert.equal(await evaluate('localStorage.getItem("hub-provider")'),'codex');
+  await until(()=>evaluate('!document.querySelector("#custom-acp-list [data-provider=acp-cedar-bridge]") && state.selected===null'),'Deletion did not refresh selection');
+  assert.equal(await evaluate('localStorage.getItem("hub-provider")'),null);
   assert.equal(await evaluate('Object.hasOwn(StarportUI.PROVIDER_LABELS,"acp-cedar-bridge")'),false);
   await until(async()=>(await text(links)).includes('Orchid Updated'),'Renamed CLI shortcut missing');
   assert.doesNotMatch(await text('#welcome-providers'),/Orchid Bridge/);

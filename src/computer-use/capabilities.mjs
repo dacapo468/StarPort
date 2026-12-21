@@ -29,8 +29,8 @@ const codexMode=options=>{
   catch{return 'invalid';}
 };
 const antigravityMode=options=>options.mode==='auto'&&options.sandbox===false?'default':options.mode;
-const toolList=(mode,prefix='')=>[...computerNames].filter(name=>mode!=='controls'||name!=='computer_drag')
-  .map(name=>prefix+name).join('、');
+const toolList=(mode,prefix='')=>[...computerNames].map(name=>prefix+name).join('、')+
+  (mode==='controls'?'（仅调节带 range 的控件或使用 Excel 地址选区，不接受坐标拖动）':'');
 const acpDefaults={
   toolAddress:(name,mode)=>`本轮电脑工具位于 MCP 服务器 ${name}，工具名前缀为 mcp__${name}__。先用 computer_inspect 查看窗口。本轮工具有 ${toolList(mode)}。\n\n`,
 };
@@ -91,7 +91,7 @@ const transportProfiles=new Map([
     selectModel:antigravityModelSelection,
     acp:{
       createAgent:createComputerAgent,artifactIdentity:antigravityArtifactIdentity,
-      toolAddress:(name,mode)=>`本轮电脑操作的 MCP 服务器名为 ${name}。用 call_mcp_tool 调用这个服务器。computer_inspect 的 Arguments 是空对象。computer_write_text 的 Arguments 只填 token 和 text。点击控件时只传 token。本轮工具有 ${toolList(mode)}。\n\n`,
+      toolAddress:(name,mode)=>`本轮电脑操作的 MCP 服务器名为 ${name}。用 call_mcp_tool 调用这个服务器。computer_inspect 的 Arguments 是空对象。computer_write_text 填空白字段只传 token 和 text。追加或替换须有 editModes 并传 mode 和 expected 原文。普通单击控件只传 token。本轮工具有 ${toolList(mode)}。\n\n`,
       exactIdentity:event=>exactComputerToolIdentity(event,'antigravity'),
       childMetadataNamespace:'antigravity',
       permissionAliases:{auto:['auto','default'],'accept-edits':['accept-edits','acceptEdits','auto_edit','accept_edits']},

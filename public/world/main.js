@@ -1368,11 +1368,7 @@ function setHostHidden(hidden) {
     store.suspendRefresh();
   } else {
     const theme = globalThis.StarportTheme;
-    try {
-      // The host's visibility message can arrive before a queued storage event.
-      const savedTheme = localStorage.getItem('starport-theme') ?? 'sea';
-      if (theme && theme.theme !== savedTheme) theme.set(savedTheme);
-    } catch {}
+    void theme?.pull();
     app.theme = theme?.theme ?? app.theme;
     readLandmarkColors();
     if (!ready) {
@@ -1483,20 +1479,25 @@ channel?.addEventListener('message', ({ data }) => {
     audioLease.hostTyping(data);
     clearBlockedIntimacy();
   } else if (data?.type === 'opener-ready' && !isEmbedded) connectHost();
-  else if (data?.type === 'theme') applyTheme(data.theme);
+  else if (data?.type === 'theme') void globalThis.StarportTheme?.pull();
   else if (data?.type === 'roster-changed') refresh();
 }, listenOptions);
 
-function applyTheme(theme, persist = true) {
-  if (!theme || theme === app.theme) return;
-  app.theme = theme;
-  if (persist) globalThis.StarportTheme?.set(theme);
-  readLandmarkColors();
-  sync();
+function applyTheme(theme) {
+  return globalThis.StarportTheme?.set(theme);
 }
+let appliedTheme;
+globalThis.StarportTheme?.subscribe(() => {
+  const controller = globalThis.StarportTheme;
+  const identity = [controller.theme, controller.activeId, controller.revision].join(':');
+  if (identity === appliedTheme) return;
+  appliedTheme = identity;
+  app.theme = controller.theme;
+  readLandmarkColors();
+  if (ready) sync();
+});
 window.addEventListener('storage', event => {
   const { key, newValue } = event;
-  if (key === 'starport-theme' || key === null) applyTheme(globalThis.StarportTheme?.theme, false);
   if (key === BLUR_FPS_KEY) { blurFps.value = normalizeBlurFps(newValue); syncLoop(); }
   else if (key === KEYBIND_STORAGE_KEY) {
     overlays.saveKeybinds(parseSavedKeybinds(newValue), false);

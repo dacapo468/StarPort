@@ -243,6 +243,53 @@ test('audit completion stays private until persistence releases the job', async 
   assert.equal(service.jobs.has(run.id), false);
 });
 
+test('linked LaTeX checks and historical reruns keep same-named manuscripts in their own folders', async t => {
+  const folder = await temporary(t);
+  const workspace = join(folder, 'chat'), linkedWorkspace = join(folder, 'linked');
+  for (const [directory, key] of [[workspace, 'original'], [linkedWorkspace, 'linked']]) {
+    await mkdir(directory);
+    await writeFile(join(directory, 'main.tex'), `A claim \\cite{${key}}.\n`);
+  }
+  const chat = { id: 'chat', workspace }, editorId = 'tex-independent';
+  const links = { [chat.id]: { root: 'main.tex' } };
+  const service = new CitationService({
+    dataDir: join(folder, 'data'),
+    store: { chat: id => id === chat.id ? chat : null, setting: () => links },
+    ai: { listTargets: async () => ({}) }, fetchImpl: mockFetch
+  });
+  const input = { mode: 'latex', chatId: chat.id };
+  const check = async (request, key) => {
+    const { id } = await service.start(request);
+    await service.jobs.get(id).done;
+    const run = service.get(id);
+    assert.equal(run.progress.phase, 'done', run.progress.error);
+    assert.deepEqual(run.references.map(ref => ref.key), [key]);
+    return id;
+  };
+  try {
+    await service.ready;
+    const originalRun = await check(input, 'original');
+    links[chat.id] = { root: 'main.tex', workspace: linkedWorkspace };
+    const boot = await service.bootstrap(chat.id);
+    assert.equal(boot.latexProject.rootRel, 'main.tex');
+    assert.deepEqual(boot.workspaceFiles.map(file => file.path), [join(workspace, 'main.tex')]);
+    const linkedRun = await check({ ...input, workspace }, 'linked');
+    await check({ ...input, rootRel: 'main.tex', workspace: linkedWorkspace }, 'original');
+    await check({ mode: 'latex', fromRunId: originalRun }, 'original');
+
+    links[editorId] = { ...links[chat.id], owner: chat.id };
+    await check({ ...input, chatId: editorId }, 'linked');
+    links[chat.id] = { root: 'main.tex' };
+    await check({ mode: 'latex', fromRunId: linkedRun }, 'linked');
+    await unlink(join(linkedWorkspace, 'main.tex'));
+    await assert.rejects(service.start({ mode: 'latex', fromRunId: linkedRun }), { status: 404 });
+    assert.equal((await service.bootstrap(editorId)).latexProject, null);
+    await assert.rejects(service.start({ ...input, chatId: editorId }), { status: 400 });
+  } finally {
+    await service.close();
+  }
+});
+
 test('isolated hub persists review, reuses audits, accepts PDF evidence and unloads a running plugin', { timeout: 15000 }, async t => {
   const folder = await temporary(t), dataDir = join(folder, 'data'), pluginDir = join(folder, 'plugins'), workspace = join(folder, 'workspace');
   await mkdir(pluginDir);
@@ -308,6 +355,16 @@ test('isolated hub persists review, reuses audits, accepts PDF evidence and unlo
     const first = await wait((await api('start', start, 202)).id);
     assert.deepEqual(first.claims.map(claim => claim.result?.verdict), ['supported', 'inconclusive', 'contradicted', 'unverified']);
     assert.deepEqual(first.claims[0].result.quotes, [{ text: firstQuote, page: 1, section: '' }]);
+    const claim = first.claims[0], location = { runId: first.id, claimId: claim.id };
+    const binding = { root: 'paper.tex' };
+    assert.deepEqual(await api('reveal', location), { chatId: chat.id, workspace, path: claim.file, line: claim.line });
+    const another = join(folder, 'another');
+    await mkdir(another);
+    await latex(another);
+    hub.store.setSetting('latex.links', { [chat.id]: { ...binding, workspace: another } });
+    await api('reveal', location, 409);
+    assert.deepEqual(hub.store.setting('latex.links')[chat.id], { ...binding, workspace: another });
+    hub.store.setSetting('latex.links', { [chat.id]: binding });
     assert.equal(aiCalls, 3);
     await api('review', { runId: first.id, claimId: first.claims[0].id, reviewed: true });
     const saved = JSON.parse(await readFile(join(dataDir, 'plugins', 'citation-check', 'runs', first.id + '.json'), 'utf8'));

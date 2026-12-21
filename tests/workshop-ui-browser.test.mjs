@@ -8,7 +8,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { createHub } from '../src/server.mjs';
 import { edge, startEdge } from './edge-session.mjs';
-import { publisher } from './fixtures/workshop.mjs';
+import { publisher, currentCatalog } from './fixtures/workshop.mjs';
 
 async function setup(t, workshopOptions = { autoRefresh: false }, seedBuiltinWorkbenchCompanions) {
   const dir = await mkdtemp(join(tmpdir(), 'starport-workshop-ui-'));
@@ -620,7 +620,7 @@ test('a signed TeX install appears in a new chat and opens the selected folder w
   skip: !existsSync(edge) || !process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES, timeout: 60000,
 }, async t => {
   const localDir = resolve(process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES);
-  const initialCatalog = JSON.parse(await readFile(join(localDir, 'catalog.json'), 'utf8'));
+  const initialCatalog = JSON.parse(await readFile(join(localDir, currentCatalog), 'utf8'));
   const { browser, dir } = await setup(t, { managed: true, autoRefresh: false, localDir, initialCatalog,
     fetcher: async () => { throw Error('Offline fixture'); } });
   const { click, wait, evaluate } = browser;
@@ -680,7 +680,7 @@ test('Workshop installs and removes a signed LaTeX package and settings pick up 
   skip: !existsSync(edge) || !process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES, timeout: 90000,
 }, async t => {
   const localDir = resolve(process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES);
-  const initialCatalog = JSON.parse(await readFile(join(localDir, 'catalog.json'), 'utf8'));
+  const initialCatalog = JSON.parse(await readFile(join(localDir, currentCatalog), 'utf8'));
   const { browser, hub } = await setup(t, { managed: true, autoRefresh: false, localDir, initialCatalog,
     fetcher: async () => { throw Error('Network disabled for this test'); } });
   const { evaluate, click, wait } = browser;

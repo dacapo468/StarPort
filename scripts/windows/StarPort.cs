@@ -260,7 +260,7 @@ internal sealed class Options
             url.UserInfo.Length == 0 && url.AbsolutePath == "/" && url.Query.Length == 0 && url.Fragment.Length == 0;
     }
 
-    internal string ChromeConfig(bool fullscreen, string title, string taskbarToken)
+    internal string ChromeConfig(bool fullscreen, string title, string taskbarToken, bool voiceHost)
     {
         var origins = new HashSet<string>();
         if (LocalOrigin != null)
@@ -269,7 +269,7 @@ internal sealed class Options
         if (GroupOrigin != null) origins.Add(Authority(GroupOrigin));
         if (GroupOrigin != null && AccountOrigin != null) origins.Add(Authority(AccountOrigin));
         string taskbarOrigin = taskbarToken == null ? null : Authority(Url);
-        return StarPort.Json.Serialize(new { origins, fullscreen, title, taskbarOrigin, taskbarToken,
+        return StarPort.Json.Serialize(new { origins, fullscreen, title, taskbarOrigin, taskbarToken, voiceHost,
             managed = DesktopRoot != null, doubleClickTime = SystemInformation.DoubleClickTime,
             doubleClickWidth = SystemInformation.DoubleClickSize.Width, doubleClickHeight = SystemInformation.DoubleClickSize.Height,
             dragWidth = SystemInformation.DragSize.Width, dragHeight = SystemInformation.DragSize.Height });
@@ -441,6 +441,7 @@ internal sealed class DesktopWindow : Form
     WebView view;
     string chromeScript;
     readonly string taskbarToken;
+    VoiceInput voice;
     int taskbarNavigation;
     bool taskbarBusy;
     Action<WebView> attachPopup;
@@ -611,7 +612,8 @@ internal sealed class DesktopWindow : Form
         view.AddNewWindow(callbacks, out token);
         view.AddWindowClose(callbacks, out token);
         chromeScript = StarPort.ReadResource("StarPort.Chrome.js").Replace("/* STARPORT_CONFIG */ null",
-            options.ChromeConfig(fullscreen, Text, taskbarToken));
+            options.ChromeConfig(fullscreen, Text, taskbarToken,
+                opener == null && options.GroupOrigin == null && options.IsLocal(options.Url)));
         if (restore != null && sessionStorage.Count != 0)
         {
             string marker = StarPort.Json.Serialize("starport-restored-" + Guid.NewGuid().ToString("N"));
@@ -655,6 +657,7 @@ internal sealed class DesktopWindow : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (voice != null) { voice.Dispose(); voice = null; }
         CancelFocusRequest();
         var pending = attachPopup;
         attachPopup = null;
@@ -781,6 +784,7 @@ internal sealed class DesktopWindow : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x0312 && voice != null && voice.Hotkey(m.WParam.ToInt32())) return;
         switch (m.Msg)
         {
             case 0x06: // WM_ACTIVATE, low word WA_CLICKACTIVE
@@ -1120,6 +1124,7 @@ internal sealed class DesktopWindow : Form
             ulong id;
             args.GetId(out id);
             taskbarNavigation++;
+            if (voice != null) { voice.Dispose(); voice = null; }
             zoomNavigation = id;
             pendingZoomKey = options.ZoomKey(url);
             zoomNavigationEdited = false;
@@ -1193,6 +1198,13 @@ internal sealed class DesktopWindow : Form
         switch (Field(message, "action"))
         {
             case "state": PublishState(); break;
+            case "voice":
+                if (opener != null || options.GroupOrigin != null || !options.IsLocal(current) ||
+                    !Options.SameOrigin(options.Url, current) || origin.AbsolutePath != current.AbsolutePath ||
+                    (current.AbsolutePath != "/" && current.AbsolutePath != "/index.html")) break;
+                if (voice == null && value == "register") voice = new VoiceInput(Handle, Post);
+                if (voice != null) voice.Message(value, id, name => Field(message, name));
+                break;
             case "session":
                 if (session == null || !options.IsLocal(current)) break;
                 Immersive = Field(message, "immersive") == "1";
@@ -1208,7 +1220,8 @@ internal sealed class DesktopWindow : Form
                 if (current.AbsolutePath == "/")
                 {
                     session.SetLanguage(Field(message, "language"));
-                    session.SetTheme(Field(message, "theme"));
+                    string committedTheme = Field(message, "theme");
+                    if (!String.IsNullOrEmpty(committedTheme)) session.SetTheme(committedTheme);
                 }
                 break;
             case "title":
@@ -1218,7 +1231,8 @@ internal sealed class DesktopWindow : Form
             case "setTheme":
                 string color = Field(message, "color");
                 if (Regex.IsMatch(color, @"^#[A-Fa-f0-9]{6}\z")) ApplyTheme(ColorTranslator.FromHtml(color));
-                if (session != null && options.IsLocal(current)) session.SetTheme(Field(message, "theme"));
+                string themeName = Field(message, "theme");
+                if (session != null && options.IsLocal(current) && !String.IsNullOrEmpty(themeName)) session.SetTheme(themeName);
                 break;
             case "minimize": Native.PostMessage(Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero); break;
             case "toggleMaximize": if (!fullscreen) Native.PostMessage(Handle, 0x0112, new IntPtr(Native.IsZoomed(Handle) ? 0xF120 : 0xF030), IntPtr.Zero); break;

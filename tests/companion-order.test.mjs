@@ -82,6 +82,29 @@ test('workbench HTTP moves persist whole resident records and publish SSE update
       headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json' },
       signal
     });
+    const order = hub.workflows.workbenchOrder();
+    const displayOrder = [c, ...order.filter(id => id !== c)];
+    assert.equal(hub.workflows.state().workbenchOrderCustom, false);
+    const move = body => request('/api/workbench/roster/members/' + b + '/move', body);
+    for (const invalid of [displayOrder.slice(1), [...displayOrder.slice(1), b], [...displayOrder.slice(1), 'unknown']]) {
+      assert.equal((await move({ before: null, baseOrder: invalid, expectedCustom: false })).status, 409);
+    }
+    assert.deepEqual(hub.workflows.state().workbenchOrder, order);
+    const manualOrder = [...displayOrder.filter(id => id !== b), b];
+    const firstMove = await move({ before: null, baseOrder: displayOrder, expectedCustom: false });
+    assert.equal(firstMove.status, 200);
+    assert.equal((await firstMove.json()).workbenchOrderCustom, true);
+    assert.deepEqual(hub.workflows.state().workbenchOrder, manualOrder);
+    assert.equal((await move({ before: a, baseOrder: displayOrder, expectedCustom: false })).status, 409);
+    assert.deepEqual(hub.workflows.state().workbenchOrder, manualOrder);
+    const customMove = await move({ before: a, baseOrder: manualOrder, expectedCustom: true });
+    assert.equal(customMove.status, 200);
+    const currentOrder = (await customMove.json()).members;
+    assert.notDeepEqual(currentOrder, manualOrder);
+    assert.equal((await move({ before: null, baseOrder: manualOrder, expectedCustom: true })).status, 409);
+    assert.deepEqual(hub.workflows.state().workbenchOrder, currentOrder);
+    assert.equal((await move({ before: null })).status, 200);
+    assert.equal(hub.workflows.state().workbenchOrderCustom, true);
     const world = new WorldRealm(hub.store);
     for (const id of [a, b, c]) world.setDefaultWorkbenchPresence(id, true);
     const layout = world.getLayout('default');

@@ -1,4 +1,4 @@
-import { hasGearModel, requireSelectedModel } from './run-model.mjs';
+import { assertDirectTarget, hasGearModel, requireSelectedModel } from './run-model.mjs';
 import { migrateBuiltinGears } from './workflows/builtin-gears.mjs';
 import { retireDefaultOllama } from './workflows/retire-ollama.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -511,12 +511,30 @@ export class Workflows {
     this.broadcast('workbench');
     return {members:this.personalRoster()};
   }
-  movePersonalMember(id,before){
+  workbenchOrderCustom(){
+    const saved=this.store.setting('workflows.workbenchOrder',null);
+    return Array.isArray(saved)&&saved.length>0;
+  }
+  movePersonalMember(id,before,{baseOrder,expectedCustom}={}){
     if(before!==null&&typeof before!=='string')throw fail('目标位置无效');
-    this.store.reorder(()=>this.workbenchOrder(),id,before,'伙伴不存在',
+    this.store.reorder(()=>{
+      const custom=this.workbenchOrderCustom();
+      if(expectedCustom===false&&custom)throw fail('列表刚刚有变化，请再拖一次',409);
+      const current=this.workbenchOrder();
+      if(baseOrder===undefined)return current;
+      if(custom){
+        if(!Array.isArray(baseOrder)||baseOrder.length!==current.length||!current.every((id,index)=>baseOrder[index]===id))
+          throw fail('列表刚刚有变化，请再拖一次',409);
+        return current;
+      }
+      const ids=new Set(current);
+      if(!Array.isArray(baseOrder)||baseOrder.length!==ids.size||!baseOrder.every(id=>ids.delete(id)))
+        throw fail('列表刚刚有变化，请再拖一次',409);
+      return baseOrder;
+    },id,before,'伙伴不存在',
       ids=>this.store.setSetting('workflows.workbenchOrder',ids));
     this.broadcast('workbench');
-    return {members:this.workbenchOrder()};
+    return {members:this.workbenchOrder(),workbenchOrderCustom:this.workbenchOrderCustom()};
   }
   moveMember(groupId,companionId,before){
     if(before!==null&&typeof before!=='string')throw fail('目标位置无效');
@@ -669,7 +687,7 @@ export class Workflows {
     if(ceiling)Object.assign(options,intersectCompanionPermissions(provider,options,ceiling));
     return {provider,options:{...chat.options,[provider]:options}};
   }
-  bindWorkbenchCompanion(chat,{companionId,gearId,options}){
+  bindWorkbenchCompanion(chat,{companionId,gearId,options,expectedTarget}){
     return withTx(this.db,()=>{
       if(gearId&&!companionId)throw fail('请选择伙伴');
       this.requireCompanion(companionId);
@@ -679,6 +697,8 @@ export class Workflows {
         if(gearId&&!gear)throw fail('档位已改变，请重新选择模型',409);
         const target=this.companionTarget(chat,companion,gear,options);
         requireRegisteredProvider(this.store,target.provider);
+        assertDirectTarget(expectedTarget,target.provider,target.options[target.provider],companionId,gear.id);
+        delete target.options.placeholderProvider;
         this.store.updateChat(chat.id,target);
         this.recordChatGear(chat,companionId,gear?.id,{remember:!!gearId});
       }else this.recordChatGear(chat,null,null);
@@ -933,7 +953,7 @@ export class Workflows {
       permissionDefaults:Object.fromEntries(providerIds.map(provider=>[provider,this.providerPermissionDefaults(provider)])),
       scores:this.scores(),migrated:!!this.store.setting('workflows.migrated'),defaults:{planTemplate:DEFAULT_PLAN_TEMPLATE,planners:DEFAULT_PLANNERS},
       // The page offers the one-way switch only when this is present: a server not yet restarted would ignore it.
-      oneWay:true,companionGears:true,equalCompanionGears:true,crossProviderGears:true,atomicGearPermissions:true,partialProviderPermissions:true,companionOrder:true,workbenchOrder:this.workbenchOrder(),
+      oneWay:true,companionGears:true,equalCompanionGears:true,crossProviderGears:true,atomicGearPermissions:true,partialProviderPermissions:true,companionOrder:true,workbenchOrder:this.workbenchOrder(),workbenchOrderCustom:this.workbenchOrderCustom(),
       ...(workbench?{chatCompanions,projectWorkflows:true}:{}),
       // Steps at work now, so the room can show each companion's live clock or that it is queued.
       running:[...this.runs.values()].filter(run=>visible.has(run.chatId)&&(!run.workflowId||workbench===!!run.projectId)).map(run=>({id:run.id,chatId:run.chatId,mountId:run.mountId,collabRunId:run.card.details.workflowRun.collabRunId||(run.card.details.workflowRun.kind==='collab'?run.id:undefined),kind:run.card.details.workflowRun.kind,messageId:run.card.id,started:run.card.details.workflowRun.started,companions:[...run.companions],
@@ -1346,7 +1366,7 @@ export class Workflows {
       }
       // Drafts waiting behind a stopped run wait for the user instead of starting on their own.
       if(run.card.details.workflowRun.kind!=='call'&&!run.collab?.modelGrant){
-        this.store.queue.hold(run.chatId,'当前任务已停止，请确认后继续发送。');
+        this.store.queue.hold(run.chatId,'当前任务已停止');
         this.broadcastRaw('message',this.runner.packet(run.chatId));
       }
     }
@@ -1423,10 +1443,14 @@ export class Workflows {
     // hold the remaining drafts for a manual decision.
     if(!this.closing&&result.kind!=='call'&&!run.collab?.modelGrant){
       const failed=['failed','verify-failed','needs-attention'].includes(result.status);
-      if(failed){
+      if(failed||run.stopped){
         try{
-          this.store.queue.hold(run.chatId,result.status==='needs-attention'?'当前任务需要处理，请确认后继续发送。':'当前任务已失败，请确认后继续发送。');
-          this.broadcastRaw('message',this.runner.packet(run.chatId));
+          const reason=run.stopped?'当前任务已停止':result.status==='needs-attention'?'当前任务需要处理':'当前任务已失败';
+          const current=run.stopped?this.store.queue.snapshot(run.chatId):null;
+          if(!current||current.queue.length&&current.queuePauseReason!==reason){
+            this.store.queue.hold(run.chatId,reason);
+            this.broadcastRaw('message',this.runner.packet(run.chatId));
+          }
         }catch(error){console.warn(redact(error.message));}
       }
       const steps=result.steps||[],last=conclusionStep(result);
@@ -1545,7 +1569,7 @@ export class Workflows {
     });
     return run.response;
   }
-  async dispatch(chatId,raw={},workId=null,receipt){
+  async dispatch(chatId,raw={},workId=null,receipt,edit=null){
     const value=raw.text, texQuote=raw.texQuote ?? '';
     if(typeof texQuote!=='string')throw fail('TeX 引用必须是文本');
     if(typeof value!=='string'||!value.trim()||value.length+texQuote.length>100000)throw fail('请输入 1–100000 字符的消息');
@@ -1553,17 +1577,21 @@ export class Workflows {
     const attached=raw.attachments!=null&&(!Array.isArray(raw.attachments)||raw.attachments.length)
       ?await this.resolveRunAttachments(raw.attachments)
       :{ids:[],imageIds:[],details:{}};
-    const reply=this.runner.replyCompanion(chat,{});
+    const directTarget=edit?{companionId:raw.companionId,gearId:raw.gearId}:{};
+    const reply=this.runner.replyCompanion(chat,directTarget);
     const mentions=parseMentions(value,this.chatCompanions(chat),{main:true,current:reply,refs:raw.mentionRefs});
     // Single-direction dispatch uses an isolated desk even for the currently bound companion.
-    if(raw.isolated===true)for(const mention of mentions)if(mention.companion.main&&mention.companion.id!==MAIN.id)
+    if(raw.isolated===true)for(const mention of mentions)if(mention.companion.main){
+      if(mention.companion.id===MAIN.id)throw fail('单向可见需要点名具体伙伴');
       mention.companion={...mention.companion,main:false};
+    }
     const unique=[...new Map(mentions.map(m=>[m.companion.id,m])).values()],main=unique.some(m=>m.companion.main);
     if(!unique.length)throw fail('没有点名要收到消息的伙伴');
     if(main&&unique.length===1){
       const started=await this.runner.start(chatId,texQuote+value,attached.ids,{workId,
+        ...(edit?{editId:edit.messageId,editHistory:edit.prior,themeCommand:true,runRef:edit.runRef,...directTarget}:{}),
         receipt:receipt&&(({user,assistant},targets)=>receipt({user,message:assistant},targets))});
-      return {user:started.user,message:started.assistant};
+      return {...(edit?{id:started.id}:{}),user:started.user,message:started.assistant};
     }
     if(main)requireSelectedModel(chat.provider,this.runner.turnOptions(chat,{}).options);
     // Snapshot the selected gear for each mention at send time.
@@ -1572,7 +1600,11 @@ export class Workflows {
     // One-way: the companions get only this message; their answers still come back to the conversation.
     const isolated=raw.isolated===true,flag=isolated?{isolated:true}:{};
     const makeUser=workId=>{
-      const user=this.store.message(chatId,'user',null,texQuote+value,'complete',{...attached.details,workId,dispatch:{companions:unique.filter(m=>!m.companion.main).map(m=>m.companion.id),...main?{main:true}:{},...flag}});
+      const details={...attached.details,workId,dispatch:{companions:unique.filter(m=>!m.companion.main).map(m=>m.companion.id),...main?{main:true}:{},...flag}};
+      if(raw.mentionRefs?.length)details.mentionRefs=raw.mentionRefs.map(ref=>({
+        companionId:ref.companionId,start:ref.start+texQuote.length,end:ref.end+texQuote.length
+      }));
+      const user=this.store.message(chatId,'user',null,texQuote+value,'complete',details,{editId:edit?.messageId});
       if(chat.title==='新对话')this.store.updateChat(chatId,{title:value.replace(/\s+/g,' ').slice(0,36)});
       return user;
     };
@@ -1591,12 +1623,14 @@ export class Workflows {
       order:1,key:companion.id+':1',companionId:companion.id,companionName:companion.main?directSpec.name:companion.name,task:value,verify:false,
       ...(companion.main?{directReply:true,spec:directSpec}:{spec:sendTimeSpecs.get(companion.id)})
     }))};
-    const run=this.createRun(chat,{kind:'adhoc',workId,title:'点名 '+names.join('、'),trigger:'dispatch',...flag,status:'running',plan},{makeUser,receipt,targets:{seats:[...sendTimeSpecs.keys()].map(companionId=>({companionId}))}});
+    const run=this.createRun(chat,{kind:'adhoc',workId,title:'点名 '+names.join('、'),trigger:'dispatch',...flag,status:'running',plan},
+      {makeUser,receipt,deferPublish:true,edit,targets:{seats:[...sendTimeSpecs.keys()].map(companionId=>({companionId}))}});
     const {user}=run;
     for(const mention of unique)if(!mention.companion.main)run.companions.add(mention.companion.id);
     const context={mode:'adhoc',isolated,disableCompanionCalls:multiMention,directCompanionId:main?reply?.id:undefined,text:value,texQuote,userMessageId:user.id,cardId:run.card.id,attachmentIds:attached.ids};
+    this.publishRun(run,{truncated:!!edit});
     this.launch(run,()=>this.executeRows(run,chat,context));
-    return run.response;
+    return edit?{...run.response,run:run.id}:run.response;
   }
   // --- calls between companions ---
   // Who calls from this chat, and whom it may call. A desk calls as its companion, for the
@@ -2324,7 +2358,7 @@ export class Workflows {
   // --- prompts ---
   identity(companion,chat,{isolated=false}={}){return prompts.identity(companion,{title:chat.title,isolated});}
   adhocPrompt(chat,companion,context,cursor){
-    const history=context.isolated?'':prompts.progressSince(this.store.messages(chat.id),cursor,{exclude:new Set([context.userMessageId,context.cardId]),companionId:companion.id});
+    const history=context.isolated?'':prompts.progressSince(this.store.messages(chat.id),cursor,{exclude:new Set([context.userMessageId,context.cardId]),companionId:cursor?companion.id:null});
     return prompts.adhocPrompt({intro:this.identity(companion,chat,{isolated:context.isolated}),history,cursor,companion,context});
   }
   // A fresh desk remembers nothing, so it gets the whole conversation so far (bounded), not a delta.

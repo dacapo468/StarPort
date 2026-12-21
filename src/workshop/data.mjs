@@ -158,6 +158,10 @@ function manifestIdentity(manifest) {
 }
 
 export async function validateWorkshopData(manifest, files) {
+  if (manifest.type === 'theme') {
+    const { validateThemePack } = await import('../themes/pack.mjs');
+    return validateThemePack(manifest, files);
+  }
   fields(manifest, ['schema', 'id', 'type', 'version', 'engine', 'entry', 'files', 'capabilities', 'dependencies', 'target']);
   if (manifest.schema !== 1 || !types.includes(manifest.type) ||
       typeof manifest.id !== 'string' || !idPattern.test(manifest.id) ||

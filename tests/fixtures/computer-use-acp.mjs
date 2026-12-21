@@ -62,8 +62,11 @@ for await(const line of createInterface({input:process.stdin})){
       if(scenario==='standard-ordinary')assert.deepEqual(params.mcpServers,[]);
       if(mounted){
         await mcp(mounted,'initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}});
-        if(scenario!=='standard-mount-missing')
-          assert.equal((await mcp(mounted,'tools/list',{})).result.tools.length,scenario==='standard-probe'?1:5);
+        if(scenario!=='standard-mount-missing'){
+          const names=(await mcp(mounted,'tools/list',{})).result.tools.map(tool=>tool.name).sort();
+          assert.deepEqual(names,scenario==='standard-probe'?['computer_write_text']:
+            ['computer_click','computer_drag','computer_inspect','computer_press_key','computer_scroll','computer_write_text']);
+        }
       }
       const selected=scenario.startsWith('standard-selection');
       reply({sessionId,models:{currentModelId:'fixture-model',...selected?{availableModels:[

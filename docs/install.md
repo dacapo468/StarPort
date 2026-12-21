@@ -2,7 +2,15 @@
 
 Use the package for your operating system and architecture. The Node runtime and core dependencies are included. On a clean install the workbench, local history and settings can open offline.
 
-StarPort 0.4.0 uses a single installer. The 10 original default portraits, all 35 thumbnails and Little Planet scenes are available offline from first launch. Opening a large preview of one of the 25 optional portraits fetches its package and caches a preview. Download and apply the portrait to keep it available offline. Companions move into Little Planet after their first successful conversation. Open **Plugins** in the sidebar to manage installed plugins, or [Workshop](plugins.md) to install the five optional official plugins offline.
+StarPort 0.5.0 uses a single installer. The 10 original default portraits, all 35 thumbnails and Little Planet scenes are available offline from first launch. Opening a large preview of one of the 25 optional portraits fetches its package and caches a preview. Download and apply the portrait to keep it available offline. Companions move into Little Planet after their first successful conversation. Open **Plugins** in the sidebar to manage installed plugins, or [Workshop](plugins.md) to install the six optional official plugins offline.
+
+Open Theme Studio to try or edit custom themes. Enter `/theme` with a description or an image in a chat to create one. The composer also lets you preview enhanced prompts before sending. With the LaTeX editor installed, `.tex` links open in Starport at the referenced line.
+
+Offline Dictation is one of the six optional plugins. Its first use needs a separate runtime and model download. For a fully offline setup, [prepare the two original archives](voice-input.md#offline-files-and-disk-space) before choosing **Install speech recognition**.
+
+## Android 8 or later
+
+Download the universal APK from the [latest release](https://github.com/dacapo468/StarPort/releases/latest). Install it over an existing copy to update. Follow the [mobile companion guide](../apps/mobile/README.md) to pair with StarPort on your computer. For dictation, set up voice input on the computer and allow microphone access on the phone.
 
 ## Windows x64
 

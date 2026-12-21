@@ -442,7 +442,7 @@
         const base = musicVolume();
         const sp = core.playerState.spatialAudio ? unitGain(core.spatialGain, 1) : 1;
         const fd = unitGain(core.fadeFactor ?? 1, 1);
-        audio.volume = base * sp * fd * core.duckGain * musicOutputGain();
+        audio.volume = base * sp * fd * core.duckGain * musicOutputGain() * (window.StarportVoiceMix?.gain ?? 1);
       },
 
       refreshWorldMix() {
@@ -1068,6 +1068,7 @@
     });
     announce('exclusive-query');
     window.addEventListener('starport-music-volume', core.refreshWorldMix);
+    window.addEventListener('starport-dictation-gain', core.syncAudioVolume);
     window.addEventListener('storage', event => {
       if (!event.key || Object.values(worldMixKeys).includes(event.key)) core.refreshWorldMix();
     });

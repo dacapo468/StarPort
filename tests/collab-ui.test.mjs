@@ -82,9 +82,11 @@ function fixture({ language = 'zh', mounts = [], collabMounts = [], chatId = 'ch
     addEventListener() {}
     setCustomValidity() {}
     dispatchEvent(event) { events.push(event.type); }
+    matches(selector) {
+      return selector.startsWith('.') ? this.classList.contains(selector.slice(1)) : this.tagName.toLowerCase() === selector;
+    }
     closest(selector) {
-      const match = selector.startsWith('.') ? this.classList.contains(selector.slice(1)) : this.tagName.toLowerCase() === selector;
-      return match ? this : this.parentElement?.closest(selector);
+      return this.matches(selector) ? this : this.parentElement?.closest(selector);
     }
     getBoundingClientRect() { return { width: 200, right: 320, top: 200, bottom: 235 }; }
     querySelector(selector) {
@@ -1382,8 +1384,12 @@ test('chat mode queues with switched provider/options/companion while Erwin & Le
   const oldPill = f.context.document.getElementById('composer-provider');
   oldPill.tag = 'button';
   oldPill.tagName = 'BUTTON';
+  f.context.viewRevision = 0;
+  f.context.i18n = { language: 'zh' };
+  runInContext(readPublic('provider-setup.js'), f.context);
   await f.W.load();
   f.Room.setCollabMode('chat', 'cm_erwin');
+  oldPill.focus();
   oldPill.click();
   const [popover] = withClass(f.body, 'room-provider-popover');
   assert.ok(popover, 'clicking #composer-provider opens companion/model quick switcher');
@@ -1397,7 +1403,6 @@ test('chat mode queues with switched provider/options/companion while Erwin & Le
   // Now run app-send.js sendInput() while Erwin & Levi is running: it must POST /chats/chat/queue with Claude!
   const sentRequests = [];
   f.context.coverOpen = false;
-  f.context.viewRevision = 0;
   f.context.saveChain = Promise.resolve();
   f.context.liveSync = { receive() {}, reconcile() {} };
   f.context.crypto = { randomUUID: () => 'cid-claude-1' };

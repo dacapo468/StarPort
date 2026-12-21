@@ -5,11 +5,13 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { check, sha256 } from '../../src/workshop/archive.mjs';
 import { openPackage, parseJson, verifyCatalog } from '../../src/workshop/format.mjs';
 import { WorkshopSources } from '../../src/workshop/sources.mjs';
+import { catalogName } from '../../src/workshop/catalog-version.mjs';
 import { isArtFile } from './official-art.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const read = async name => parseJson(await readFile(join(root, 'src/workshop', name)));
-const doc = verifyCatalog(await read('catalog.json'), await read('keys.json'));
+const { version } = parseJson(await readFile(join(root, 'package.json')));
+const doc = verifyCatalog(await read(catalogName(version)), await read('keys.json'));
 const localDir = process.env.STARPORT_WORKSHOP_LOCAL_PACKAGES;
 const sources = new WorkshopSources({ localDir });
 let restored = 0;

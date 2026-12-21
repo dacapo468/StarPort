@@ -11,6 +11,7 @@ import { canonical, isId, openPackage, parseJson, validateListing, verifyCatalog
 import { validateData } from '../../src/workshop/manager.mjs';
 import { verifyImage } from '../../src/workshop/data.mjs';
 import { mirrorName, WorkshopSources } from '../../src/workshop/sources.mjs';
+import { catalogName, legacyEntries } from '../../src/workshop/catalog-version.mjs';
 import { regularFile } from '../../src/workshop/storage.mjs';
 import { keyFor, signed } from './signing.mjs';
 
@@ -136,13 +137,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     index: { type: 'string' }, out: { type: 'string' }, previous: { type: 'string' },
     local: { type: 'string' }, online: { type: 'boolean' }, base: { type: 'string' },
     'sign-reviewed': { type: 'boolean' }, sequence: { type: 'string' },
+    version: { type: 'string' }, 'legacy-catalog': { type: 'string' },
   } });
   check(values.index && values.out && !!values.online !== !!values.local,
     'Specify --index DIR --out NEW_DIR and either --local MIRROR or --online.');
   const root = resolve(values.index), out = resolve(values.out);
   const keys = await bundled('keys.json');
-  const previous = values.previous ? parseJson(await readFile(values.previous)) : await bundled('catalog.json');
-  verifyCatalog(previous, keys, (await bundled('catalog.json')).sequence);
+  const version = values.version || parseJson(await readFile(new URL('../../package.json', import.meta.url))).version;
+  const edition = catalogName(version);
+  const seed = verifyCatalog(await bundled(edition), keys);
+  const previous = values.previous ? parseJson(await readFile(values.previous)) : seed;
+  verifyCatalog(previous, keys, seed.sequence);
   const signing = !!values['sign-reviewed'];
   check(!signing || (!values.base && !process.env.GITHUB_ACTIONS && values.previous),
     'Sign only on a trusted local checkout with --previous <current-signed-catalog>.');
@@ -151,15 +156,40 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     { localDir: resolve(values.local), fetcher: () => { throw Error('Offline mode'); } } :
     { source: 'github', mirror: '', preferChina: false });
   await mkdir(out);
+  const assets = new Set();
   const saveAsset = signing ? async (name, bytes) => {
+    if (assets.has(name)) return;
     await mkdir(join(out, name.split('/')[0]), { recursive: true });
     await writeFile(join(out, name), bytes, { flag: 'wx' });
+    assets.add(name);
   } : undefined;
   const document = await compileIndex({ root, sources, keys, previous, proposed, saveAsset,
     sequence: Number(values.sequence ?? Math.max(Date.now(), previous.sequence + 1)),
     signKey: signing ? keyFor('catalog', keys.catalog) : null });
-  const name = signing ? 'catalog.json' : 'catalog.candidate.json';
+  const dual = edition === 'catalog-v2.json' || document.items.some(item => item.type === 'theme');
+  const name = (dual ? 'catalog-v2' : 'catalog') + (signing ? '.json' : '.candidate.json');
   await writeFile(join(out, name), json(document), { flag: 'wx' });
+  if (dual) {
+    const baseline = values['legacy-catalog'] ? parseJson(await readFile(values['legacy-catalog'])) : await bundled('catalog.json');
+    verifyCatalog(baseline, keys);
+    check(document.sequence > baseline.sequence, 'Use a newer legacy catalog sequence.');
+    const legacy = { schema: 1, sequence: document.sequence, items: legacyEntries(document.items, baseline) };
+    if (saveAsset) for (const item of legacy.items) {
+      const name = mirrorName(item);
+      if (!assets.has(name)) {
+        const bytes = await sources.get(item);
+        const { manifest, files } = await openPackage(bytes, item);
+        await validateData(item, manifest, files);
+        await saveAsset(name, bytes);
+      }
+      if (item.preview) {
+        const preview = mirrorName(item.preview, true);
+        if (!assets.has(preview)) await saveAsset(preview, await sources.get(item.preview, { preview: true }));
+      }
+    }
+    const result = signing ? verifyCatalog(signed('catalog', legacy, keyFor('catalog', keys.catalog)), keys) : legacy;
+    await writeFile(join(out, signing ? 'catalog.json' : 'catalog.candidate.json'), json(result), { flag: 'wx' });
+  }
   // Report the exact review fingerprint for manual inspection, without granting approval.
   for (const { reviewed, signature, ...item } of document.items) {
     if (item.source === 'community' && item.type === 'plugin') {

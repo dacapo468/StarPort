@@ -105,12 +105,12 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const defaultOrder = workflows.workbenchOrder();
   assert.equal(defaultOrder.length, 10);
   assert.equal(defaultOrder.at(-1), 'default_codebuddy');
-  const assertCards = async (order, ready, label) => {
+  const assertCards = async (order, ready, label, labels = {}) => {
     const cards = await evaluate(`[...document.querySelectorAll('.welcome-companion-grid > .welcome-companion-card')]
       .map(card => [card.dataset.companionId, card.classList.contains('pending'),
         card.querySelector('.welcome-companion-waiting')?.textContent ?? null,
         !!card.querySelector('.welcome-companion-gear')])`);
-    assert.deepEqual(cards, order.map(id => [id, !ready.includes(id), ready.includes(id) ? null : label, ready.includes(id)]));
+    assert.deepEqual(cards, order.map(id => [id, !ready.includes(id), ready.includes(id) ? null : labels[id] || label, ready.includes(id)]));
     assert.equal(await count('#welcome-providers details'), 0);
     assert.equal(await count('.welcome-companion-grid'), 1);
   };
@@ -167,7 +167,9 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await wait('!document.querySelector(".first-theme-dialog[open]")');
   await evaluate('applyLanguage("zh")');
   await assertText('#welcome h1', '选一位伙伴，开始新对话');
-  await assertCards(defaultOrder, [], '请选择模型');
+  await assertCards(defaultOrder, [], '去接入');
+  assert.equal(await evaluate('currentId()'), null);
+  assert.equal(await evaluate('$("#welcome-setup-intro").hidden'), false);
   await assertText(createCompanion, '创建新伙伴');
   await assertText(connectTool, '使用其他工具');
   assert.equal(await count('.welcome-connection-links button'), 2);
@@ -176,10 +178,8 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   assert.notEqual(await avatarFilter('default_claude'), 'none');
   signedOut.add('claude');
   await evaluate('refreshList()');
-  await wait('!!document.querySelector(' + q(card('default_claude') + '.installed.pending') + ')');
-  assert.equal(await avatarFilter('default_claude'), 'none');
-  assert.notEqual(await avatarFilter(first.id), 'none');
-  await assertCards(defaultOrder, [], '请选择模型');
+  await wait('!!document.querySelector(' + q(card('default_claude') + '[data-readiness=login]') + ')');
+  await assertCards(['default_claude', ...defaultOrder.filter(id => id !== 'default_claude')], [], '去接入', { default_claude: '去登录' });
   signedOut.clear();
   await evaluate('refreshList()');
   await wait('!document.querySelector(' + q(card('default_claude') + '.installed') + ')');
@@ -312,7 +312,10 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
       await click(recheck);
       await guideState(key);
       if (key === 'connected') assert.notEqual(await dot(), missingDot);
-      if (key === 'error') assert.equal(await count('.setup-hint a[href^="https://git-scm.com/"]'),1);
+      if (key === 'error') {
+        assert.equal(await count('.setup-hint a[href^="https://git-scm.com/"]'),1);
+        await assertText(card('default_claude') + ' .welcome-companion-waiting', '重新检测');
+      }
       if (key === 'pending' || key === 'error') await reviewShot(theme+'-'+key);
     }
   }
@@ -429,12 +432,12 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await wait(pill('.composer-provider-name') + '?.textContent === "ChatGPT"');
   await assertText('#welcome h1', '选一位伙伴，开始新对话');
   await assertText(connectTool, '使用其他工具');
-  await assertCards(defaultOrder, [first.id], '请选择模型');
+  await assertCards(defaultOrder, [first.id], '去接入');
   assert.equal(workflows.companion(first.id).gears.length, 1);
   assert.deepEqual(store.setting('world.activatedCompanions', []), []);
   await evaluate('applyLanguage("en"); StarportTheme.set("sea")');
   for (const width of [390, 600, 1280, 1281, 1282, 1440, 1920]) await assertGrid(width, 850);
-  await assertCards(defaultOrder, [first.id], 'Select a model');
+  await assertCards(defaultOrder, [first.id], 'Connect');
   if (reviewDir) {
     await assertGrid(390, 850);
     await reviewShot('sea-en-390x850-one-ready');
@@ -490,7 +493,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
     await request('companions/' + claude.id, 'PATCH', { gears: claude.gears });
     await assertText(card(claude.id) + ' .welcome-companion-gear', 'Claude Code');
   }
-  await assertCards(defaultOrder, [claude.id], '请选择模型');
+  await assertCards([claude.id, ...defaultOrder.filter(id => id !== claude.id)], [claude.id], '去接入', { [first.id]: '请选择模型' });
   await viewport(390, 850);
   await evaluate('applyLanguage("en")');
   await assertText(pendingGear, 'Select a model');
@@ -562,7 +565,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   const avatar = await evaluate('(() => { const n = ' + pill('.composer-provider-avatar') + '; const r = n.getBoundingClientRect(); return [r.width,r.height,getComputedStyle(n).borderRadius]; })()');
   assert.deepEqual(avatar, [24, 24, '50%']);
   await wait('document.querySelector("#companion-portrait-img")?.naturalWidth > 0');
-  await assertCards(defaultOrder, [first.id, claude.id], '请选择模型');
+  await assertCards([first.id, claude.id, ...defaultOrder.filter(id => ![first.id, claude.id].includes(id))], [first.id, claude.id], '去接入');
   for (const [theme, filename] of [['port', 'spaceport'], ['sea', 'star-sea'], ['deep-space', 'deep-space']]) {
     await evaluate('StarportTheme.set(' + q(theme) + ')');
     await settleTheme();
@@ -627,9 +630,11 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await evaluate('openChat(' + q(a.id) + ')');
   await wait('state.chat?.project_id === ' + q(project.id));
   const order = workflows.workbenchOrder();
-  const expected = [order[1], order[0], ...order.slice(2)];
   const renderedOrder = 'Array.from(document.querySelectorAll("#sidebar-companion-list > [data-companion-id]"), row => row.dataset.companionId)';
-  assert.deepEqual(await evaluate(renderedOrder), order);
+  const visibleOrder = await evaluate(renderedOrder);
+  assert.deepEqual(visibleOrder.slice(0, 2), [first.id, claude.id]);
+  assert.notDeepEqual(visibleOrder, order);
+  const expected = [visibleOrder[1], visibleOrder[0], ...visibleOrder.slice(2)];
   await evaluate(`(() => {
     const original = window.fetch;
     window.fetch = (url, ...args) => {
@@ -642,13 +647,13 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
         };
       });
     };
-    document.querySelector(${q(row(order[1]))}).focus();
+    document.querySelector(${q(row(visibleOrder[1]))}).focus();
   })()`);
   try {
     await key('ArrowUp', 38, 1);
     assert.deepEqual(await evaluate(renderedOrder), expected);
     assert.deepEqual(workflows.workbenchOrder(), order);
-    assert.equal(await evaluate('window.rosterMovePath'), '/api/workbench/roster/members/' + order[1] + '/move');
+    assert.equal(await evaluate('window.rosterMovePath'), '/api/workbench/roster/members/' + visibleOrder[1] + '/move');
   } finally {
     await evaluate('window.releaseRosterMove?.()');
   }
@@ -656,6 +661,29 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   await evaluate('openChat(' + q(otherChat.id) + ')');
   await wait('state.chat?.project_id === ' + q(other.id));
   const expectedOrder = 'JSON.stringify(' + renderedOrder + ') === ' + q(q(expected));
+  await wait(expectedOrder);
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (url, ...args) => {
+      if (args[0]?.method !== 'POST' || !String(url).endsWith('/move')) return original(url, ...args);
+      window.customMoveBody = JSON.parse(args[0].body);
+      return new Promise(resolve => { window.releaseCustomMove = async () => {
+        window.fetch = original;
+        const response = await original(url, ...args);
+        window.customMoveStatus = response.status;
+        resolve(response);
+      }; });
+    };
+    document.querySelector(${q(row(expected[1]))}).focus();
+  })()`);
+  await key('ArrowUp', 38, 1);
+  assert.deepEqual(await evaluate('window.customMoveBody'), { before: expected[0], baseOrder: expected, expectedCustom: true });
+  const winner = workflows.movePersonalMember(expected[2], expected[0], { baseOrder: expected, expectedCustom: true }).members;
+  await evaluate('releaseCustomMove()');
+  assert.equal(await evaluate('window.customMoveStatus'), 409);
+  await wait('JSON.stringify(' + renderedOrder + ') === ' + q(q(winner)));
+  assert.deepEqual(workflows.workbenchOrder(), winner);
+  workflows.movePersonalMember(expected[2], expected[3], { baseOrder: winner, expectedCustom: true });
   await wait(expectedOrder, 'Global roster order did not render in the other project');
   await call('Page.reload');
   await wait('typeof state !== "undefined" && StarportWorkflows?.status === "ready" && ' + expectedOrder,
@@ -666,13 +694,17 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   connected.add('antigravity');
   await evaluate('refreshList()');
   await wait('!!provider("antigravity")?.loggedIn');
-  await assertCards(expected, [first.id, claude.id], '请选择模型');
+  await assertCards(expected, [first.id, claude.id], '去接入', { [gemini]: '请选择模型' });
   await click(card(gemini) + '.pending .welcome-companion-waiting');
   await saveGear('Gemini via Codex', 'gpt-5');
   await assertSelection(gemini, 'Gemini via Codex');
-  await assertCards(expected, [first.id, claude.id, gemini], '请选择模型');
+  await assertCards(expected, [first.id, claude.id, gemini], '去接入');
   const deepseek = 'default_deepseek';
-  await click(row(deepseek));
+  connected.add('deepseek');
+  await evaluate('refreshList()');
+  const deepseekRow = '#sidebar-companion-list [data-companion-id="' + deepseek + '"]';
+  await wait(`document.querySelector(${q(deepseekRow + ' .companion-setup-link')})?.title === '请选择模型'`);
+  await evaluate(`document.querySelector(${q(row(deepseek))}).click()`);
   await saveGear('DeepSeek via Codex', 'gpt-5');
   await assertSelection(deepseek, 'DeepSeek via Codex');
   const firstGear = workflows.companion(deepseek).gears[0].id;

@@ -658,6 +658,15 @@ private struct Workbench: UIViewRepresentable {
         private var exportFiles = [ObjectIdentifier: URL]()
         private weak var exportWebView: WKWebView?
         init(view: Workbench) { self.view = view }
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            guard type == .microphone, frame.isMainFrame, origin.protocol == "https",
+                  allows(webView.url), allows(frame.request.url), webView.url?.path == "/",
+                  origin.host == webView.url?.host, (origin.port == 0 ? 443 : origin.port) == (webView.url?.port ?? 443)
+            else { decisionHandler(.deny); return }
+            decisionHandler(.prompt)
+        }
         private func allows(_ url: URL?) -> Bool {
             guard let url, let origin = try? Address.origin(url.absoluteString) else { return false }
             return origin == view.workspace.computer.active

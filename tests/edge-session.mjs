@@ -17,8 +17,9 @@ export async function until(check, message, timeout = 15000) {
   assert.fail(message);
 }
 
-export async function startEdge(profile) {
+export async function startEdge(profile, { syntheticMic = false } = {}) {
   const child = spawn(edge, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--no-first-run',
+    ...(syntheticMic ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : []),
     '--disable-background-networking', '--disable-gpu', '--no-sandbox',
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore','ignore','pipe'], windowsHide: true });
   let stderr = '';

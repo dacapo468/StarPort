@@ -6,6 +6,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +24,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -63,6 +65,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     static final int SCAN = 31;
     private static final int UPLOAD = 32;
+    private static final int MICROPHONE = 33;
     private static final int BG=0xff0a1321, PANEL=0xff111e33, ACCENT=0xffa1dff8, MUTED=0xffa8bacd;
     private static final int LIMIT_COMPUTERS=24;
     private static String t(String en, String zh) { return UrlPolicy.text(en, zh); }
@@ -115,6 +118,11 @@ public final class MainActivity extends Activity {
         ui.postDelayed(networkChanged,650);
     }
     private WebView web;
+    private PermissionRequest microphone;
+    private WebView microphoneView;
+    private String allowedMicrophoneOrigin;
+    private boolean awaitingMicrophone;
+    private AlertDialog microphoneDialog;
     private AlertDialog manualDialog;
     private ValueCallback<Uri[]> upload;
     private ComputerStore.Computer current;
@@ -182,6 +190,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground=true;
+        if (microphone!=null && !awaitingMicrophone && microphoneDialog==null) finishMicrophone(true);
         if (web != null) { web.onResume();recoverWorkspace(); }
         else if (!connecting && manualDialog == null) refreshStatuses();
         ui.removeCallbacks(periodic);
@@ -191,7 +200,10 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         foreground=false;
         ui.removeCallbacks(periodic);
-        if (web != null) web.onPause();
+        if (web != null) {
+            if (microphone==null) web.evaluateJavascript("window.StarportVoice?.cancel?.()",null);
+            web.onPause();
+        }
         super.onPause();
     }
 
@@ -560,6 +572,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showWorkspace(ComputerStore.Computer computer,WebView existing) {
+        resetMicrophone();
         if (existing==null) disposeWeb();
         else {
             existing.stopLoading();
@@ -620,6 +633,30 @@ public final class MainActivity extends Activity {
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                String[] requested=request.getResources();
+                if (microphone!=null || awaitingMicrophone || !foreground || requested.length!=1 ||
+                    !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(requested[0]) ||
+                    !validMicrophone(view,request)) { request.deny(); return; }
+                microphone=request;
+                microphoneView=view;
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+                    awaitingMicrophone=true;
+                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MICROPHONE);
+                } else if (origin.equals(allowedMicrophoneOrigin)) finishMicrophone(true);
+                else {
+                    microphoneDialog=new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(t("Allow dictation?","允许语音输入？"))
+                        .setMessage(t("Send microphone audio to your paired computer for offline transcription.",
+                            "仅在听写期间将录音发送到配对电脑进行离线识别。")+"\n"+origin)
+                        .setPositiveButton(t("Allow","允许"),(dialog,which)->finishMicrophone(true))
+                        .setNegativeButton(t("Cancel","取消"),(dialog,which)->finishMicrophone(false))
+                        .setOnCancelListener(dialog->finishMicrophone(false)).show();
+                }
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (microphone==request) clearMicrophone();
+            }
             @Override public boolean onShowFileChooser(WebView w,ValueCallback<Uri[]> callback,FileChooserParams params) {
                 if (upload!=null) upload.onReceiveValue(null);
                 upload=callback;
@@ -895,7 +932,48 @@ public final class MainActivity extends Activity {
         catch (ActivityNotFoundException error) { showError(t("No browser available","找不到浏览器")); }
     }
 
+    private boolean validMicrophone(WebView owner,PermissionRequest request) {
+        if (owner==null || owner!=web || current==null || request.getOrigin()==null || owner.getUrl()==null) return false;
+        String active=current.activeUrl;
+        return active!=null && active.startsWith("https://") && UrlPolicy.sameOrigin(active,request.getOrigin().toString()) &&
+            UrlPolicy.sameOrigin(active,owner.getUrl()) && "/".equals(Uri.parse(owner.getUrl()).getPath());
+    }
+
+    private void clearMicrophone() {
+        microphone=null;
+        microphoneView=null;
+        if (microphoneDialog!=null) { microphoneDialog.dismiss(); microphoneDialog=null; }
+    }
+
+    private void finishMicrophone(boolean allow) {
+        PermissionRequest request=microphone;
+        WebView owner=microphoneView;
+        clearMicrophone();
+        if (request==null) return;
+        if (!allow || !foreground || !validMicrophone(owner,request) ||
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            request.deny();
+            return;
+        }
+        allowedMicrophoneOrigin=current.activeUrl;
+        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+    }
+
+    private void resetMicrophone() {
+        allowedMicrophoneOrigin=null;
+        finishMicrophone(false);
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(code,permissions,results);
+        if (code!=MICROPHONE) return;
+        awaitingMicrophone=false;
+        boolean granted=results.length==1 && results[0]==PackageManager.PERMISSION_GRANTED;
+        if (!granted || foreground) finishMicrophone(granted);
+    }
+
     private void disposeWeb() {
+        resetMicrophone();
         if (upload!=null) { upload.onReceiveValue(null); upload=null; }
         if (web==null) return;
         WebView previous=web;

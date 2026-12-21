@@ -57,12 +57,13 @@ globalThis.StarportSetup = (() => {
   }
   // Readiness controls the tool shortcuts. Only a verified reply earns the connected badge.
   function phase(p) {
-    if (p.status === 'missing') return 'missing';
+    if (!p || p.retired || p.status === 'missing') return 'missing';
     if (p.temporarilyUnavailable || p.status === 'check-failed') return 'error';
     if (!p.installed) return 'missing';
     if (p.id === 'ollama') {
       if (!p.version) return 'offline';
       if (p.hasModels === false) return 'empty';
+      if (p.hasModels !== true && p.verification?.ok !== true) return 'error';
     } else if (p.loggedIn === false) return 'login';
     if (p.verification?.ok === false) return 'failed';
     return p.verification?.ok === true ? 'connected' : 'pending';
@@ -74,6 +75,8 @@ globalThis.StarportSetup = (() => {
       (!!p.custom && p.status === 'installed' && !!p.version);
   }
   const needsSetup = p => !!p && !p.retired && ['missing','error','offline','empty','login','failed'].includes(phase(p));
+  const canSelect = p => ['connected', 'pending'].includes(phase(p));
+  const canRun = p => canSelect(p) || phase(p) === 'failed';
   function status(p, key = phase(p)) {
     switch (key) {
       case 'checking': return say('正在检测…','Checking…');
@@ -104,9 +107,6 @@ globalThis.StarportSetup = (() => {
     const [, file] = profiles[p.id] || [p.name];
     return file ? avatar({ avatarImage:file+'.png', avatar:p.initials }) : badge(p);
   }
-  function renderWelcomeIfVisible() {
-    if (!state.chat) StarportAgentsRoom.renderWelcomeCompanions(document.getElementById('welcome-providers'));
-  }
   function updateRow(row, p) {
     if (p.custom || p.retired) return;
     const key = JSON.stringify([i18n.language, phase(p)]);
@@ -118,39 +118,111 @@ globalThis.StarportSetup = (() => {
     row.querySelector('header').append(action);
   }
 
-  async function chat(id, owner = id, companionId) {
+  function chat(id, owner = id, companionId, options) {
     document.querySelector('#settings-dialog[open]')?.close();
-    if (state.chat) newChat();
-    await StarportAgentsRoom.startSetupChat(id, profiles[owner]?.[0] || provider(id).name, owner, companionId);
+    return StarportAgentsRoom.startSetupChat(id, profiles[owner]?.[0] || provider(id)?.name, owner, companionId, options);
   }
 
-  async function servesFamily(owner, id) {
-    if (id === owner) return true;
-    let deadline;
-    try {
-      const list = await Promise.race([fetchProviderModels(id, false, true),
-        new Promise(resolve => { deadline = setTimeout(resolve, 1500); })]);
-      return ['native','configured','manual'].includes(list?.source) &&
-        list.models?.some(row => matchesFamily(owner, row));
-    } catch { return false; }
-    finally { clearTimeout(deadline); }
+  const channelProbes = new Map();
+  const catalogConfirmed = data => !data?.loading && ['native','configured','manual'].includes(data?.source);
+  const fingerprint = p => JSON.stringify([modelWorkspace(), p.runtimeId, p.version, p.missingCommand]);
+  function probeChannel(p) {
+    const workspace = modelWorkspace();
+    const key = fingerprint(p);
+    const previous = channelProbes.get(p.id);
+    if (previous?.key === key && (previous.pending || Date.now() < previous.retryAt)) return previous;
+    const cached = peekProviderModels(p.id);
+    const compatible = !p.runtimeId || !cached?.runtimeId || cached.runtimeId === p.runtimeId;
+    const entry = { key, state: 'checking', models: null, retryAt: 0 };
+    channelProbes.set(p.id, entry);
+    if (compatible && catalogConfirmed(cached) && (!previous || previous.key === key && previous.models !== cached.models)) {
+      Object.assign(entry, {state: 'confirmed', models: cached.models, retryAt: Date.now() + 30000});
+      return entry;
+    }
+
+    let timer;
+    const current = () => channelProbes.get(p.id) === entry && workspace === modelWorkspace();
+    const update = () => { if (current()) StarportAgentsRoom.scheduleRender(); };
+    const read = fetchProviderModels(p.id, false, true).then(data => {
+      if (!current()) return;
+      if (!currentModelCatalog({ provider: p.id, workspace, data })) {
+        channelProbes.delete(p.id);
+        StarportAgentsRoom.scheduleRender();
+        return;
+      }
+      const runtimeId = provider(p.id)?.runtimeId;
+      const confirmed = catalogConfirmed(data) && (!runtimeId || !data.runtimeId || runtimeId === data.runtimeId);
+      entry.models = confirmed ? data.models : null;
+      entry.state = confirmed ? 'confirmed' : 'unknown';
+      entry.retryAt = Date.now() + (confirmed ? 30000 : 5000);
+    }).catch(() => {
+      if (!current()) return;
+      entry.state = 'unknown';
+      entry.retryAt = Date.now() + 5000;
+    }).finally(() => {
+      clearTimeout(timer);
+      if (channelProbes.get(p.id) === entry) entry.pending = null;
+      update();
+    });
+    entry.pending = Promise.race([read, new Promise(resolve => {
+      timer = setTimeout(() => {
+        if (current()) { entry.state = 'timeout'; update(); }
+        resolve();
+      }, 1500);
+    })]);
+    return entry;
   }
+
+  function alternatives(owner, sample = probeChannel) {
+    return (channelMap[owner] || []).flatMap(id => {
+      const p = provider(id);
+      return id !== owner && p && connected(p) ? [[id, sample(p)]] : [];
+    });
+  }
+  const match = (owner, entry) => entry.models?.some(row => matchesFamily(owner, row)) === true;
+
+  document.addEventListener('starport-model-catalog-invalidated', ({ detail }) => {
+    if (detail.provider) channelProbes.delete(detail.provider);
+    else channelProbes.clear();
+    globalThis.StarportAgentsRoom?.scheduleRender();
+  });
+
+  document.addEventListener('starport-model-catalog', ({detail}) => {
+    if (!currentModelCatalog(detail) || !catalogConfirmed(detail.data)) return;
+    const p = provider(detail.provider);
+    const entry = p && channelProbes.get(p.id);
+    if (entry && entry.key === fingerprint(p) && (!p.runtimeId || !detail.data.runtimeId || p.runtimeId === detail.data.runtimeId)) {
+      Object.assign(entry, { state: 'confirmed', models: detail.data.models, retryAt: Date.now() + 30000 });
+      StarportAgentsRoom.scheduleRender();
+    }
+  });
   function matchesFamily(owner, row) {
     const family = families[owner];
     const model = (row.resolvedModel || row.id || '').split('/').at(-1);
     return !!family && (family.test(model) || !row.resolvedModel && !/distill/i.test(model) && family.test(row.label || ''));
   }
-  async function channelsFor(owner) {
-    const ids = (channelMap[owner] || [owner]).filter(id => id === owner || (provider(id) && !provider(id).retired));
-    if (ids.length < 2) return { routes: ids, preferred: owner };
-    const tools = ids.map(id => provider(id));
-    const ready = await Promise.all(tools.map((p, index) => connected(p) && servesFamily(owner, ids[index])));
-    const routes = ids.filter((id, index) => id === owner || !connected(tools[index]) || ready[index]);
-    const preferred = ids[ready.indexOf(true)] || routes.find(id => phase(provider(id)) === 'login') || owner;
+  async function channelsFor(owner, target) {
+    const probes = alternatives(owner);
+    await Promise.all(probes.map(([, entry]) => entry.pending));
+    const confirmed = new Map(probes);
+    const routes = [...new Set([target, ...(channelMap[owner] || [owner])])].filter(id =>
+      provider(id) && !provider(id).retired && (id === owner || id === target || confirmed.get(id)?.state !== 'confirmed' || match(owner, confirmed.get(id))));
+    const preferred = canRun(provider(target)) ? target : canSelect(provider(owner)) ? owner :
+      probes.find(([, entry]) => match(owner, entry))?.[0] ||
+      (phase(provider(target)) === 'missing' && routes.find(id => phase(provider(id)) === 'login')) || target;
     return { routes, preferred };
   }
-  // Used by the welcome page to show companions reachable through any connected channel.
-  const reachable = owner => (channelMap[owner] || [owner]).some(id => provider(id) && connected(provider(id)));
+
+  function readiness(owner, id, gear, keepConfigured = false) {
+    const p = provider(id);
+    const channels = alternatives(owner);
+    const alternate = channels.find(([, entry]) => match(owner, entry))?.[0];
+    const key = phase(p);
+    const state = gear ? 'ready' : canSelect(p) || (!keepConfigured && alternate) ? 'select-model' :
+      key === 'missing' ? 'connect' : key === 'login' ? 'login' : 'recheck';
+    return { state, phase: key, gear, id, direct: canSelect(p), alternate,
+      probes: channels.map(([tool, entry]) => [tool, entry.key, entry.state, match(owner, entry)]) };
+  }
   function channelTag(owner, id) {
     const p = provider(id);
     const now = connected(p) ? say('已连接','Connected') : phase(p) === 'login' ? say('已安装，未登录','Installed, signed out') :
@@ -203,7 +275,7 @@ globalThis.StarportSetup = (() => {
     state.providers[index] = status;
     StarportProviderCatalog.invalidate(p.id);
     refreshConnectionStatus(status);
-    renderWelcomeIfVisible();
+    StarportAgentsRoom.scheduleRender();
   }
 
   const meet = (zh, en) => say([zh, '我就能来星港和你碰头了。'], en);
@@ -252,10 +324,10 @@ globalThis.StarportSetup = (() => {
   }
 
   function hasSelectedGear(id, owner, companionId) {
-    return StarportAgentsRoom.roomInfo()?.members?.some(companion =>
-      (companionId ? companion.id === companionId : owner === id || companion.provider === owner) &&
-      companion.gears?.some(gear => (gear.provider || companion.provider) === id && gear.model?.trim() &&
-        (id !== 'deepseek' || gear.service?.trim())));
+    const companion = companionId ? StarportWorkflows.companion(companionId) :
+      StarportWorkflows.companions().find(c => c.provider === owner);
+    return companion?.gears?.some(gear => (gear.provider || companion.provider) === id && gear.model?.trim() &&
+      (id !== 'deepseek' || gear.service?.trim()));
   }
 
   function deepseekHelp(key, service, recipe) {
@@ -283,7 +355,8 @@ globalThis.StarportSetup = (() => {
     ])];
   }
 
-  async function open(id, {origin, onReturn, path = false, switchGear, accepted = false, selection, companion} = {}) {
+  async function open(id, {origin, onReturn, path = false, switchGear, accepted = false, selection, companion, isCurrent, onSelected, preserveRoute = false} = {}) {
+    const current = isCurrent || StarportAgentsRoom.selectionContext({ protectDraft: origin === 'send' || origin === 'enhance' });
     if (provider(id)?.custom) { settings(); return; }
     if (!catalog) await loadCatalog();
     const owner = id;
@@ -291,15 +364,17 @@ globalThis.StarportSetup = (() => {
     if (!recipe || !provider(id)) { toast(t('未能加载接入指南，请重试。')); return; }
     if (document.querySelector('.setup-dialog[open]')) return;
     // Companion entry points can connect through another tool that runs the same model family.
-    const family = companion?.provider || owner;
-    const companionSetup = !!companion || origin === 'welcome';
-    const {routes, preferred} = companionSetup ? await channelsFor(family) : {routes:[owner], preferred:owner};
-    if (document.querySelector('.setup-dialog[open]')) return;
+    const family = companion?.defaultProvider || companion?.provider || owner;
+    const companionSetup = !!companion;
+    const {routes, preferred} = companionSetup ? await channelsFor(family, owner) : {routes:[owner], preferred:owner};
+    if (!current() || document.querySelector('.setup-dialog[open]')) return;
     if (catalog.recipes[preferred] && provider(preferred)) {
       id = preferred;
       recipe = catalog.recipes[id];
     }
     let p = provider(id), route = 0, unavailableModel = false;
+    const selectionForRoute = () => (id === owner ? (typeof selection === 'function' ? selection() : selection) : null) ||
+      (['send', 'enhance'].includes(origin) && state.chat?.provider === id ? state.chat.options?.[id] : null);
     const local = !remote() && catalog.local;
     const canChat = origin !== 'gear' && origin !== 'send';
     const dialog = el('dialog', {class:'sp-dialog sp-dialog-standard setup-dialog', 'aria-labelledby':'setup-title'});
@@ -375,7 +450,7 @@ globalThis.StarportSetup = (() => {
       if (startingChat || !dialog.open) return;
       startingChat = true;
       const revision = viewRevision;
-      const inView = () => dialog.open && revision === viewRevision;
+      const inView = () => dialog.open && revision === viewRevision && current();
       try {
         if (!selectModel) {
           await refreshList();
@@ -389,7 +464,8 @@ globalThis.StarportSetup = (() => {
         if (!inView()) return;
         // The setup check has already run. The gear editor loads its model catalog independently.
         close();
-        await chat(id, family, companion?.id);
+        await chat(id, family, companion?.id, { isCurrent: current, onSelected, preserveRoute, selection: selectionForRoute(),
+          useCurrentModel: origin === 'send' || origin === 'enhance' });
       } catch (error) {
         toast(error.message);
       } finally {
@@ -424,15 +500,16 @@ globalThis.StarportSetup = (() => {
     }
 
     function draw(error, checking = false) {
-      const chosen = (typeof selection === 'function' ? selection() : selection) ||
-        (origin === 'send' && state.chat?.provider === id ? state.chat.options?.[id] : null);
+      const chosen = selectionForRoute();
       const service = chosen?.model ? chosen.service || chosen.provider : '';
       let key = checking ? 'checking' : error ? 'unavailable' : phase(p);
       if (id === 'deepseek' && key === 'connected' && !service) key = 'pending';
       dialog.dataset.state = key;
       subtitle.textContent = [toolName(p), !checking && !error && p.version].filter(Boolean).join(' · ');
       result.textContent = !checking && !error && unavailableModel ? say('未找到适用模型','No matching model found') : status(p, key);
-      const selectModel = canChat && !hasSelectedGear(id, family, companion?.id);
+      const currentModel = chosen?.model?.trim() && (id !== 'deepseek' || service?.trim());
+      const selectModel = origin !== 'gear' && !(origin === 'send' || origin === 'enhance' ? currentModel : hasSelectedGear(id, family, companion?.id));
+      const proceed = canChat || selectModel;
       const help = unavailableModel ? say(`请在 ${toolName(p)} 中配置该伙伴的模型，再重新检测。`,
         `Set up a model for this companion in ${toolName(p)}, then check again.`) : hint(p,key,service,family);
       explanation.replaceChildren();
@@ -453,7 +530,7 @@ globalThis.StarportSetup = (() => {
       if (id === 'deepseek') explanation.append(...deepseekHelp(key,service,recipe));
       drawPaths(checking || error ? null : p.paths);
       footer.replaceChildren();
-      if (switchGear) footer.append(button(t('切换档位'), () => { close(); switchGear(); }, 'room-text-action'));
+      if (switchGear) footer.append(button(t('切换档位'), () => { close(); if (current()) switchGear(); }, 'room-text-action'));
       const external = ['missing','login','offline','empty'].includes(key);
       if (!external) footer.append(link(recipe.guide || recipe.url, say('官方文档','Docs')));
       if (local) footer.append(check);
@@ -465,9 +542,9 @@ globalThis.StarportSetup = (() => {
           say('使用指南','Quickstart');
         footer.append(link(key === 'missing' ? recipe.url : recipe.guide || recipe.url, text, 'sp-btn primary-button'));
       } else if (!unavailableModel && (key === 'connected' || key === 'pending' || key === 'failed')) {
-        const text = canChat ? selectModel ? say('选择模型','Select a model') : key === 'connected' ? t('开始对话') : say('去试聊','Try in chat') :
+        const text = proceed ? selectModel ? say('选择模型','Select a model') : key === 'connected' ? t('开始对话') : say('去试聊','Try in chat') :
           origin === 'send' ? say('返回对话','Back to chat') : say('返回设置','Back to setup');
-        footer.append(button(text, canChat ? () => startChat(selectModel) : close, 'sp-btn primary-button'));
+        footer.append(button(text, proceed ? () => startChat(selectModel) : close, 'sp-btn primary-button'));
       }
     }
 
@@ -518,7 +595,9 @@ globalThis.StarportSetup = (() => {
           if (p.installed && phase(p) !== 'error') pathNode.open = false;
         }
         if (p.missingCommand && (kind === 'initial' || config)) pathNode.open = true;
-        const noModel = companionSetup && connected(p) && !await servesFamily(family, id);
+        const entry = companionSetup && id !== family && connected(p) ? probeChannel(p) : null;
+        if (entry) await entry.pending;
+        const noModel = entry?.state === 'confirmed' && !match(family, entry);
         if (!dialog.open || asked !== route) return;
         unavailableModel = noModel;
         draw();
@@ -579,9 +658,11 @@ globalThis.StarportSetup = (() => {
   function recover(p, accepted = false) {
     if (!p || p.custom || p.retired || !Object.hasOwn(profiles,p.id)) return false;
     const trigger = document.getElementById('composer-provider');
-    open(p.id, {origin:'send', accepted, switchGear:trigger && !trigger.disabled && !trigger.hidden ? () => trigger.click() : null});
+    const companion = StarportAgentsRoom.activeCompanion();
+    open(p.id, {origin:'send', accepted, companion,
+      selection: () => currentId() === p.id ? opts(p.id) : null, switchGear:trigger && !trigger.disabled && !trigger.hidden ? () => trigger.click() : null});
     return true;
   }
   const connectionError = error => /git[ -]?bash|CLAUDE_CODE_GIT_BASH|未找到程序|未找到这个工具的程序|程序不存在|找不到可执行|未找到原工具|未登录|尚未登录|登录已过期|not logged in|authentication required|executable not found|spawn .*ENOENT|(?:invalid|missing|incorrect|未配置|无效的?)[:\s]*api[ _-]?key|api[ _-]?key.{0,30}(?:not (?:found|set|provided)|is (?:invalid|required)|未配置|无效)/i.test(String(error));
-  return { updateRow, face, connected, needsSetup, status, chat, open, controls, recover, connectionError, reachable };
+  return { updateRow, face, connected, needsSetup, status, chat, open, controls, recover, connectionError, phase, readiness, canSelect, canRun };
 })();

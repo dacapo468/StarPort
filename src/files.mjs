@@ -186,7 +186,8 @@ export class FileActions{
     return {...file,bytes,mime,etag};
   }
   async perform(action,reference,workspace){
-    if(!actions.has(action))throw new Error('文件操作无效');
+    const texDefault=action==='open-tex-default';
+    if(!actions.has(action)&&!texDefault)throw new Error('文件操作无效');
     const extension=action==='run'?extname(localFilePath(reference,workspace,this.platform)).toLowerCase():null;
     if(action==='run'&&!executables.has(extension))throw new Error('请选择 .exe、.bat 或 .cmd 文件运行');
     const file=await this.resolve(reference,workspace);
@@ -194,7 +195,8 @@ export class FileActions{
     if(file.directory&&action!=='open'&&action!=='reveal')throw new Error('请选择一个文件');
     const resolvedExtension=extname(file.path).toLowerCase();
     if(action==='run'&&extension!==resolvedExtension)throw new Error('链接和目标文件的扩展名不同，请使用实际文件路径');
-    const nativeAction=file.directory?'open-folder':action==='open'&&!documents.has(resolvedExtension)?'open-with':action;
+    if(texDefault&&resolvedExtension!=='.tex')throw new Error('请选择 .tex 文件');
+    const nativeAction=texDefault?'open':file.directory?'open-folder':action==='open'&&!documents.has(resolvedExtension)?'open-with':action;
     const result=await this.launch(nativeAction,file.path);
     return {...file,action:nativeAction,...result};
   }

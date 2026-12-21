@@ -5,6 +5,7 @@ import {createReadStream} from 'node:fs';
 import {lstat,realpath,mkdir,mkdtemp,open,rename,unlink,rmdir,copyFile,readdir} from 'node:fs/promises';
 import {join,resolve,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {downloadDetails,proxyFetch} from '../net-proxy.mjs';
 
 const script=fileURLToPath(new URL('./maa.ps1',import.meta.url));
 export const powershell=join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
@@ -12,6 +13,7 @@ export const power=['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','
 const run=promisify(execFile);
 export const DRIVER_VERSION='6.0.0';
 const release='https://github.com/MaaXYZ/MaaFramework/releases/download/v6.0.0/MAA-win-x86_64-v6.0.0.zip';
+const archiveBytes=85153809;
 const archiveHash='269a1be199612eee7088777f92228d589f3ea1e5d5d941aaf346cd322e7e1191';
 // Only the Win32 runtime and the DLLs on its import graph, never an installer or a plugin.
 const files={
@@ -46,7 +48,7 @@ async function hash(path){
 }
 
 // A user-supplied, ABI-compatible build can be selected at app launch. Never write to it.
-export function driverFiles(root,{custom=process.env.STARPORT_MAA_DIR}={}){
+export function driverFiles(root,{custom=process.env.STARPORT_MAA_DIR,fetcher=proxyFetch}={}){
   const installed=join(root,'maa-'+DRIVER_VERSION);
   async function checkFiles(directory){
     await directPath(directory,true);
@@ -113,29 +115,61 @@ export function driverFiles(root,{custom=process.env.STARPORT_MAA_DIR}={}){
       await clearTree(join(root,'maa-runtime'));
       await remove(installed,packageFiles);
     },
-    async install(signal){
+    async install(signal=new AbortController().signal,onProgress=()=>{}){
       allowedWindows();
+      signal.throwIfAborted();
       if(custom){await verified();return;}
       try{await verified();return;}
       catch(error){if(!missing(error))throw error;}
       await directPath(root,true);
       const stage=await mkdtemp(join(root,'maa-download-'));
       const archive=join(stage,'release.zip'),candidate=join(stage,'stage');
+      let proxy='direct',size=0;
+      const report=phase=>onProgress({phase,received:size,total:archiveBytes,proxy});
       try{
         await directPath(stage,true);
-        const response=await fetch(release,{signal:AbortSignal.any([signal,AbortSignal.timeout(180000)])});
-        if(!response.ok||!response.body)throw driverError('download_failed');
-        const file=await open(archive,'wx');
-        const digest=createHash('sha256');let size=0;
+        report('download');
+        const timeout=AbortSignal.timeout(180000);
+        const transfer=AbortSignal.any([signal,timeout]);
+        let response,url=new URL(release);
         try{
-          for await(const bytes of response.body){
-            signal.throwIfAborted();
-            if((size+=bytes.length)>85153809)throw driverError('download_too_large');
-            digest.update(bytes);
-            await file.writeFile(bytes);
+          for(let hop=0;hop<4;hop++){
+            response=await fetcher(url,{signal:transfer,redirect:'manual',credentials:'omit',refreshProxy:hop===0});
+            proxy=downloadDetails({proxy:response.proxy}).proxy;
+            report('download');
+            if(response.status===200&&response.body)break;
+            await response.body?.cancel();
+            const location=response.headers.get('location');
+            if(![301,302,303,307,308].includes(response.status)||!location||hop===3)throw {reason:'http'};
+            const next=new URL(location,url);
+            if(next.protocol!=='https:'||next.username||next.password||next.port||
+              !(next.origin===url.origin||url.hostname==='github.com'&&
+                ['release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com'].includes(next.hostname)))
+              throw {reason:'http'};
+            url=next;
           }
-        }finally{await file.close();}
-        if(digest.digest('hex')!==archiveHash)throw driverError('archive_integrity');
+          if(Number(response.headers.get('content-length'))>archiveBytes){
+            await response.body.cancel();
+            throw driverError('download_too_large');
+          }
+          const file=await open(archive,'wx');
+          const digest=createHash('sha256');
+          try{
+            for await(const bytes of response.body){
+              transfer.throwIfAborted();
+              if((size+=bytes.length)>archiveBytes)throw driverError('download_too_large');
+              digest.update(bytes);
+              await file.writeFile(bytes);
+              report('download');
+            }
+          }finally{await file.close();}
+          report('verify');
+          if(digest.digest('hex')!==archiveHash)throw driverError('archive_integrity');
+        }catch(error){
+          signal.throwIfAborted();
+          if(error?.code==='archive_integrity'||error?.code==='download_too_large')throw error;
+          throw Object.assign(driverError('download_failed'),downloadDetails(error,timeout.aborted?'timeout':'network',proxy));
+        }
         await mkdir(candidate);
         await run(powershell,[...power,'-Archive',archive,'-Destination',candidate,'-Entries',Object.keys(files).join(',')],
           {windowsHide:true,signal,timeout:40000});

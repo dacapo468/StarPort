@@ -86,13 +86,13 @@ textarea:focus-visible, select:focus-visible, summary:focus-visible {
   transition: opacity .5s var(--ease);
 }
 .main::after { z-index: -1; background: var(--workbench-wallpaper-overlay); }
-html:not([data-theme=light]) .app-shell #main:has(#welcome:not([hidden]))::after {
+html:is(:not([data-theme=light]), [data-custom-theme]) .app-shell #main:has(#welcome:not([hidden]))::after {
   background: var(--workbench-welcome-overlay), var(--workbench-wallpaper-overlay);
 }
 .main:has(#welcome[hidden])::before { opacity: var(--workbench-wallpaper-chat-opacity, .17); }
 /* Settings → General → Chat background: off keeps the welcome wallpaper, clears the chat area. */
-html[data-chat-wallpaper=off] .main:has(#welcome[hidden])::before { opacity: 0; }
-html[data-chat-wallpaper=off] .app-shell #main:has(#welcome[hidden])::after { background: none; }
+html[data-chat-wallpaper=off]:not([data-custom-theme=preview]) .main:has(#welcome[hidden])::before { opacity: 0; }
+html[data-chat-wallpaper=off]:not([data-custom-theme=preview]) .app-shell #main:has(#welcome[hidden])::after { background: none; }
 
 html[data-theme] .conversation { scrollbar-color: var(--ink-scrollbar-quiet) transparent; }
 
@@ -526,7 +526,7 @@ dialog::backdrop { background: color-mix(in srgb, color-mix(in srgb, var(--bg), 
 @media(max-width:600px){.context-cache-grid{column-gap:8px}.context-cache-grid>div{padding-inline:4px}}
 @media(max-width:600px){.composer-foot #context-indicator{max-width:none}.composer-foot>span:last-child{display:none}}
 /* Long equations scroll locally; invalid/incomplete TeX stays readable without red error blocks. */
-.message-body .katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;padding:8px 2px}
+.message-body .katex-display{position:relative;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:8px 2px}
 .message-body .katex-display>.katex{display:block;width:max-content;min-width:100%;text-align:center}
 .message-body .math-source{color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);background:color-mix(in srgb, color-mix(in srgb, var(--sidebar-action-icon), var(--surface-selection) 45%) 8.00%, transparent)}
 .message-body .math-source.math-block{display:block;padding:12px;margin:12px 0;max-width:100%;overflow:auto}

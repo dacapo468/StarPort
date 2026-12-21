@@ -218,9 +218,15 @@ async function viewPdf(kind, ref) {
     return false;
   }
 }
-function reveal(claim = currentClaim) {
+async function reveal(claim = currentClaim) {
   if (!claim?.file || !run?.chatId || !channel) return;
-  channel.postMessage({ type: 'reveal', chatId: run.chatId, path: claim.file, line: claim.line, focus: true });
+  const runId = run.id;
+  try {
+    const target = await post('reveal', { runId, claimId: claim.id });
+    if (run?.id === runId && currentClaim === claim) channel.postMessage({ type: 'reveal', ...target, focus: true });
+  } catch (error) {
+    if (run?.id === runId && currentClaim === claim) tell(error.message);
+  }
 }
 async function locate(claim) {
   currentClaim = claim;
@@ -231,12 +237,12 @@ async function locate(claim) {
     if (claim.page && opened) await pane.highlightQuote(claim.snippet, { pageHint: claim.page }).catch(error => tell(error.message));
     return;
   }
-  if (!opened) { reveal(claim); return; }
+  if (!opened) { await reveal(claim); return; }
   try {
     const { boxes } = await post('synctex', { runId: id, claimId: claim.id });
     if (run?.id === id && currentClaim === claim && pdfKind === 'manuscript') {
       if (boxes.length) await pane.showBoxes(boxes);
-      else reveal(claim);
+      else await reveal(claim);
     }
   } catch (error) { tell(error.message); }
 }
@@ -445,10 +451,11 @@ function start(force) {
     const source = choices.get($('document').value);
     if (!source) throw Error('请选择文档');
     const { historical, localFile, ...input } = source;
-    if (historical) {
+    if (historical?.mode === 'latex') {
+      input.mode = 'latex'; input.fromRunId = historical.id;
+    } else if (historical) {
       input.mode = run.mode; input.chatId = run.chatId;
-      if (run.mode === 'latex') input.rootRel = run.path;
-      else if (/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(run.path)) input.pdfPath = run.path;
+      if (/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(run.path)) input.pdfPath = run.path;
       else input.fromRunId = run.id;
     }
     if (localFile) input.manuscript = await encodeFile(localFile);
@@ -471,7 +478,7 @@ $('filter').addEventListener('change', renderResults);
 $('search').addEventListener('input', () => { refFilter = ''; renderResults(); });
 $('manuscript').addEventListener('click', () => void viewPdf('manuscript'));
 $('source').addEventListener('click', () => void viewPdf('source', sourceFor(currentRef)));
-$('reveal').addEventListener('click', () => reveal());
+$('reveal').addEventListener('click', () => void reveal());
 $('zoom-in').addEventListener('click', pane.zoomIn);
 $('zoom-out').addEventListener('click', pane.zoomOut);
 $('fit').addEventListener('click', pane.fit);

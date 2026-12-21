@@ -32,6 +32,25 @@ RULES = {
                   r'(?:\r?\n|(?:\\r)?\\n)[A-Za-z0-9+/]{40,})(?![\w])',
 }
 
+INSTALLED_REQUIRED = {
+    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'DEPENDENCY-LICENSES.json', 'runtime/LICENSE',
+    'licenses/LGPL-3.0.txt', 'licenses/GPL-3.0.txt', 'licenses/LIBVIPS-SOURCE.md',
+    'licenses/sharp-libvips-v1.3.5-NOTICES.md', 'public/world/CHARACTER-ART-LICENSE.md',
+    'public/world/SOUND-EFFECTS.md', 'public/vendor/katex-fonts/OFL.txt',
+    'public/world/companion-portraits/gallery.json', 'src/portrait-gallery.mjs',
+    'src/workshop/catalog.json', 'src/workshop/keys.json', 'src/workshop/manager.mjs',
+    'public/theme.js', 'public/theme-engine.js', 'public/theme-studio.js', 'public/theme-studio.css', 'public/theme-wallpaper.js',
+    'src/themes/engine.mjs', 'src/themes/images.mjs', 'src/themes/pack.mjs', 'src/themes/store.mjs',
+    'src/themes/turn.mjs', 'src/themes/video.mjs', 'src/workshop/catalog-version.mjs',
+    'public/theme-command.js', 'public/download-status.js', 'src/net-proxy.mjs', 'src/voice/archives.mjs',
+    'public/workshop.js', 'public/world/assets/manifest.json', 'public/world/art-packages.js',
+    'public/voice-input.js', 'public/voice-input.css', 'public/voice-settings.js', 'public/voice-mix.js',
+    'public/voice-capture.js', 'public/voice-pcm.js', 'src/voice/service.mjs', 'src/voice/text.mjs', 'src/voice/cloud.mjs',
+    'public/prompt-enhance.js', 'public/prompt-enhance.css', 'src/prompt-enhance.mjs',
+    'src/plugins/world.mjs', 'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs',
+    'src/plugins/prompt-snippets.mjs',
+}
+
 
 def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT), *args])
@@ -46,10 +65,22 @@ def path_safe(name):
     )
 
 
-def bundled_plugins():
+def uses_catalog_v2(directory):
+    metadata = json.loads((directory / 'starport-release.json').read_bytes())
+    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?', metadata['version'])
+    if not match:
+        raise ValueError('Invalid version in the application release metadata')
+    version = tuple(map(int, match.groups()[:3]))
+    return version > (0, 5, 0) or (version == (0, 5, 0) and match[4] is None)
+
+
+def bundled_plugins(catalog_path):
     # This runs on clean machines without Node. Pin the same repository catalog
     # verified at build time, never an allowlist read from the installation.
-    catalog = json.loads((ROOT / 'src/workshop/catalog.json').read_bytes())
+    current = ROOT / catalog_path
+    if not current.is_file():
+        raise SystemExit(f'{catalog_path}: missing approved Workshop metadata')
+    catalog = json.loads(current.read_bytes())
     return {f"first-view/{item['id']}.zip": item for item in catalog['items']
             if item['type'] == 'plugin' and item['source'] == 'official'
             and re.fullmatch(r'[a-z0-9-]+', item['id'])}
@@ -75,7 +106,9 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
         rules['private identity'] = re.compile('|'.join(map(re.escape, private_markers)).encode(), re.I)
     findings = []
     rows = []
-    plugins = bundled_plugins() if installed else {}
+    use_v2 = installed and uses_catalog_v2(directory)
+    catalog_path = 'src/workshop/catalog-v2.json' if use_v2 else 'src/workshop/catalog.json'
+    plugins = bundled_plugins(catalog_path) if installed else {}
     excluded_art = re.compile(r'^public/world/(?:assets|companion-avatars|companion-portraits)/.+\.(?:png|webp|jpg|jpeg|gif)$', re.I)
     for parent, dirs, files in os.walk(directory):
         dirs.sort()
@@ -101,8 +134,8 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             rel = path.relative_to(directory).as_posix()
             data = path.read_bytes()
             views = [rel.encode(), data]
-            if installed and rel in ('src/workshop/catalog.json', 'src/workshop/keys.json'):
-                if data != (ROOT / rel).read_bytes():
+            if installed and rel in ('src/workshop/catalog.json', 'src/workshop/catalog-v2.json', 'src/workshop/keys.json'):
+                if not (ROOT / rel).is_file() or data != (ROOT / rel).read_bytes():
                     findings.append(f'{rel}: differs from the approved Workshop metadata')
             if rel in plugins:
                 try:
@@ -125,22 +158,12 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
             rows.append({'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
     if installed:
         present = {row['path'] for row in rows}
-        required = {
-            'LICENSE', 'THIRD_PARTY_NOTICES.md', 'DEPENDENCY-LICENSES.json', 'runtime/LICENSE',
-            'licenses/LGPL-3.0.txt', 'licenses/GPL-3.0.txt', 'licenses/LIBVIPS-SOURCE.md',
-            'licenses/sharp-libvips-v1.3.5-NOTICES.md', 'public/world/CHARACTER-ART-LICENSE.md',
-            'public/world/SOUND-EFFECTS.md', 'public/vendor/katex-fonts/OFL.txt',
-            'public/world/companion-portraits/gallery.json', 'src/portrait-gallery.mjs',
-            'src/workshop/catalog.json', 'src/workshop/keys.json', 'src/workshop/manager.mjs',
-            'public/workshop.js', 'public/world/assets/manifest.json', 'public/world/art-packages.js',
-            'src/plugins/world.mjs', 'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs',
-            'src/plugins/prompt-snippets.mjs',
-        }
+        required = INSTALLED_REQUIRED | ({catalog_path} if use_v2 else set())
         for name in sorted((required | set(plugins)) - present):
             findings.append(f'{name}: missing')
         for name in sorted(present):
             if (name.startswith('src/plugins/') and name not in required) or name.startswith((
-                'src/citation-check/', 'src/focus-timer/', 'src/latex/', 'src/edge-bridge/',
+                'src/citation-check/', 'src/focus-timer/', 'src/latex/', 'src/edge-bridge/', 'src/voice-input/',
                 'public/latex/', 'public/latex-dock.', 'public/latex-keybinds.', 'extensions/edge/',
                 'public/vendor/pdfjs/', 'public/vendor/codemirror', 'public/vendor/latex-vendor.',
             )) or name in ('src/edge.mjs', 'src/videos.mjs') or (
@@ -172,6 +195,9 @@ def snapshot(revision, destination, private_markers):
             mode, kind, obj = metadata.split()
             if kind == 'blob' and mode in {'100644', '100755'}:
                 tree[name] = (mode, obj)
+    catalog_v2 = 'src/workshop/catalog-v2.json'
+    if catalog_v2 in tree and catalog_v2 not in paths:
+        paths.append(catalog_v2)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='public-snapshot-', dir=destination.parent) as temporary:
         staged = Path(temporary) / 'tree'

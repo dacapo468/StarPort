@@ -21,11 +21,15 @@ test('Edge preserves each conversation’s next companion through navigation and
       }
       emit({ type: 'replace', text: 'Finished' });
     };
+    let unavailableProvider;
     const definitions = [PROVIDERS.codex, PROVIDERS.claude, PROVIDERS.deepseek];
     const registry = {
       list: async () => definitions.map(provider => ({ ...provider, installed: true })),
       resolve: () => ({ command: process.execPath, prefixArgs: [] }),
-      probe: async () => ({ loggedIn: true }),
+      probe: async id => {
+        if (unavailableProvider && id === unavailableProvider) throw Error('Fixture provider offline');
+        return { loggedIn: true };
+      },
       record() {}
     };
     const hub = createHub({ dataDir: join(dir, 'data'), port: 0, mobilePort: 0, registry,
@@ -205,6 +209,95 @@ test('Edge preserves each conversation’s next companion through navigation and
       await until(() => binding(chat) === gemini.id, 'Collaboration selection did not commit');
       await wait('localStorage.getItem(' + key(chat) + ') === null');
     });
+
+    for (const [comp, outcome] of [[gemini, 'reply'], [other, 'reply'], [gemini, 'launch failure']]) {
+      await t.test('collaboration placeholder after queued ' + comp.provider + ' ' + outcome, async () => {
+        const chat = await request('/workbench/chats', 'POST', {
+          title: 'Placeholder ' + comp.provider + ' ' + outcome, project_id: project.id, provider: 'codex', placeholderProvider: true
+        });
+        const hold = 'HOLD_PLACEHOLDER' + comp.provider.toUpperCase() + (outcome === 'reply' ? '' : 'FAILURE');
+        const gate = Promise.withResolvers();
+        gates.set(hold, gate);
+        const mount = workflows.saveCollabMount(chat.id, { collabId: 'builtin_council',
+          assignments: { panel_1: old.id, panel_2: other.id, host: cross.id } });
+        const { run } = await workflows.runCollab(chat.id, { text: hold, mountId: mount.id });
+        await open(chat);
+        await wait(busy(chat, 'collabRunning'));
+        assert.equal(store.chat(chat.id).options.placeholderProvider, true);
+        const hiddenControls = 'document.querySelector("#composer-permission").hidden && document.querySelector("#context-indicator").hidden';
+        await wait(hiddenControls);
+
+        const choose = async () => {
+          await click(row(comp));
+          await expectSelection(comp);
+          await wait('!document.querySelector("#composer-permission").hidden && !document.querySelector("#context-indicator").hidden');
+          assert.equal(store.chat(chat.id).options.placeholderProvider, true);
+        };
+        await choose();
+        await click('#context-indicator');
+        await wait('document.querySelector("#context-dialog").open');
+        assert.match(await evaluate('document.querySelector("#context-dialog .context-summary").textContent'), new RegExp(PROVIDERS[comp.provider].name));
+        await browser.escape();
+        await evaluate('forgetQueueTarget(state.chat.id); renderFeatures(); renderRun()');
+        await wait(hiddenControls + ' && !document.querySelector("#composer-provider .composer-provider-gear")');
+        assert.equal(await evaluate('unselectedComposerTarget()'), true);
+        await choose();
+
+        const text = 'First direct reply from ' + comp.provider;
+        await evaluate(`$("#prompt").value = ${value(text)}; $("#prompt").dispatchEvent(new Event("input",{bubbles:true}));`);
+        await click('#send');
+        await wait('state.queueTarget?.dirty === false && state.queue.length === 1');
+        if (outcome === 'launch failure') {
+          unavailableProvider = comp.provider;
+          try {
+            gate.resolve();
+            await until(() => store.queue.list(chat.id)[0]?.details?.error?.includes('Fixture provider offline'), 'Direct launch did not fail as expected');
+            assert.equal(store.chat(chat.id).options.placeholderProvider, true);
+            assert.equal(store.chat(chat.id).provider, 'codex');
+            assert.equal(binding(chat), undefined);
+            assert.equal(store.queue.list(chat.id)[0].state, 'held');
+            assert.ok(!store.messages(chat.id).some(message => message.role === 'user' && message.content === text));
+            await call('Page.reload');
+            await loaded();
+            await wait(selected(chat) + ' && unselectedContainer()');
+            await evaluate('forgetQueueTarget(state.chat.id); renderFeatures(); renderRun()');
+            await wait(hiddenControls + ' && unselectedComposerTarget()');
+            await monitor();
+          } finally { unavailableProvider = undefined; }
+          return;
+        }
+        gate.resolve();
+        try {
+          await until(() => !workflows.runs.has(run) && !runner.state(chat.id) &&
+            store.messages(chat.id).some(message => message.role === 'user' && message.content === text), 'Queued direct turn did not finish', 5000);
+        } catch (error) {
+          t.diagnostic(JSON.stringify({ queue: store.queue.list(chat.id).map(row => [row.state, row.details.error]),
+            messages: store.messages(chat.id).map(message => [message.role, message.status, message.content]),
+            collaboration: workflows.runs.has(run), run: !!runner.state(chat.id) }));
+          throw error;
+        }
+        assert.equal(store.chat(chat.id).options.placeholderProvider, undefined);
+        assert.equal(store.chat(chat.id).provider, comp.provider);
+        assert.equal(binding(chat), comp.id);
+        assert.equal(workflows.chatGearIds(chat.id)[comp.id], 'main');
+        assert.equal(store.messages(chat.id).at(-1).content, 'Finished');
+        await wait('!unselectedContainer() && !state.queueTarget');
+        await call('Page.reload');
+        await loaded();
+        await wait(selected(chat));
+        await expectSelection(comp);
+        await wait('!unselectedContainer() && !document.querySelector("#composer-permission").hidden && !document.querySelector("#context-indicator").hidden');
+        await evaluate('$("#prompt").value = "Next direct turn"; $("#prompt").dispatchEvent(new Event("input",{bubbles:true}))');
+        await click('#prompt-enhance');
+        await wait('$("#enhance-dialog").open && $("#enhance-model").textContent.includes(' + value(comp.gears[0].model) + ')');
+        await browser.escape();
+        await click('#send');
+        await until(() => store.messages(chat.id).some(message => message.role === 'user' && message.content === 'Next direct turn') &&
+          !runner.state(chat.id), 'The next direct turn did not use its saved target');
+        assert.equal(store.messages(chat.id).at(-1).provider, comp.provider);
+        await monitor();
+      });
+    }
 
     await t.test('external binding or provider changes win, and cached snapshots preserve pending selections', async () => {
       const chat = chats.External;
