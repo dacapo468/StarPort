@@ -46,6 +46,7 @@ export async function startEdge(profile, { syntheticMic = false } = {}) {
       const errors = [];
       const listeners = new EventTarget();
       let sequence = 0;
+      let firstWaitAfterNavigation = false;
       socket.onmessage = event => {
         const response = JSON.parse(event.data);
         if (response.method) listeners.dispatchEvent(new CustomEvent(response.method, { detail: response.params }));
@@ -59,12 +60,13 @@ export async function startEdge(profile, { syntheticMic = false } = {}) {
         pending.get(response.id)?.(response);
       };
       function call(method, params = {}) {
+        if (method === 'Page.navigate' || method === 'Page.reload') firstWaitAfterNavigation = true;
         return new Promise((resolve, reject) => {
           const id = ++sequence;
           const timeout = setTimeout(() => {
             pending.delete(id);
             reject(Error('DevTools timeout ' + method));
-          }, 15000);
+          }, method === 'Page.navigate' ? 30000 : 15000);
           pending.set(id, ({result, error}) => {
             clearTimeout(timeout);
             pending.delete(id);
@@ -81,7 +83,12 @@ export async function startEdge(profile, { syntheticMic = false } = {}) {
         if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
         return result.value;
       }
-      const wait = (expression, message = expression) => until(() => evaluate(expression), message);
+      // A cold browser can still be loading deferred scripts after Page.navigate returns.
+      const wait = (expression, message = expression) => {
+        const timeout = firstWaitAfterNavigation ? 30000 : 15000;
+        firstWaitAfterNavigation = false;
+        return until(() => evaluate(expression), message, timeout);
+      };
       const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
       const viewport = (width, height, mobile = false) => call('Emulation.setDeviceMetricsOverride',
         {width, height, mobile, deviceScaleFactor: 1});

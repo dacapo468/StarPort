@@ -84,7 +84,7 @@ test('model settings render in both languages, four themes and the narrow layout
   for (const [theme, language, width] of [['sea', 'zh', 1440], ['port', 'en', 1440],
     ['deep-space', 'zh', 1440], ['light', 'en', 1440], ['light', 'zh', 430]]) {
     await viewport(width, width === 430 ? 880 : 1000, width === 430);
-    await evaluate(`StarportTheme.set('${theme}'); applyLanguage('${language}')`);
+    assert.equal(await evaluate(`applyLanguage('${language}'); StarportTheme.set('${theme}')`), true);
     assert.equal(await evaluate(panel + ".textContent.includes(" + JSON.stringify(language === 'zh' ? 'CLI 工具' : 'CLI tools') + ")"), true);
     assert.equal(await evaluate("document.querySelector('#settings-tab-model-manager').textContent.trim()"),
       language === 'zh' ? '模型与工具' : 'Models & tools');
