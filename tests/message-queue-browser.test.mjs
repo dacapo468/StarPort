@@ -49,7 +49,8 @@ test('Edge pauses, reorders and resumes the whole queue across desktop and paire
   const enter=async(page,url)=>{
     await page.call('Page.navigate',{url});
     await page.wait('typeof state!=="undefined" && state.loaded');
-    await page.evaluate("applyLanguage('zh');openChat("+js(id)+")");
+    // Use the language selector so the mobile client records its local override before sync.
+    await page.evaluate("selectWorkbenchLanguage('zh');openChat("+js(id)+")");
     await page.wait("state.queue.length===2 && document.querySelector('.queue-pause-toggle')?.textContent==='暂停队列'");
   };
   await browser.viewport(1280,880);

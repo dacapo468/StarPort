@@ -154,8 +154,21 @@ test('Edge manages multiple custom ACP tools across settings, composer and compa
   await until(()=>evaluate('document.querySelector("#settings-dialog").open && !!document.querySelector("#acp-registry-panel [data-registry-id=fixture-agent] button")'),'Registry panel did not open');
   assert.equal(await evaluate('document.querySelectorAll("#acp-registry-panel [data-registry-id]").length'),1);
   await capture('02b-acp-registry');
+  // A queued close from the previous dialog and a superseded list must not lose the new choice.
+  await evaluate(`(() => {
+    document.querySelector('#settings-dialog').dispatchEvent(new Event('close'));
+    const update=refreshCustomAcp;
+    refreshCustomAcp=async id=>{
+      refreshCustomAcp=update;
+      await update(id);
+      state.providers=state.providers.filter(provider=>provider.id!==id);
+      StarportUI.syncProviderLabels(state.providers);
+    };
+  })()`);
   await click('#acp-registry-panel [data-registry-id=fixture-agent] button');
   await until(()=>evaluate('!document.querySelector("#settings-dialog").open && '+pickerSelect+'.value==="acp-fixture-agent"'),'Added registry agent was not selected',25000);
+  assert.equal(await evaluate(pickerSelect+'.selectedOptions[0].textContent'),'Fixture Agent');
+  await evaluate('refresh()');
   await evaluate('StarportSettings.open("connections")');
   await until(()=>evaluate('!!document.querySelector("#custom-acp-list [data-provider=acp-fixture-agent]")'),'Registry agent missing from custom list');
   await evaluate('document.querySelector("#open-acp-registry").click()');

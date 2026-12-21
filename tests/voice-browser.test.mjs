@@ -311,7 +311,7 @@ test('a Workshop install can reuse a ready model without committing unsaved dict
       navigator.mediaDevices.getUserMedia = async () => { throw Error('Unexpected microphone request'); };
     ` });
     await call('Page.navigate', { url });
-    await wait('typeof state !== "undefined" && state.loaded && window.eventsForTest?.readyState===1 && StarportVoiceSettings.status');
+    await wait('typeof state !== "undefined" && state.loaded && window.eventsForTest?.readyState===1 && window.StarportVoiceSettings?.status');
     await js('document.querySelector(".first-theme-dialog[open] button")?.click()');
     await wait('!document.querySelector("dialog[open]")');
     await js('StarportSettings.open("general")');

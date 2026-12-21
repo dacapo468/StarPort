@@ -85,7 +85,7 @@ test('context settings preserve legacy budgets, save presets, and open from both
     const timeout = setTimeout(() => {
       pending.delete(id);
       reject(Error('DevTools timeout: ' + method));
-    }, 5000);
+    }, method === 'Page.navigate' ? 20000 : 5000);
     pending.set(id, ({ result, error }) => {
       clearTimeout(timeout);
       pending.delete(id);

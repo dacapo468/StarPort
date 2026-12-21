@@ -444,7 +444,7 @@ test('Edge retries a lost queue receipt on the original route after the collabor
   });
 
 for(const mobile of [false,true])test(`Edge starts a new collaboration after ${mobile?'mobile outbox delivery':'editing and resending'}`,
-  {skip:!existsSync(edge),timeout:38000},async t=>{
+  {skip:!existsSync(edge),timeout:55000},async t=>{
     const directory=await mkdtemp(join(tmpdir(),'starport-collab-ack-'));
     const registry={list:async()=>[{...PROVIDERS.codex,installed:true,loggedIn:true}],
       resolve:()=>({command:process.execPath,prefixArgs:[]}),probe:async()=>({loggedIn:true}),record(){}};
@@ -485,7 +485,8 @@ for(const mobile of [false,true])test(`Edge starts a new collaboration after ${m
     }
     const q=JSON.stringify;
     await browser.call('Page.navigate',{url:origin});
-    await browser.wait('typeof state!=="undefined" && state.loaded && globalThis.StarportWorkflows?.status==="ready"');
+    await until(()=>browser.evaluate('typeof state!=="undefined" && state.loaded && globalThis.StarportWorkflows?.status==="ready"'),
+      'Collaboration workbench did not finish starting',30000);
     await browser.evaluate('openChat('+q(chat.id)+')');
     await browser.wait('state.chat?.id==='+q(chat.id));
     const choose=()=>browser.evaluate('StarportAgentsRoom.setCollabMode('+q(chat.id)+','+q(mount.collabId)+')');

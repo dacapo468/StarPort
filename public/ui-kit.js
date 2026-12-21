@@ -416,11 +416,13 @@ globalThis.StarportUI = (() => {
     const installed = id => (typeof state === 'undefined' ? true : (state.providers || []).find(p => p.id === id)?.installed !== false);
     const providerSelect = el('select', {});
     // Rebuilt after a CLI is added from the ACP registry so the new tool shows up in place.
-    const fillProviders = () => {
+    const fillProviders = (addedId, addedName) => {
       const providerMap = new Map(Object.entries(PROVIDER_LABELS));
       for (const p of (typeof state !== 'undefined' && state.providers) || []) {
         if (p?.id && !providerMap.has(p.id)) providerMap.set(p.id, p.name || p.id);
       }
+      // A live refresh can supersede the provider list while the new tool is being added.
+      if (addedId && !providerMap.has(addedId)) providerMap.set(addedId, addedName || addedId);
       const selected = providerSelect.value;
       providerSelect.replaceChildren(...[
         allowNone ? el('option', { value: '', text: tr('不用') }) : null,
@@ -604,9 +606,9 @@ globalThis.StarportUI = (() => {
         // Keep other change listeners from treating the menu item as a provider switch.
         event?.stopImmediatePropagation?.();
         providerSelect.value = chosenProvider;
-        globalThis.StarportAddCli?.({ onAdded: id => {
+        globalThis.StarportAddCli?.({ onAdded: (id, name) => {
           if (!providerSelect.isConnected) return;
-          fillProviders();
+          fillProviders(id, name);
           providerSelect.value = id;
           if (providerSelect.value === id) providerSelect.dispatchEvent(new Event('change'));
         } });

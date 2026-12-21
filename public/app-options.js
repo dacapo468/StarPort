@@ -924,6 +924,7 @@ function acpRegistryRow(agent, rerender) {
     const add = el('button', { type: 'button', class: 'secondary-button', text: t('添加') });
     const error = el('span', { class: 'status-text error', role: 'alert', hidden: true });
     add.onclick = async () => {
+      const done = acpRegistryAdded;
       add.disabled = true;
       error.hidden = true;
       add.textContent = t('正在添加…');
@@ -931,11 +932,12 @@ function acpRegistryRow(agent, rerender) {
         const saved = await api('/providers/acp-registry/' + agent.id, 'POST');
         await refreshCustomAcp(saved.id);
         toast('已添加 {name}', { name: saved.name || agent.name });
-        const done = acpRegistryAdded;
+        // A different picker can own the dialog by the time this request finishes.
+        if (done !== acpRegistryAdded || !$('#settings-dialog')?.open) return;
         acpRegistryAdded = null;
         if (done) {
           $('#settings-dialog')?.close();
-          done(saved.id);
+          done(saved.id, saved.name || agent.name);
         } else rerender();
       } catch (e) {
         add.disabled = false;
@@ -1007,7 +1009,9 @@ async function openAcpRegistry({ refresh = false, focus = !refresh } = {}) {
     acpRegistryAdded = null;
     openAcpRegistry();
   };
-  $('#settings-dialog')?.addEventListener?.('close', () => { acpRegistryAdded = null; });
+  $('#settings-dialog')?.addEventListener?.('close', event => {
+    if (!event.currentTarget.open) acpRegistryAdded = null;
+  });
   // The panel is built from translated strings, so redraw it when the language changes.
   globalThis.addEventListener?.('starport-language-changed', () => {
     if ($('#acp-registry-panel')?.hidden === false) openAcpRegistry({ focus: false });
