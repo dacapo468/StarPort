@@ -52,6 +52,10 @@ INSTALLED_REQUIRED = {
     'src/plugins/prompt-snippets.mjs',
 }
 
+# Signed catalogs keep these for earlier clients. Releases no longer carry them.
+# Keep in step with retiredIds in src/workshop/format.mjs.
+RETIRED_PLUGINS = {'computer-use'}
+
 
 def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT), *args])
@@ -84,7 +88,7 @@ def bundled_plugins(catalog_path):
     catalog = json.loads(current.read_bytes())
     return {f"first-view/{item['id']}.zip": item for item in catalog['items']
             if item['type'] == 'plugin' and item['source'] == 'official'
-            and re.fullmatch(r'[a-z0-9-]+', item['id'])}
+            and item['id'] not in RETIRED_PLUGINS and re.fullmatch(r'[a-z0-9-]+', item['id'])}
 
 
 def inspect_plugin(data, item):

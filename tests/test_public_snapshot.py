@@ -61,6 +61,16 @@ class InstalledThemeScan(unittest.TestCase):
                 self.assertEqual(str(error.exception), name + ': missing')
                 self.put(self.installed, name, 'fixture')
 
+    def test_retired_plugins_stay_out_of_the_release(self):
+        item = {'id': 'computer-use', 'type': 'plugin', 'source': 'official', 'bytes': 0, 'sha256': ''}
+        for root in (self.approved, self.installed):
+            self.put(root, 'src/workshop/catalog-v2.json', json.dumps({'items': [item], 'sequence': 2}))
+        self.assertTrue(self.scan(self.installed, installed=True))
+        self.put(self.installed, 'first-view/computer-use.zip', '')
+        with self.assertRaises(SystemExit) as error:
+            self.scan(self.installed, installed=True)
+        self.assertEqual(str(error.exception), 'first-view/computer-use.zip: excluded path or link')
+
     def test_missing_approved_v2_does_not_fall_back_to_legacy(self):
         (self.approved / 'src/workshop/catalog-v2.json').unlink()
         with self.assertRaises(SystemExit) as error:
