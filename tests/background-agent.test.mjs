@@ -3,6 +3,7 @@ import test from 'node:test';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
+import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import sharp from 'sharp';
@@ -11,20 +12,22 @@ import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {textView,regions,selectReading} from '../apps/background-agent/local-ocr.mjs';
 import {createOperator} from '../apps/background-agent/operator.mjs';
 import {createServer} from '../apps/background-agent/server.mjs';
+import {version} from '../apps/background-agent/version.mjs';
 import {assemble} from '../apps/background-agent/assemble.mjs';
 import {clientConfig,codexConfig,startPractice} from '../apps/background-agent/main.mjs';
 import {practicePage,exercise} from '../apps/background-agent/practice.mjs';
 import {modelExercise,localModel} from '../apps/background-agent/practice.ollama.mjs';
 import {computerTools} from '../src/computer-use/agent-gateway.mjs';
 import {windowsDriver} from '../src/computer-use/maa-driver.mjs';
-import {createComputerGateway} from '../src/computer-use/gateway.mjs';
+import {createComputerGateway as createAgent} from '../src/computer-use/agent-gateway.mjs';
 import {createWebTab,withWebTab,extensionPath} from '../src/computer-use/web-tab.mjs';
-import {apply} from '../src/plugins/computer-use.mjs';
-import {openTurnMcp} from '../src/turn-mcp.mjs';
+import {extension,ext} from './background-extension-fixture.mjs';
 
+const createComputerGateway=options=>createAgent({...options,sharp});
 const signal=()=>new AbortController().signal;
 const code=r=>r.structuredContent?.summary.errorCode;
 const names=['computer_inspect','computer_click','computer_write_text','computer_scroll','computer_drag','computer_press_key'];
+const standaloneNames=[...names,'computer_browser','computer_copy','computer_paste'];
 async function eventually(f){
   for(let n=0;n<200;n++){if(f())return f();await delay(5);}
   assert.fail('expected state did not arrive');
@@ -69,7 +72,7 @@ test('standalone stdio MCP advertises only action tools and cannot grant itself 
   t.after(()=>client.close());
   assert.equal(view().client,'fixture');
   const tools=await client.listTools();
-  assert.deepEqual(tools.tools.map(x=>x.name),names);
+  assert.deepEqual(tools.tools.map(x=>x.name),standaloneNames);
   const rpc=(name,args={})=>client.callTool({name,arguments:args});
   await ui('init');await ui('list');
   const token=view().choices[0].token;
@@ -339,28 +342,12 @@ test('OCR server rejects a result that would forward a raw image',async t=>{
   await server.connect(a);await client.connect(b);
   t.after(()=>client.close());
   const list=(await client.listTools()).tools;
-  assert.deepEqual(list.map(t=>t.name),names);
+  assert.deepEqual(list.map(t=>t.name),standaloneNames);
   assert.match(list[0].description,/ocr\.areas/);
   const r=await client.callTool({name:'computer_inspect',arguments:{}});
   assert.equal(r.isError,true);assert.doesNotMatch(JSON.stringify(r),/secret-frame/);
 });
 
-const ext='a'.repeat(32);
-function extension(pair){
-  const [port,code]=pair.split('.');
-  const post=async(path,body={},token,headers={})=>{
-    const response=await fetch('http://127.0.0.1:'+port+path,{method:'POST',headers:{
-      'Content-Type':'application/json','X-Background-Extension':ext,Origin:'chrome-extension://'+ext,
-      ...(token?{Authorization:'Bearer '+token}:{}),...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
-    return {status:response.status,...await response.json()};
-  };
-  const payload={origin:'https://example.org',family:'Edge',code};
-  return {post,payload,async connect(){
-    const result=await post('/pair',payload);
-    assert.equal(result.status,200);
-    return (path,data)=>post(path,data,result.token);
-  }};
-}
 test('the browser bridge rejects page origins, replay, foreign conversations and unknown result IDs',async t=>{
   const web=createWebTab();t.after(()=>web.close());
   const binding={selectionKey:'A'};
@@ -452,31 +439,6 @@ test('pairing expires and an extension losing its session withdraws authorizatio
   assert.equal(code(await call('inspect')),'authorization_required');
 });
 
-test('a navigation-triggered disconnect cancels work and sends only a non-retryable MCP error',async t=>{
-  let close,called=0,cancelled=false;
-  const endpoint=await openTurnMcp('test',{transport:'headers',computer:true,tools:[],
-    bindTransport(fn){close=fn;},
-    async call(_name,_args,signal){
-      called++;close('target-disconnected');cancelled=signal.aborted;
-      return {content:[{type:'text',text:'private response'}]};
-    },
-  },signal());
-  t.after(()=>endpoint.close());
-  const invoke=()=>fetch(endpoint.url,{method:'POST',headers:{'Content-Type':'application/json',
-    Accept:'application/json, text/event-stream',Authorization:endpoint.http.headers[0].value},
-    body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:'computer_click',arguments:{}}}),
-    signal:AbortSignal.timeout(4000)});
-  const response=await invoke();
-  assert.equal(response.status,200);
-  const {result}=await response.json();
-  assert.ok(result.isError&&cancelled);
-  assert.equal(code(result),'web_disconnected');
-  assert.match(result.content[0].text,/请勿重试/);
-  assert.doesNotMatch(JSON.stringify(result),/private response/);
-  assert.ok(await invoke().then(r=>!r.ok,()=>true));
-  assert.equal(called,1);
-});
-
 test('the unpacked extension only declares loopback access and has no externally callable entry',async()=>{
   const manifest=JSON.parse(await readFile(join(extensionPath,'manifest.json'),'utf8'));
   assert.deepEqual(manifest.host_permissions,['http://127.0.0.1/*']);
@@ -546,26 +508,58 @@ test('standalone source export contains the engine, browser and operator without
   const root=assemble(join(folder,'source'));
   const json=async path=>JSON.parse(await readFile(join(root,path),'utf8'));
   const lock=await json('package-lock.json');
-  assert.equal(lock.version,'0.3.0');
-  const skill=await readFile(join(root,'skills/windows-background/SKILL.md'),'utf8');
-  for(const name of names)assert.ok(skill.includes(name));
-  assert.match(await readFile(join(root,'skills/windows-background/agents/openai.yaml'),'utf8'),/\$windows-background/);
+  assert.equal(lock.version,version);
+  const repo=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+  const skillPrefix=repo.name==='quiet-use'?'../':'../apps/background-agent/';
+  const skill=await readFile(join(root,'skills/quiet-use/SKILL.md'),'utf8');
+  for(const name of standaloneNames)assert.ok(skill.includes(name));
+  const guides=[...skill.matchAll(/\((references\/[a-z-]+\.md)\)/g)].map(match=>match[1]);
+  assert.deepEqual(guides.sort(),['references/actions.md','references/text.md']);
+  for(const path of guides){
+    assert.equal(await readFile(join(root,'skills/quiet-use',path),'utf8'),
+      await readFile(new URL(skillPrefix+'skills/quiet-use/'+path,import.meta.url),'utf8'));
+  }
+  assert.match(await readFile(join(root,'skills/quiet-use/agents/openai.yaml'),'utf8'),/\$quiet-use/);
   assert.match(await readFile(join(root,'src/computer-use/uia-actions.cs'),'utf8'),/SetAutoSetFocus\(0\)/);
+  const helper=await readFile(join(root,'src/computer-use/browser-window.cs'),'utf8');
+  assert.match(helper,/SW_SHOWMINNOACTIVE/);
+  assert.doesNotMatch(helper,/SetForegroundWindow|SetCursorPos|SendInput|SetFocus\(/);
+  assert.match(await readFile(join(root,'src/computer-use/maa.ps1'),'utf8'),/browser-window\.cs/);
   assert.match(await readFile(join(root,'show-config.cmd'),'utf8'),/--config/);
   assert.match(await readFile(join(root,'show-controls.cmd'),'utf8'),/--config --controls-only/);
-  assert.equal(clientConfig({controlsOnly:true}).mcpServers['windows-background'].args.at(-1),'--controls-only');
+  assert.match(await readFile(join(root,'show-forms.cmd'),'utf8'),/--config --forms-only/);
+  assert.equal(clientConfig({controlsOnly:true}).mcpServers['quiet-use'].args.at(-1),'--controls-only');
   assert.match(codexConfig({controlsOnly:true}),/--controls-only/);
   assert.match(await readFile(join(root,'show-codex.cmd'),'utf8'),/--config-codex/);
+  const start=await readFile(join(root,'Start.cmd'),'utf8');
+  assert.match(start,/start\.mjs/);
+  for(const path of ['.github/workflows/check.yml','scripts/build.py','README.md','README.zh-CN.md',
+    'apps/background-agent/assemble.mjs','apps/background-agent/welcome.html','apps/background-agent/guided.js',
+    'tests/background-agent.test.mjs','tests/background-browser.test.mjs','tests/background-start.test.mjs',
+    'tests/edge-session.mjs','scripts/release/dependency-notices.mjs','SECURITY.md','CONTRIBUTING.md',
+    'examples/scenarios/mail.html','examples/scenarios/sheet.html','examples/scenarios/preview.mjs']){
+    assert.ok((await readFile(join(root,path),'utf8')).length>80,path);
+  }
+  assert.deepEqual((await json('examples/scenarios/package.json')).dependencies,
+    {quill:'2.0.3','tabulator-tables':'6.3.1'});
+  assert.ok(!lock.packages['node_modules/quill']&&!lock.packages['node_modules/tabulator-tables']);
+  const {assemble:again}=await import(new URL('./apps/background-agent/assemble.mjs',pathToFileURL(root+'/')));
+  const second=again(join(folder,'reexport'));
+  for(const path of ['package-lock.json','Start.cmd','README.md','scripts/build.py','skills/quiet-use/SKILL.md']){
+    assert.deepEqual(await readFile(join(second,path)),await readFile(join(root,path)));
+  }
   assert.match(await readFile(join(root,'start-demo.cmd'),'utf8'),/practice\.mjs/);
+  assert.match(await readFile(join(root,'start-parallel.cmd'),'utf8'),/practice\.mjs" --parallel/);
+  assert.match(await readFile(join(root,'apps/background-agent/parallel.html'),'utf8'),/__PRACTICE_ID__/);
   assert.doesNotMatch(await readFile(join(root,'start-demo.cmd'),'utf8'),/--ollama/);
   assert.match(await readFile(join(root,'ollama-demo.cmd'),'utf8'),/--ollama qwen3\.5:4b/);
   assert.match(await readFile(join(root,'apps/background-agent/practice.ollama.mjs'),'utf8'),/modelExercise/);
   assert.match(await readFile(join(root,'practice-page.cmd'),'utf8'),/--page-only/);
   assert.match(await readFile(join(root,'apps/background-agent/practice.html'),'utf8'),/__PRACTICE_ID__/);
   const [table,exe,args,startup,timeout]=codexConfig().trim().split('\n');
-  assert.equal(table,'[mcp_servers.windows-background]');
+  assert.equal(table,'[mcp_servers.quiet-use]');
   assert.deepEqual({command:JSON.parse(exe.slice(10)),args:JSON.parse(args.slice(7))},
-    clientConfig().mcpServers['windows-background']);
+    clientConfig().mcpServers['quiet-use']);
   assert.equal(startup,'startup_timeout_sec = 35');
   assert.equal(timeout,'tool_timeout_sec = 60');
   assert.deepEqual(Object.keys((await json('package.json')).dependencies),['@modelcontextprotocol/sdk','sharp']);
@@ -624,6 +618,38 @@ test('model practice only accepts installed local weights with tools, never a re
   await assert.rejects(different([],[]));
 });
 
+test('local model references are limited to the latest observation and to the original field',async()=>{
+  const name='fixture:4b',details={format:'gguf'};
+  const replies={tags:{models:[{name,model:name,details,size:9e6}]},
+    show:{details,model_info:{'general.parameter_count':1234},capabilities:['tools']}};
+  let mode='fresh',oldRef;
+  const infer=await localModel(name,signal(),async(path,body)=>{
+    if(path!=='chat')return replies[path];
+    const text=JSON.stringify(body.messages);
+    assert.doesNotMatch(text,/raw-mcp-|page-marker|private-label/);
+    const latest=JSON.parse(body.messages.at(-1).content);
+    assert.deepEqual(latest.controls.map(c=>c.role),['Button']);
+    const ref=latest.controls[0].token;
+    assert.ok(ref.length<10);
+    if(oldRef)assert.notEqual(oldRef,ref);
+    oldRef??=ref;
+    const token={fresh:ref,stale:oldRef,wrong:latest.snapshot,literal:'raw-mcp-1'}[mode];
+    const action=mode==='drawing'?{name:'computer_drag',arguments:{snapshot:latest.snapshot}}:
+      {name:'computer_click',arguments:{token}};
+    return {model:name,done:true,message:{tool_calls:[{function:action}]}};
+  });
+  const messages=[{role:'tool',content:JSON.stringify({controls:[{label:'private-label',token:'raw-mcp-old'}]})},
+    {role:'assistant',tool_calls:[{function:{name:'computer_click',arguments:{token:'raw-mcp-old'}}}]},
+    {role:'tool',content:JSON.stringify({snapshot:'raw-mcp-snapshot',controls:[
+      {role:'Text',label:'page-marker'},{role:'Button',token:'raw-mcp-1'}]})}];
+  const copy=structuredClone(messages);
+  assert.equal((await infer(messages,[]))[0].function.arguments.token,'raw-mcp-1');
+  for(mode of ['stale','wrong','literal'])await assert.rejects(infer(messages,[]));
+  mode='drawing';
+  assert.equal((await infer(messages,[]))[0].function.arguments.snapshot,'raw-mcp-snapshot');
+  assert.deepEqual(messages,copy);
+});
+
 test('model practice checks the nonce before inference, filters screenshots and never adds a missing action',async()=>{
   const id='abc',label=bits=>'练习-'+id+'-'+bits;
   const result=status=>({structuredContent:{observation:{page:'sandbox',snapshot:'fresh',image:'not-for-inference',
@@ -648,12 +674,46 @@ test('model practice checks the nonce before inference, filters screenshots and 
     assert.equal(name,'computer_click');assert.equal(args.token,'one');count++;
     return {structuredContent:{summary:{}}};
   },id,silent,async(messages,offered)=>{
-    assert.deepEqual(offered.map(t=>t.function.name),names);
+    assert.deepEqual(offered.map(t=>t.function.name),choices.length===2?names:['computer_inspect']);
     assert.ok(!JSON.stringify(messages).includes('not-for-inference'));
     return choices.shift();
   },tools);
   assert.deepEqual(modes,['窗口最小化']);
   assert.equal(count,1);
+});
+
+test('practice can chain verified controls, excludes images and stops on a foreign page receipt',async()=>{
+  const available=computerTools.map(t=>t.name==='computer_click'?{...t,inputSchema:{...t.inputSchema,
+    properties:{...t.inputSchema.properties,after:{type:'string',enum:['controls']}}}}:t);
+  const ask=(name,args={})=>[{function:{name:'computer_'+name,arguments:args}}];
+  for(const mode of ['good','foreign','screen','unsolicited','absent']){
+    const calls=[],requests=[ask('inspect',mode==='screen'?{view:'screen'}:{}),
+      ask('click',{token:'one',...mode==='unsolicited'?{}:{after:'controls'}}),ask('click',{token:'two',after:'controls'})];
+    const task=modelExercise(async(name,args)=>{
+      const click=name==='computer_click';
+      calls.push(click?args.token:'inspect');
+      const first=calls.includes('one'),done=calls.includes('two');
+      const tag=mode==='foreign'&&first?'another':'test';
+      const observation={page:'sandbox',snapshot:'current',image:'private-test-image',inactiveTab:true,
+        controls:[{role:'Text',label:'练习-'+tag+'-'+(done?'111111':first?'100000':'000000')},
+          {role:'Button',token:first?'two':'one'}]};
+      return {structuredContent:{...click?{after:'controls'}:{},...click&&mode==='absent'?{}:{observation}}};
+    },'test',()=>{},async(messages,offered)=>{
+      assert.ok(!JSON.stringify(messages).includes('private-test-image'));
+      assert.equal(offered[0].function.parameters.properties.region,undefined);
+      assert.equal(offered[0].function.parameters.properties.view,undefined);
+      if(calls.includes('one')&&mode==='good')assert.equal(JSON.parse(messages.at(-1).content).controls[1].token,'two');
+      return requests.shift();
+    },available);
+    if(mode==='good'){
+      assert.deepEqual(await task,['标签页未激活']);
+      assert.deepEqual(calls,['inspect','inspect','one','two']);
+    }else{
+      await assert.rejects(task);
+      assert.ok(!calls.includes('two'));
+      if(mode==='screen')assert.ok(!calls.includes('one'));
+    }
+  }
 });
 
 test('a broken practice invocation cannot open the regular desktop operator',async()=>{
@@ -712,6 +772,53 @@ test('practice refuses an unrelated or incomplete receipt before dispatching ano
   assert.deepEqual(dispatch[1][1],{token:'a',text:'星港 0042'});
 });
 
+test('parallel practice serves a separate local observer only on request, without an input channel to the server',async t=>{
+  const usual=await practicePage(),session=await practicePage({parallel:true});
+  t.after(()=>{usual.close();session.close();});
+  assert.equal((await fetch(usual.url+'front')).status,404);
+  const front=session.url+'front',r=await fetch(front),src=await r.text();
+  assert.equal(r.status,200);
+  assert.match(r.headers.get('content-security-policy'),/default-src 'none'/);
+  assert.ok(src.includes(session.id)&&!src.includes(usual.id));
+  assert.doesNotMatch(src,/\.postMessage\(|fetch\(|sendBeacon|localStorage|\.value\b|\.key\b/);
+  for(const options of [{method:'POST',body:'no input'},{headers:{'Sec-Fetch-Site':'cross-site'}}]){
+    const rejected=await fetch(front,options);
+    assert.equal(rejected.status,404);
+    assert.equal(await rejected.text(),'');
+  }
+});
+
+test('parallel practice proves the inactive tab and long-path support before using any controls',async()=>{
+  for(const mode of ['normal','active','old','missing','retaken']){
+    let index=0;
+    const calls=[];
+    const run=exercise(async(name,args)=>{
+      if(name!=='computer_inspect'){calls.push({name,args});index++;return {};}
+      const active=mode==='active'||mode==='retaken'&&index===4;
+      const controls=[{role:'Text',label:'练习-ours-'+'1'.repeat(index)+'0'.repeat(6-index)},
+        ...['草稿标题','存放位置','盖章','回车确认','滚动列表','端点 A','端点 B'].map((label,i)=>({
+          label,token:'t'+i,role:['Edit','ComboBox','Button','Button','List','Button','Button'][i],editable:true,
+          options:[{optionIndex:1,label:'本机草稿'}],point:[150,i===5?40:260],
+        }))];
+      return {structuredContent:{observation:{page:true,snapshot:'image'+index,controls,inactiveTab:!active,
+        browser:{active},via:true,dragLimits:mode==='missing'?{}:{durationMs:mode==='old'?1200:10000,via:128}}}};
+    },'ours',()=>{},{parallel:true});
+    if(mode==='normal'){
+      assert.deepEqual(await run,['标签页未激活']);
+      assert.equal(calls.length,6);
+      const {name,args}=calls.at(-1);
+      assert.equal(name,'computer_drag');
+      assert.equal(args.snapshot,'image5');
+      assert.equal(args.durationMs,9000);
+      assert.equal(args.via.length,64);
+      assert.ok(args.via.every(({x,y})=>x>=118&&x<=182&&y>40&&y<260));
+    }else{
+      await assert.rejects(run,{publicMessage:/并行练习/});
+      assert.equal(calls.length,mode==='retaken'?4:0);
+    }
+  }
+});
+
 test('a scope change revokes an active tab, including a request already issued to the browser',async t=>{
   const web=createWebTab(),native=nativeFixture();
   const gateway=createComputerGateway({driver:withWebTab(native,web),changed(){}});
@@ -731,57 +838,6 @@ test('a scope change revokes an active tab, including a request already issued t
   assert.equal(web.state().connected,false);
   assert.ok((await reading).isError);
   assert.equal(native.calls.length,0);
-});
-
-test('the plugin only pairs locally, sends no secret in events and works without Maa installed',
-  {skip:process.platform!=='win32'||process.arch!=='x64'||!!process.env.STARPORT_MAA_DIR},async t=>{
-  const root=await mkdtemp(join(tmpdir(),'web-only-plugin-'));
-  const events=[],effects=[],routes=new Map();
-  const binding={provider:'fixture',modelId:'model',approval:'ask',observation:'image',selectionKey:'key'};
-  let prepare,capture;
-  apply({
-    pluginDataDir:()=>root,broadcast:(type,event)=>events.push({type,event}),beforeDisable(){},
-    effect:f=>effects.push(f()),ui:{register(){}},routes:{add:(path,route)=>{routes.set(path,route);}},
-    turnMcp:{add:(_name,p,c)=>{prepare=p;capture=c;},onSelectionChange(){}},
-    computerTarget:async()=>({binding,supported:true}),computerSelectionKey:()=>binding.selectionKey,
-  });
-  t.after(async()=>{
-    for(const fn of effects.reverse())if(typeof fn==='function')await fn();
-    await rm(root,{force:true,recursive:true});
-  });
-  const chatId='plugin';
-  const send=(action,args={},source='local')=>routes.get('/api/computer-use')('POST',async()=>({chatId,action,...args}),{source});
-  assert.equal((await send('web-pair',{},'mobile')).status,403);
-  const {version,installed}=(await send('state')).data;
-  assert.equal(installed,false);
-  const pair=(await send('web-pair',{version})).data.webPair;
-  assert.ok(pair.code);
-  const request=await extension(pair.code).connect();
-  const results=(await send('windows')).data;
-  assert.equal(results.windows.length,1);
-  assert.ok(results.windows[0].web);
-  const {selectionToken}=results.windows[0];
-  assert.equal(results.windows[0].canvasOption,undefined);
-  const auth=(await send('authorize',{selectionToken,version:results.version,allowCanvas:true})).data;
-  assert.ok(auth.authorization);
-  assert.equal(auth.authorization.allowCanvas,undefined);
-  const authorization=capture({chatId,binding,computerAuthorizationVersion:auth.authorization.version});
-  const turn=prepare({chatId,binding,authorization,signal:signal(),stop(){}});
-  assert.ok(turn?.computer);
-  await turn.ready();
-  const pending=turn.call('computer_inspect',{},signal());
-  const {id}=await request('/poll');
-  await request('/result',{id,ok:true,result:{snapshot:randomUUID(),width:800,height:600,items:[]}});
-  assert.ok(!(await pending).isError);
-  const status=(await send('state')).data;
-  for(const v of [status,events]){
-    const copy=JSON.stringify(v);
-    assert.ok(!copy.includes(pair.code.split('.')[1]));
-    assert.ok(!copy.includes(extensionPath));
-    assert.ok(!copy.includes(selectionToken));
-  }
-  const stopped=await routes.get('/api/computer-use/stop')('POST',async()=>({}),{source:'local'});
-  assert.ok(!stopped.data.authorization&&!stopped.data.web.connected);
 });
 
 test('text-only agents may address a visible Excel range and a slider without receiving pixels',async t=>{
@@ -2591,5 +2647,546 @@ test('single-run changes require negotiated patch support and cannot become full
     assert.equal(job2.task.expected,text);
     await post('/result',{id:job2.id,ok:true,result:{confirmed:true}});
     assert.equal(code(await result),undefined);
+  }
+});
+
+async function webToolsFixture(t,{read=true,edit=false,controls=true,modern=true,background=false,manageWindow=false,allowClose=false,closeWindow=false,
+  onWindow=()=>Promise.resolve('ok'),focusCheck=false,resizeOnRestore=false,screenOnly=false,
+  limits={},approval='auto',capability,requestApproval,formsOnly=false}={}){
+  const windowCalls=[];
+  const web=createWebTab({openWindow:()=>({
+    async request(data){windowCalls.push(data);return onWindow(data);},close(){windowCalls.push('closed');},
+  })});
+  const gateway=createComputerGateway({driver:withWebTab(nativeFixture(),web),changed(){},limits:{calls:60,...limits}});
+  t.after(async()=>{await gateway.dispose();web.close();});
+  const chatId='client',binding={selectionKey:'one',approval,...controls?{observation:'controls'}:{}};
+  const client=extension((await web.pair({chatId,selectionKey:'one'})).code);
+  Object.assign(client.payload,{protocol:2,cards:true,textRange:true,indexedText:true,path:true,patch:true,browserTools:modern,
+    live:screenOnly,focusCheck,resizeOnRestore,screenOnly,background,manageWindow,allowClose,closeWindow,bounds:{state:'normal',w:980,h:700,popupWidth:350,popupHeight:440}});
+  const post=await client.connect();
+  async function grant(){
+    const [choice]=await gateway.list(chatId,binding);
+    await gateway.authorize(chatId,choice.selectionToken,gateway.publicState().version,binding,{allowRead:read,allowEdit:edit,formsOnly});
+    return gateway.prepare({chatId,binding,authorization:gateway.freeze({chatId,binding}),signal:signal(),transport:'headers',capability,requestApproval});
+  }
+  const turn=await grant();
+  const call=(name,args={})=>turn.call('computer_'+name,args,signal());
+  const state={windowState:'normal',focused:false,active:true,onlyTab:true,width:980,height:700,zoomPercent:100};
+  const source='青山 🔭 青山',key=randomUUID(),dest=randomUUID();
+  const inspect=async (port=turn,args={})=>{
+    const response=port.call('computer_inspect',args,signal()),job=await post('/poll');
+    assert.equal(job.task.op,'inspect');
+    const result={snapshot:randomUUID(),width:860,height:600,browser:{...state,tabId:125,url:'https://never.example'},
+      items:[{role:'Edit',key,label:'Source',text:source,textRange:true,editable:true,keys:['Enter'],x:60,y:35},
+        {role:'Edit',key:dest,label:'Dest',editable:true,x:150,y:75}]};
+    await post('/result',{id:job.id,ok:true,result});
+    return (await response).structuredContent.observation;
+  };
+  return {post,call,inspect,grant,turn,source,key,dest,state,windowCalls,gateway,web};
+}
+
+test('simple forms deny cached browser, screenshot and overwrite tools at the actual dispatch boundary',async t=>{
+  const f=await webToolsFixture(t,{controls:false,formsOnly:true,screenOnly:true,manageWindow:true,allowClose:true,closeWindow:true});
+  assert.deepEqual(f.turn.tools.map(t=>t.name),['computer_inspect','computer_click','computer_write_text']);
+  assert.equal(f.turn.observation,'controls');
+  assert.equal(f.gateway.publicState().authorization.formsOnly,true);
+  assert.equal((await f.post('/surface',{started:true})).ready,false);
+  const first=await f.inspect(),token=first.controls[1].token;
+  assert.ok(!first.image&&!first.snapshot&&!first.clipboard&&!first.browser.actions&&first.controlsOnly);
+  assert.equal(first.controls[0].text,f.source);
+  for(const [name,params] of [
+    ['inspect',{view:'screen'}],['inspect',{view:'details'}],['browser',{action:'close_window',snapshot:'old'}],
+    ['click',{snapshot:'old',x:12,y:28}],['click',{token,gesture:'double'}],['copy',{token}],
+    ['write_text',{token,text:'new',expected:'old',mode:'replace'}],['press_key',{token,key:'Enter'}],
+    ['scroll',{token,steps:1}],['drag',{token,value:1}]
+  ])assert.equal(code(await f.call(name,params)),'invalid_parameters',name);
+  assert.equal(f.windowCalls.length,1);
+  const other=await webToolsFixture(t,{controls:false,read:false,formsOnly:true});
+  const v=await other.inspect();
+  assert.ok(!JSON.stringify(v).includes(other.source));
+  await assert.rejects(webToolsFixture(t,{edit:true,formsOnly:true}),e=>e.code==='invalid_parameters');
+});
+
+test('panel language switches only text and cannot replace a pairing, renew selection or alter an active grant',async t=>{
+  const {ui,view}=local(t,{formsOnly:true});
+  await ui('init');await ui('pair');
+  const code=view().code;
+  await ui('language',{english:true,auto:true});
+  assert.equal(view().code,code);
+  assert.equal(view().auto,false);
+  assert.match(view().notice,/two minutes/);
+  await extension(code).connect();
+  await eventually(()=>view().choices.length);
+  assert.match(view().notice,/25 seconds/);
+  const {token}=view().choices[0];
+  assert.ok(!view().granted);
+  await ui('language',{english:false});
+  assert.equal(view().choices[0].token,token);
+  assert.match(view().notice,/25 秒/);
+  await ui('language',{english:true});
+  await ui('use',{token});
+  assert.equal(view().granted,true);
+  assert.match(view().notice,/require approval/);
+  await ui('language',{english:false,auto:true});
+  assert.equal(view().english,true);
+  assert.equal(view().auto,false);
+  await ui('stop');
+  assert.match(view().notice,/Stopped/);
+});
+
+test('panel startup uses the local UI language for its first notice',async t=>{
+  for(const english of [false,true]){
+    const {ui,view}=local(t,{formsOnly:true});
+    await ui('init',{english});
+    assert.equal(view().english,english);
+    assert.match(view().notice,english?/Forms mode works on web pages/:/精简表单仅用于网页/);
+    assert.equal(view().auto,false);
+    await ui('language',{english:!english});
+    assert.equal(view().english,!english);
+    assert.match(view().notice,english?/精简表单仅用于网页/:/Forms mode works on web pages/);
+  }
+});
+
+test('the local panel keeps only an explicitly selected paired page on policy refresh, never its old authority',async t=>{
+  const {ui,view}=local(t,{formsOnly:true});
+  await ui('init');await ui('pair');
+  const peer=extension(view().code);
+  await peer.connect();
+  await eventually(()=>view().choices.length);
+  const first=view().choices[0].token;
+  await ui('policy',{auto:true,token:first});
+  assert.ok(view().reselectWeb&&view().auto&&!view().granted);
+  const second=view().choices[0].token;
+  assert.notEqual(first,second);
+  await ui('use',{token:first});
+  assert.ok(!view().granted);
+  await ui('policy',{auto:false,token:first});
+  assert.ok(!view().reselectWeb&&!view().auto&&!view().granted);
+  const fresh=view().choices[0].token;
+  await ui('stop');await ui('pair');
+  await extension(view().code).connect();
+  await eventually(()=>view().choices.length);
+  await ui('policy',{auto:true,token:fresh});
+  assert.ok(!view().reselectWeb&&!view().granted);
+  await ui('use',{token:view().choices[0].token});
+  assert.ok(view().granted);
+});
+
+test('standalone --forms-only stays web-only, blocks image capture and ignores desktop permissions',async t=>{
+  const {app,ui,view}=local(t,{formsOnly:true});
+  const [left,right]=InMemoryTransport.createLinkedPair();
+  const client=new Client({name:'test',version:'1'});
+  const server=createServer({formsOnly:true,call:app.call,connected:app.identify});
+  await server.connect(left);await client.connect(right);
+  t.after(()=>client.close());
+  assert.deepEqual((await client.listTools()).tools.map(t=>t.name),['computer_inspect','computer_click','computer_write_text']);
+  await ui('init');await ui('list');assert.deepEqual(view().choices,[]);
+  assert.match(codexConfig({formsOnly:true}),/--forms-only/);
+  for(const opt of [{controlsOnly:true},{localOCR:true}]){
+    assert.throws(()=>clientConfig({formsOnly:true,...opt}));
+    assert.throws(()=>createServer({formsOnly:true,...opt}));
+  }
+  await ui('pair');
+  const peer=extension(view().code);
+  Object.assign(peer.payload,{protocol:2,browserTools:true,live:true,screenOnly:true});
+  const post=await peer.connect();
+  await eventually(()=>view().choices.length);
+  await ui('use',{token:view().choices[0].token,allowCanvas:true,allowRead:true,allowEdit:true,allowRestore:true});
+  assert.ok(view().formsOnly&&view().allowRead&&!view().allowEdit&&!view().allowCanvas&&!view().allowRestore);
+  assert.equal((await post('/surface',{started:true})).ready,false);
+  const reply=client.callTool({name:'computer_inspect',arguments:{}}),job=await post('/poll');
+  assert.equal(job.task.image,false);assert.ok(!job.task.allowEdit&&job.task.allowRead);
+  await post('/result',{id:job.id,ok:true,result:{snapshot:randomUUID(),width:800,height:640,items:[]}});
+  assert.equal((await reply).content.length,1);
+});
+
+test('web controls use a smaller view without changing the default and detailed observations',async t=>{
+  const f=await webToolsFixture(t);
+  const props=name=>f.turn.tools.find(v=>v.name==='computer_'+name).inputSchema.properties;
+  assert.ok(!props('drag').cell&&!props('click').cell&&!props('inspect').region);
+  assert.deepEqual(props('inspect').view.enum,['controls','details']);
+  const full=await f.inspect(),small=await f.inspect(f.turn,{view:'controls'}),details=await f.inspect(f.turn,{view:'details'});
+  for(const row of [full,details]){
+    assert.deepEqual(row.controls[0].keys,['Enter']);
+    assert.ok(row.writePolicy&&row.note);
+  }
+  assert.ok(!small.controls[0].keys&&!small.writePolicy&&!small.note);
+  assert.equal(small.controls[0].text,f.source);
+  assert.deepEqual(small.browser,full.browser);
+  assert.ok(small.controlsOnly&&small.page&&!small.image);
+  assert.equal(small.image,null); // Text-only clients rely on an explicit absence of pixels.
+  assert.ok(JSON.stringify(small).length<JSON.stringify(full).length);
+  assert.equal(code(await f.call('click',{token:small.controls[0].token})),'invalid_control');
+});
+
+test('after=controls binds fresh tokens to one confirmed input and spends an inspection',async t=>{
+  const cards=[];
+  const f=await webToolsFixture(t,{approval:'ask',limits:{calls:4},requestApproval:async card=>{cards.push(card);return true;}});
+  const first=await f.inspect(),token=first.controls[1].token;
+  const writing=f.call('write_text',{token,text:'测试',after:'controls'}),job=await f.post('/poll');
+  assert.equal(job.task.op,'set_value');assert.equal(job.task.key,f.dest);
+  assert.equal(job.task.after,undefined);
+  await f.post('/result',{id:job.id,ok:true,result:{confirmed:true}});
+  const next=await f.post('/poll');
+  assert.equal(next.task.op,'inspect');assert.equal(next.task.image,false);
+  await f.post('/result',{id:next.id,ok:true,result:{snapshot:randomUUID(),browser:f.state,width:860,height:600,
+    items:[{role:'Button',key:randomUUID(),label:'提交',x:25,y:80}]}});
+  const receipt=await writing,view=receipt.structuredContent.observation;
+  assert.equal(code(receipt),undefined);
+  assert.equal(receipt.structuredContent.after,'controls');
+  assert.equal(cards.length,1);
+  assert.ok(!JSON.stringify(cards).includes('提交')&&!JSON.stringify(f.gateway.publicState()).includes('提交'));
+  assert.match(receipt.content[0].text,/不可信/);
+  assert.notEqual(view.snapshot,first.snapshot);
+  assert.deepEqual(JSON.parse(receipt.content[0].text.split('\n').at(-1)),view);
+  const clicked=f.call('click',{token:view.controls[0].token}),click=await f.post('/poll');
+  assert.equal(click.task.op,'click');assert.equal(cards.length,2);
+  await f.post('/result',{id:click.id,ok:true,result:{confirmed:true}});
+  assert.equal(code(await clicked),undefined);
+  assert.equal(code(await f.call('inspect')),'call_budget');
+});
+
+test('an unavailable follow-up never reports a completed click as a failed click or reuses its references',async t=>{
+  const f=await webToolsFixture(t);
+  const token=(await f.inspect()).controls[1].token;
+  const clicking=f.call('click',{token,after:'controls'}),job=await f.post('/poll');
+  assert.equal(job.task.op,'click');
+  await f.post('/result',{id:job.id,ok:true,result:{confirmed:true}});
+  const next=await f.post('/poll');assert.equal(next.task.op,'inspect');
+  await f.post('/result',{id:next.id,ok:false,error:'web_view_changed'});
+  const result=await clicking;
+  assert.equal(code(result),undefined);
+  assert.match(result.content[0].text,/勿重复/);
+  assert.ok(!result.structuredContent.observation&&!result.structuredContent.after);
+  assert.equal(code(await f.call('click',{token})),'snapshot_expired');
+});
+
+test('follow-up checks approval, valid action, and budget before delivery',async t=>{
+  for(const capability of [{approveInspect:true},{acp:{hostActions:true}}]){
+    const f=await webToolsFixture(t,{capability,approval:'ask'});
+    assert.ok(!f.turn.tools.some(v=>v.inputSchema.properties.after));
+    assert.equal(code(await f.call('click',{token:'bad',after:'controls'})),'invalid_parameters');
+  }
+  const f=await webToolsFixture(t,{limits:{calls:5}});
+  const v=await f.inspect(),token=v.controls[0].token;
+  assert.equal(code(await f.call('copy',{token,after:'controls'})),'invalid_parameters');
+  assert.equal(code(await f.call('click',{token,after:'screen'})),'invalid_parameters');
+  assert.equal(code(await f.call('inspect',{after:'controls'})),'invalid_parameters');
+  assert.equal(code(await f.call('click',{token,after:'controls'})),'call_budget');
+});
+
+test('browser clipboard revalidates the exact graphemes, keeps content local and expires with the grant',async t=>{
+  const f=await webToolsFixture(t);
+  const {turn,inspect,call,post,source}=f;
+  assert.deepEqual(turn.tools.map(t=>t.name),standaloneNames);
+  let view=await inspect();
+  assert.ok(view.snapshot&&!view.image&&!view.layout&&!view.clipboard.ready);
+  assert.ok(!JSON.stringify(view).includes('never.example'));
+  const token=view.controls[0].token,other=view.controls[1].token;
+  assert.equal(code(await call('paste',{token:other})),'clipboard_empty');
+  assert.equal(code(await call('copy',{token,selectText:'青山'})),'invalid_selection');
+  assert.equal(code(await call('copy',{token,selectText:'\ud83d'})),'invalid_selection');
+  assert.equal(code(await call('copy',{token,selectText:'青山',text:'inject'})),'invalid_parameters');
+  const copy=call('copy',{token,selectText:'青山',occurrence:2});
+  const job=await post('/poll');
+  assert.equal(job.task.op,'drag');assert.equal(job.task.copy,true);
+  assert.equal(job.task.matchAt,source.lastIndexOf('青山'));assert.equal(job.task.expected,source);
+  await post('/result',{id:job.id,ok:true,result:{confirmed:true}});
+  const receipt=await copy;
+  assert.equal(receipt.structuredContent.summary.characters,2);
+  assert.ok(!JSON.stringify([receipt,f.gateway.publicState()]).includes('青山'));
+  assert.equal(code(await call('paste',{token:other})),'snapshot_expired');
+  view=await inspect();
+  assert.equal(view.clipboard.ready,true);
+  const destination=view.controls[1].token;
+  assert.equal(code(await call('paste',{token:destination,text:'injected'})),'invalid_parameters');
+  assert.equal(code(await call('paste',{token:destination,expected:'old',mode:'replace'})),'edit_not_authorized');
+  const paste=call('paste',{token:destination}),write=await post('/poll');
+  assert.equal(write.task.key,f.dest);assert.equal(write.task.value,'青山');assert.equal(write.task.paste,true);
+  await post('/result',{id:write.id,ok:true,result:{confirmed:true}});
+  assert.equal((await paste).structuredContent.summary.characters,2);
+  turn.close();
+  const replacement=await f.grant();
+  assert.equal((await inspect(replacement)).clipboard.ready,false);
+});
+
+test('browser tools negotiate individually, refuse hidden actions and retain the original desktop limits',async t=>{
+  for(const modern of [false,true]){
+    const {turn,call,inspect,windowCalls}=await webToolsFixture(t,{read:false,modern,controls:false});
+    assert.deepEqual(turn.tools.map(t=>t.name),modern?[...names,'computer_browser']:names);
+    const view=await inspect(),snapshot=view.snapshot;
+    assert.equal(!!view.browser,modern);
+    const fields=turn.tools.find(t=>t.name==='computer_drag').inputSchema.properties;
+    assert.equal(fields.via.maxItems,modern?128:12);
+    assert.equal(fields.durationMs.maximum,modern?10000:1200);
+    assert.ok(!view.clipboard);
+    assert.equal(code(await call('copy',{token:view.controls[0].token})),'invalid_parameters');
+    assert.equal(code(await call('browser',{snapshot,action:'close_window'})),modern?'web_permission':'invalid_parameters');
+    assert.equal(code(await call('browser',{snapshot,action:'zoom',percent:125,windowId:42})),'invalid_parameters');
+    const path={snapshot,x:20,y:20,toX:30,toY:80,via:Array.from({length:modern?129:13},(_,i)=>({x:35+i,y:20}))};
+    assert.equal(code(await call('drag',path)),'invalid_parameters');
+    assert.equal(code(await call('drag',{snapshot,x:35,y:10,toX:45,toY:90,durationMs:modern?10001:1201})),'invalid_coordinates');
+    assert.deepEqual(windowCalls,[]);
+  }
+});
+
+test('screen view maps cropped coordinates and every waypoint back to the new full frame only',async t=>{
+  const f=await webToolsFixture(t,{controls:false,screenOnly:true,background:true,edit:true});
+  const color=await sharp({create:{width:800,height:600,channels:3,background:'#152737'}})
+    .composite([{input:Buffer.from('<svg width="400" height="300"><rect width="400" height="300" fill="red"/></svg>'),left:200,top:150}])
+    .png().toBuffer();
+  f.state.windowState='minimized';f.state.active=false;
+  assert.equal((await f.post('/surface',{started:true})).ready,true);
+  const region=[250,250,500,500];
+  const reading=f.call('inspect',{view:'screen',region});
+  region[0]=900;
+  const job=await f.post('/poll');
+  assert.deepEqual(job.task,{op:'inspect',image:true,screenOnly:true});
+  const fresh=randomUUID();
+  await f.post('/result',{id:job.id,ok:true,result:{snapshot:fresh,browser:f.state,width:800,height:600,
+    surface:true,minimized:true,inactive:true,items:[],png:color.toString('base64')}});
+  const seen=await reading,obs=seen.structuredContent.observation;
+  assert.equal(code(seen),undefined);
+  const bytes=Buffer.from(seen.content.find(b=>b.type==='image').data,'base64');
+  const m=await sharp(bytes).metadata();
+  assert.deepEqual([m.width,m.height],[400,300]);
+  const [red,green,blue]=await sharp(bytes).resize(1,1).removeAlpha().raw().toBuffer();
+  assert.ok(red>238&&green<16&&blue<16);
+  assert.deepEqual(obs.region,[250,250,500,500]);
+  assert.equal(obs.imageSource,'sharedTab');assert.deepEqual(obs.controls,[]);
+  assert.ok(!obs.clipboard&&!obs.layout&&!obs.readText);
+  const args={snapshot:obs.snapshot,x:21,y:22,toX:356,toY:241,via:[{x:197,y:122}]};
+  const drawing=f.call('drag',args),stroke=await f.post('/poll');
+  const {x,y,toX,toY,via}=stroke.task;
+  assert.equal(stroke.task.snapshot,fresh);
+  assert.deepEqual({x,y,toX,toY,via},{x:221,y:172,toX:556,toY:391,via:[{x:397,y:272}]});
+  await f.post('/result',{id:stroke.id,ok:true,result:{confirmed:true}});
+  assert.equal(code(await drawing),undefined);
+  assert.equal(code(await f.call('drag',args)),'snapshot_expired');
+});
+
+test('strict screen reads cannot reuse pixels, imply consent, or return layout as a screenshot',async t=>{
+  const f=await webToolsFixture(t,{controls:false,screenOnly:true});
+  for(const region of [[-1,0,9,9],[0,0,0,30],[0,0,1.2,20],[200,0,801,100],[0,0,1200],[0,0,1,1,1],null]){
+    assert.equal(code(await f.call('inspect',{view:'screen',region})),'invalid_parameters');
+  }
+  for(const args of [{view:'controls',region:[0,0,50,80]},{view:'screen',limit:2},{view:'screen',match:'x'}])
+    assert.equal(code(await f.call('inspect',args)),'invalid_parameters');
+  const start=await f.inspect(f.turn,{view:'controls'});
+  for(const items of [[],[{key:randomUUID(),label:'ignored',role:'Button',x:20,y:40}]]){
+    const taking=f.call('inspect',{view:'screen'}),job=await f.post('/poll');
+    await f.post('/result',{id:job.id,ok:true,result:{snapshot:randomUUID(),width:800,height:600,minimized:true,
+      surface:true,png:'iVBORw0KGgoA',browser:f.state,items}});
+    const result=await taking;
+    assert.equal(code(result),items.length?'snapshot_failed':'web_image_unavailable');
+    assert.ok(!result.content.some(x=>x.type==='image')&&!result.structuredContent.observation);
+  }
+  assert.equal(code(await f.call('click',{token:start.controls[0].token})),'snapshot_expired');
+  const limited=await webToolsFixture(t,{controls:false,screenOnly:true,limits:{images:0}});
+  assert.equal(code(await limited.call('inspect',{view:'screen'})),'web_image_limit');
+  for(const options of [{controls:true,screenOnly:true},{controls:false,screenOnly:false}]){
+    const other=await webToolsFixture(t,options);
+    assert.equal(code(await other.call('inspect',{view:'screen'})),'invalid_parameters');
+  }
+});
+
+test('screen view adapts a detailed image and preserves the center when resizing to the byte budget',async t=>{
+  const f=await webToolsFixture(t,{controls:false,screenOnly:true});
+  const w=1600,h=1000,noise=Buffer.alloc(w*h*3);
+  let seed=817;
+  for(let i=0;i<noise.length;i++){
+    seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;noise[i]=seed&255;
+  }
+  const pixels=await sharp(noise,{raw:{width:w,height:h,channels:3}}).png().toBuffer();
+  const reading=f.call('inspect',{view:'screen'}),job=await f.post('/poll');
+  await f.post('/result',{id:job.id,ok:true,result:{snapshot:randomUUID(),browser:f.state,width:w,height:h,
+    items:[],png:pixels.toString('base64')}});
+  const seen=await reading;
+  assert.equal(code(seen),undefined);
+  const bytes=Buffer.from(seen.content.find(b=>b.type==='image').data,'base64');
+  assert.ok(bytes.length<=420000);
+  const {snapshot,image:{width,height}}=seen.structuredContent.observation;
+  assert.ok(width>=768&&height>=480);
+  const target=f.call('click',{snapshot,x:Math.floor(width/2),y:Math.floor(height/2)}),click=await f.post('/poll');
+  assert.ok(Math.abs(click.task.x-800)<=1&&Math.abs(click.task.y-500)<=1);
+  await f.post('/result',{id:click.id,ok:true,result:{confirmed:true}});
+  assert.equal(code(await target),undefined);
+});
+
+test('read-only native focus probes require the paired page and a live request but never grant window actions',async t=>{
+  const f=await webToolsFixture(t,{focusCheck:true,onWindow:m=>m.command==='bind'?'ok':'background'});
+  const bounds={state:'normal',w:980,h:700};
+  assert.equal((await f.post('/focus',{id:'unissued',...bounds})).status,403);
+  const inspect=f.call('inspect'),job=await f.post('/poll'),query={id:job.id,...bounds};
+  assert.equal((await f.post('/focus',{...query,w:-1})).status,403);
+  assert.equal((await f.post('/focus',{...query,action:'maximize'})).focus,'background');
+  assert.equal((await f.post('/window',query)).status,403);
+  assert.deepEqual(f.windowCalls[1],{command:'focus',...bounds});
+  await f.post('/result',{id:job.id,ok:true,result:{snapshot:randomUUID(),width:860,height:600,browser:f.state,items:[]}});
+  assert.deepEqual((await inspect).structuredContent.observation.browser.actions,['zoom']);
+  assert.equal((await f.post('/focus',query)).status,403);
+  const failed=await webToolsFixture(t,{focusCheck:true,onWindow:()=> 'browser_unavailable'});
+  assert.deepEqual((await failed.inspect()).browser.actions,['zoom']);
+  assert.equal(failed.windowCalls.at(-1),'closed');
+});
+
+test('resizing the restore rectangle needs both negotiated support and native plus browser confirmation',async t=>{
+  const request={action:'resize_on_restore',width:810,height:580};
+  for(const variant of ['noPermission','old','skipped','wrongSize','restored','ok']){
+    const f=await webToolsFixture(t,{manageWindow:variant!=='noPermission',resizeOnRestore:variant!=='old'});
+    const normal=await f.inspect();
+    assert.ok(!normal.browser.actions.includes(request.action));
+    f.state.windowState='minimized';
+    const {snapshot,browser}=await f.inspect();
+    const available=!['noPermission','old'].includes(variant);
+    assert.equal(browser.actions.includes(request.action),available);
+    const receipt=f.call('browser',{...request,snapshot});
+    if(!available){
+      // With no window permission even width and height are outside the schema.
+      assert.equal(code(await receipt),variant==='noPermission'?'invalid_parameters':'web_permission');
+      continue;
+    }
+    const {id}=await f.post('/poll');
+    if(variant!=='skipped'){
+      const query={id,state:'minimized',w:980,h:700};
+      assert.equal((await f.post('/window',{...query,state:'normal'})).status,403);
+      assert.ok((await f.post('/window',{...query,width:550})).applied);
+      assert.deepEqual(f.windowCalls.at(-1),{command:'window',...request,state:'minimized',w:980,h:700});
+      assert.equal((await f.post('/window',query)).status,403);
+    }
+    await f.post('/result',{id,ok:true,result:{confirmed:true,browser:{...f.state,width:variant==='wrongSize'?811:810,
+      height:580,windowState:variant==='restored'?'normal':'minimized'}}});
+    assert.equal(code(await receipt),variant==='ok'?undefined:'browser_unverified',variant);
+  }
+});
+
+test('browser window broker never executes an unissued or double operation or trusts peer-supplied bounds for resize',async t=>{
+  const {post,call,inspect,state,windowCalls}=await webToolsFixture(t,{manageWindow:true});
+  const {snapshot,browser}=await inspect();
+  assert.deepEqual(browser.actions,['zoom','minimize','restore','maximize','resize']);
+  assert.equal(code(await call('browser',{snapshot:'old',action:'restore'})),'snapshot_expired');
+  assert.equal(code(await call('browser',{snapshot,action:'zoom',percent:501})),'invalid_parameters');
+  assert.equal(code(await call('browser',{snapshot,action:'resize',width:730})),'invalid_parameters');
+  assert.equal(code(await call('browser',{snapshot,action:'resize',width:730,height:530,percent:100})),'invalid_parameters');
+  assert.equal((await post('/window',{id:'no-task'})).status,403);
+  const resize=call('browser',{snapshot,action:'resize',width:930,height:610}),job=await post('/poll');
+  const request={id:job.id,state:'normal',w:980,h:700,action:'close_window',width:2500,height:2000};
+  assert.equal((await post('/closing',request)).status,403);
+  assert.equal((await post('/window',request)).applied,true);
+  assert.equal((await post('/window',request)).status,403);
+  assert.deepEqual(windowCalls[1],{command:'window',action:'resize',state:'normal',w:980,h:700,width:930,height:610});
+  await post('/result',{id:job.id,ok:true,result:{confirmed:true,browser:state}});
+  assert.equal(code(await resize),'browser_unverified');
+  assert.equal(code(await call('browser',{snapshot,action:'maximize'})),'snapshot_expired');
+});
+
+test('only observed window removal confirms closing the final tab, even if the extension exits first',async t=>{
+  for(const gone of [true,false]){
+    const gate=Promise.withResolvers();
+    const f=await webToolsFixture(t,{closeWindow:true,onWindow:msg=>msg.command==='bind'?'ok':gate.promise});
+    const {snapshot}=await f.inspect();
+    const result=f.call('browser',{snapshot,action:'close_window'}),{id}=await f.post('/poll');
+    assert.equal((await f.post('/closing',{id})).allowed,true);
+    await f.post('/leave',{});
+    gate.resolve(gone?'ok':'browser_unverified');
+    const response=await result;
+    if(gone){
+      assert.equal(response.structuredContent.summary.closed,'close_window');
+      assert.equal(response.structuredContent.next,undefined);
+    }else assert.equal(code(response),'browser_unverified');
+    await eventually(()=>!f.web.target());
+    assert.deepEqual(f.windowCalls.slice(1),[{command:'removed'},'closed']);
+  }
+});
+
+test('fullscreen restore is listed only for the selected background tab and binds the native step to the observed state',async t=>{
+  const f=await webToolsFixture(t,{manageWindow:true});
+  f.state.windowState='fullscreen';
+  for(const key of ['active','focused','pageFullscreen']){
+    f.state[key]=key!=='active';
+    const denied=await f.inspect();
+    assert.deepEqual(denied.browser.actions,[]);
+    assert.equal(code(await f.call('browser',{snapshot:denied.snapshot,action:'restore'})),
+      key==='focused'?'browser_in_use':'browser_unavailable');
+    f.state[key]=key==='active';
+  }
+  for(const applied of [false,true]){
+    const {snapshot,browser}=await f.inspect();
+    assert.deepEqual(browser.actions,['restore']);
+    const result=f.call('browser',{snapshot,action:'restore'}),job=await f.post('/poll');
+    const req={id:job.id,state:'fullscreen',w:f.state.width,h:f.state.height};
+    assert.equal((await f.post('/window',{...req,state:'normal'})).status,403);
+    assert.equal((await f.post('/window',{...req,w:450})).status,403);
+    if(applied)assert.equal((await f.post('/window',req)).applied,true);
+    assert.equal(f.windowCalls.length,applied?2:1);
+    await f.post('/result',{id:job.id,ok:true,result:{confirmed:true,browser:{...f.state,windowState:'normal'}}});
+    const receipt=await result;
+    if(applied)assert.equal(receipt.structuredContent.summary.browser.windowState,'normal');
+    else assert.equal(code(receipt),'browser_unverified');
+  }
+});
+
+test('using another tab permits only the authorized background tab and never whole-window commands',async t=>{
+  for(const [background,allowClose,guarded] of [[false,true,false],[true,false,false],[true,true,true],[true,true,false]]){
+    const f=await webToolsFixture(t,{background,allowClose,closeWindow:true,manageWindow:true});
+    Object.assign(f.state,{active:false,focused:true,onlyTab:false,tabCloseGuarded:guarded});
+    const {browser,snapshot}=await f.inspect();
+    const mayClose=background&&allowClose&&!guarded;
+    assert.deepEqual(browser.actions,mayClose?['zoom','close_tab']:['zoom']);
+    for(const action of ['minimize','maximize','restore','close_window']){
+      assert.equal(code(await f.call('browser',{snapshot,action})),'browser_in_use');
+    }
+    if(!mayClose){
+      assert.equal(code(await f.call('browser',{snapshot,action:'close_tab'})),guarded?'browser_close_guard':allowClose?'browser_in_use':'web_permission');
+    }else{
+      const result=f.call('browser',{snapshot,action:'close_tab'}),job=await f.post('/poll');
+      assert.equal(job.task.action,'close_tab');
+      await f.post('/result',{id:job.id,ok:true,result:{confirmed:true,closed:'close_tab'}});
+      assert.equal((await result).structuredContent.summary.closed,'close_tab');
+      await eventually(()=>!f.web.state().connected);
+      assert.equal(f.windowCalls.filter(c=>c==='closed').length,1);
+    }
+    assert.equal(f.windowCalls.filter(c=>c.command==='window').length,0);
+  }
+});
+
+test('closing the paired tab retires the local grant before another call, even without a leave event',async t=>{
+  const {ui,view,call}=local(t,{controlsOnly:true});
+  await ui('init');await ui('pair');
+  const client=extension(view().code);
+  Object.assign(client.payload,{protocol:2,browserTools:true,allowClose:true});
+  const post=await client.connect();
+  await eventually(()=>view().choices.length);
+  await ui('policy',{auto:true});
+  await ui('use',{token:view().choices[0].token});
+  const pending=call('inspect'),job=await post('/poll');
+  await post('/result',{id:job.id,ok:true,result:{snapshot:randomUUID(),width:860,height:600,items:[],
+    browser:{windowState:'normal',focused:false,active:true,onlyTab:false,width:980,height:700,zoomPercent:100}}});
+  const {snapshot}=(await pending).structuredContent.observation;
+  const response=call('browser',{snapshot,action:'close_tab'}),closing=await post('/poll');
+  assert.equal(closing.task.action,'close_tab');
+  await post('/result',{id:closing.id,ok:true,result:{confirmed:true,closed:'close_tab'}});
+  assert.equal((await response).structuredContent.summary.closed,'close_tab');
+  assert.ok(!view().granted&&!view().connected);
+  assert.equal(code(await call('inspect')),'authorization_required');
+});
+
+test('closing a tab and closing its window are two independent extensions of a web grant',async t=>{
+  for(const closeWindow of [true,false]){
+    const f=await webToolsFixture(t,{closeWindow,allowClose:!closeWindow});
+    f.state.onlyTab=closeWindow;
+    const {browser,snapshot}=await f.inspect(),allowed=closeWindow?'close_window':'close_tab';
+    assert.deepEqual(browser.actions,['zoom',allowed]);
+    const denied=closeWindow?'close_tab':'close_window';
+    assert.equal(code(await f.call('browser',{snapshot,action:denied})),'web_permission');
+    assert.equal(f.windowCalls.length,closeWindow?1:0);
+    f.state.focused=true;
+    const active=await f.inspect();
+    assert.deepEqual(active.browser.actions,[]);
+    assert.equal(code(await f.call('browser',{snapshot:active.snapshot,action:allowed})),'browser_in_use');
+    f.state.focused=false;f.state.windowState='fullscreen';
+    const full=await f.inspect();
+    assert.deepEqual(full.browser.actions,[]);
+    assert.equal(code(await f.call('browser',{snapshot:full.snapshot,action:'zoom',percent:150})),'browser_unavailable');
   }
 });

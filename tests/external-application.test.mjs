@@ -11,7 +11,6 @@ import {externalApplicationRequest,runExternalApplication} from '../src/external
 import {runClaude} from '../src/adapters/claude.mjs';
 import {ExternalApplicationManager} from '../src/external-tools/applications.mjs';
 import {exec} from '../src/process.mjs';
-import {pathToFileURL} from 'node:url';
 
 const windows={skip:process.platform!=='win32'};
 async function fixture(){
@@ -110,7 +109,7 @@ test('remembered host consent is scoped to one project executable and is not cop
 test('persistent applications survive their launching Node process and can be reattached, reused and stopped by scoped job id',windows,async t=>{
   const f=await fixture(),manager=new ExternalApplicationManager(f.data),other=join(f.root,'other-project');await mkdir(other);
   const marker=join(f.workspace,'persistent.pid'),input={workspace:f.workspace,snapshot:f.snapshot,toolId:f.toolId,args:['-e',`require('node:fs').writeFileSync(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`],persistent:true};
-  const script=`import {runExternalApplication} from ${JSON.stringify(pathToFileURL(resolveModule('../src/external-tools/host-run.mjs')).href)};import {ExternalApplicationManager} from ${JSON.stringify(pathToFileURL(resolveModule('../src/external-tools/applications.mjs')).href)};const r=await runExternalApplication({...${JSON.stringify(input)},manager:new ExternalApplicationManager(${JSON.stringify(f.data)}),approve:async()=>true});console.log(JSON.stringify(r));`;
+  const script=`import {runExternalApplication} from ${JSON.stringify(new URL('../src/external-tools/host-run.mjs',import.meta.url).href)};import {ExternalApplicationManager} from ${JSON.stringify(new URL('../src/external-tools/applications.mjs',import.meta.url).href)};const r=await runExternalApplication({...${JSON.stringify(input)},manager:new ExternalApplicationManager(${JSON.stringify(f.data)}),approve:async()=>true});console.log(JSON.stringify(r));`;
   const output=await exec(process.execPath,['--input-type=module','-e',script],{timeout:15000,windowsHide:true});const launched=JSON.parse(output.stdout);assert.equal(launched.ok,true,JSON.stringify(launched));
   t.after(async()=>{for(const row of await manager.list(f.workspace))if(row.state==='running')await manager.stop(f.workspace,row.id);});
   const pid=Number(await readFile(marker,'utf8'));assert.equal(alive(pid),true,'editor survives launcher process exit');
@@ -119,7 +118,6 @@ test('persistent applications survive their launching Node process and can be re
   const reused=await runExternalApplication({...input,manager,approve:async()=>true});assert.equal(reused.reused,true);assert.equal(reused.application.id,row.id);
   await manager.stop(f.workspace,row.id);assert.equal(alive(pid),false);assert.equal((await manager.list(f.workspace))[0].state,'stopped');
 });
-const resolveModule=relative=>new URL(relative,import.meta.url).pathname.replace(/^\/([A-Za-z]:)/,'$1');
 
 test('persistent mode keeps a launcher child alive and stopping during startup leaves no application',windows,async t=>{
   const f=await fixture(),manager=new ExternalApplicationManager(f.data),marker=join(f.workspace,'child.pid');

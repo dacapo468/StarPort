@@ -28,11 +28,20 @@ async function present(s){
   const [tab,win]=await Promise.all([verify(s),chrome.windows.get(s.windowId)]);
   need(tab.active&&win.state!=='minimized'&&current===s,'live_visible');
 }
-async function originSize(s){
-  const dims=await page(s,'dimensions');
-  need(Number.isInteger(dims.w)&&Number.isInteger(dims.h)&&dims.w>=128&&dims.h>=128&&
-    dims.w<=3840&&dims.h<=3840&&dims.w*dims.h<=8500000&&dims.scale===1,'live_size');
-  return dims;
+// Layout uses rounded CSS pixels. Tab capture follows the viewport in DIPs.
+// Compare both measurements even if the page was zoomed before sharing.
+function surfaceSize(dims,zoom,tab){
+  if(!Number.isFinite(zoom)||zoom<.25||zoom>5||dims.scale!==1||
+     ![dims.w,dims.h].every(v=>Number.isInteger(v)&&v>0&&v<=32768))return;
+  const w=tab.width??Math.round(dims.w*zoom),h=tab.height??Math.round(dims.h*zoom);
+  const tolerance=Math.max(1,zoom);
+  if([w,h].every(v=>Number.isInteger(v)&&v>=128&&v<=8192)&&
+     Math.abs(w-dims.w*zoom)<=tolerance&&Math.abs(h-dims.h*zoom)<=tolerance)return {w,h};
+}
+async function originSize(s,view){
+  const [dims,zoom,tab]=await Promise.all([page(s,'dimensions'),chrome.tabs.getZoom(s.id),verify(s)]);
+  if(view&&(dims.w!==view.width||dims.h!==view.height))return;
+  return surfaceSize(dims,zoom,tab);
 }
 async function enableShare(s){
   need(s?.token&&s.canShare&&!s.live&&!s.working,'live_busy');
@@ -46,7 +55,9 @@ async function enableShare(s){
     await chrome.action.setBadgeText({text:'...',tabId:s.id});
     await attach(s);
     await present(s);
-    const {w,h}=await originSize(s);
+    const size=await originSize(s);
+    need(size&&size.w<=3840&&size.h<=3840&&size.w*size.h<=8500000,'live_size');
+    const {w,h}=size;
     const pages=await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT']});
     need(current===s&&!live.closed&&!documentLease,'live_busy');
     documentLease=live;
@@ -70,7 +81,7 @@ async function enableShare(s){
     await verify(s);
     const ack=await post(s,'/surface',{started:true},2000);
     need(ack.ready&&current===s&&!live.closed,'live_failed');
-    Object.assign(live,{w,h,opening:false,ready:true});
+    Object.assign(live,{opening:false,ready:true});
     await chrome.action.setBadgeText({text:'LIVE',tabId:s.id});
   }catch{
     await stop(s);
@@ -93,15 +104,13 @@ function challenge(){
 }
 async function tabFrame(s,id,view){
   if(s.live?.ready!==true||s.live.closed)return;
-  const {w,h}=s.live;
-  if(w!==view.width||h!==view.height)return;
   const start=performance.now();
   let shown=false,overlay=false;
   try{
     await stillHidden(s);
     await check(s,id);
-    const dims=await originSize(s);
-    if(dims.w!==w||dims.h!==h)return;
+    const viewport=await originSize(s,view);
+    if(!viewport)return;
     await command(s,'DOM.enable',{});
     await command(s,'Overlay.enable',{});
     overlay=true;
@@ -117,7 +126,7 @@ async function tabFrame(s,id,view){
         await stillHidden(s);
         shown=true;
         await command(s,'Overlay.highlightRect',{x:0,y:0,width:24,height:24,color:{r,g,b,a:1}});
-        const proof=await liveMessage(s,'frame',{rgb,phase:rgb===first?'first':'second'},1650);
+        const proof=await liveMessage(s,'frame',{rgb,viewport,phase:rgb===first?'first':'second'},1650);
         if(!proof?.matched||performance.now()-start>4150){complete=false;break;}
       }
       await command(s,'Overlay.hideHighlight',{});
@@ -125,7 +134,7 @@ async function tabFrame(s,id,view){
       if(!complete)continue;
       await stillHidden(s);
       await check(s,id);
-      const frame=await liveMessage(s,'frame',{rgb:last,phase:'clean'},1900);
+      const frame=await liveMessage(s,'frame',{rgb:last,viewport,phase:'clean'},1900);
       if(typeof frame?.data!=='string'||performance.now()-start>6000)continue;
       await stillHidden(s);
       await check(s,id);
@@ -144,5 +153,5 @@ async function tabFrame(s,id,view){
 }
 chrome.runtime.onMessage.addListener((m,sender)=>{
   if(m?.op==='shareEnded'&&sender.id===chrome.runtime.id&&sender.url===livePage&&
-     current?.live?.owner===m.owner&&m.owner)void stop(current);
+     current?.live?.owner===m.owner&&m.owner&&!current.ending)void stop(current);
 });

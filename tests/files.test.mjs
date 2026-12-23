@@ -31,7 +31,7 @@ test('file actions check existence and select an editor for code instead of exec
   await service.perform('open','example.py',dir);
   assert.deepEqual(calls.map(c=>c.action),['reveal','open','open-with','open-with']);
   assert.equal(calls[0].path,file);assert.equal(readFileSync(file,'utf8'),'synthetic document');
-  await assert.rejects(service.perform('open','missing.md',dir),/文件不存在/);
+  await assert.rejects(service.perform('open','missing.md',dir),/没找到这个文件/);
   await assert.rejects(service.perform('delete',file,dir),/操作无效/);
   assert.equal(calls.length,4);
 });
@@ -88,15 +88,21 @@ function fileFixture(){
   return {dir,calls,service,add};
 }
 
-test('missing relative links find Unicode files and encoded anchored suffixes in workspace subfolders',async()=>{
+test('a search by name always asks first, even for one Unicode or encoded match',async()=>{
   const f=fileFixture(),html=f.add('地下城自走棋/莉芙攻击预览-离线-v07.html');
   const note=f.add('地下城自走棋/notes/报告 draft.md');f.add('unrelated/报告 draft.md');
-  assert.equal((await f.service.resolve('莉芙攻击预览-离线-v07.html',f.dir)).path,html);
-  assert.equal((await f.service.resolve('notes/%E6%8A%A5%E5%91%8A%20draft.md#L12-L15',f.dir)).path,note);
-  await f.service.perform('open','莉芙攻击预览-离线-v07.html',f.dir);assert.deepEqual(f.calls,[{action:'open',path:html}]);
-  const script=f.add('地下城自走棋/打开预览.cmd');await f.service.perform('open','打开预览.cmd',f.dir);
+  const only=async(action,reference)=>{
+    const result=await f.service.perform(action,reference,f.dir);
+    assert.equal(result.ambiguous,true);assert.equal(result.source,'search');assert.equal(result.candidates.length,1);
+    assert.equal(f.calls.length,0);return result.candidates[0].path;
+  };
+  assert.equal(await only('open','莉芙攻击预览-离线-v07.html'),html);
+  assert.equal(await only('reveal','notes/%E6%8A%A5%E5%91%8A%20draft.md#L12-L15'),note);
+  const script=f.add('地下城自走棋/打开预览.cmd');
+  assert.equal(await only('run','打开预览.cmd'),script);
+  await f.service.perform('open',encodeURIComponent(script),f.dir);
   assert.deepEqual(f.calls.at(-1),{action:'open-with',path:script});
-  await f.service.perform('run','打开预览.cmd',f.dir);
+  await f.service.perform('run',encodeURIComponent(script),f.dir);
   assert.deepEqual(f.calls.at(-1),{action:'run',path:script});
 });
 
@@ -123,7 +129,7 @@ test('exact paths win and duplicate fallback results never launch an arbitrary f
   assert.deepEqual(result.candidates.map(file=>file.path),[one,two]);assert.equal(f.calls.length,0);
   await f.service.perform('reveal',two,f.dir);assert.deepEqual(f.calls,[{action:'reveal',path:two}]);
   const direct=f.add('report.md');assert.equal((await f.service.resolve('report.md',f.dir)).path,direct);
-  await assert.rejects(()=>f.service.resolve('missing/report.md',f.dir),/文件不存在/);
+  await assert.rejects(()=>f.service.resolve('missing/report.md',f.dir),/没找到这个文件/);
 });
 
 test('missing explicit and parent paths do not become workspace basename guesses',async()=>{
@@ -147,8 +153,8 @@ test('fallback excludes directory links, outside targets and cycles',async()=>{
   writeFileSync(join(outside,'secret.md'),'outside workspace');
   symlinkSync(outside,join(f.dir,'external'),process.platform==='win32'?'junction':'dir');
   symlinkSync(f.dir,join(f.dir,'cycle'),process.platform==='win32'?'junction':'dir');
-  await assert.rejects(()=>f.service.resolve('secret.md',f.dir),/文件不存在/);
-  const inside=f.add('real/inside.md');assert.equal((await f.service.resolve('inside.md',f.dir)).path,inside);
+  await assert.rejects(()=>f.service.resolve('secret.md',f.dir),/没找到这个文件/);
+  const inside=f.add('real/inside.md');assert.deepEqual((await f.service.resolve('inside.md',f.dir)).candidates.map(file=>file.path),[inside]);
 });
 
 test('a partial search does not auto-open a single candidate or report a definite absence',async()=>{
@@ -156,7 +162,7 @@ test('a partial search does not auto-open a single candidate or report a definit
   const bounded=new FileActions({searchLimits:{maxEntries:3},launch:async()=>assert.fail('Partial search must ask for a choice')});
   const result=await bounded.perform('open','report.md',f.dir);
   assert.equal(result.ambiguous,true);assert.equal(result.searchIncomplete,true);assert.equal(result.candidates[0].path,found);
-  await assert.rejects(()=>bounded.resolve('absent.md',f.dir),error=>error.status===409&&/完整路径/.test(error.message));
+  await assert.rejects(()=>bounded.resolve('absent.md',f.dir),error=>error.status===404&&error.data.searchIncomplete&&error.data.folder===f.dir);
 });
 
 test('subfolder search and ambiguity stay bound to the selected chat through the file API',async t=>{
@@ -228,14 +234,16 @@ test('image reads and GET/HEAD identify bytes, return safe headers and revalidat
   const hub=createHub({dataDir:join(f.dir,'data'),port:0,registry:{list:async()=>[]},fileActions:f.service});
   t.after(async()=>{await hub.close();rmSync(f.dir,{recursive:true,force:true});});
   const root='http://127.0.0.1:'+await hub.listen(),chat=hub.store.newChat({workspace:f.dir});
-  const request=(reference,options={})=>fetch(root+'/api/files/image?'+new URLSearchParams({reference,chatId:chat.id,...options.query}),
+  const message=hub.store.message(chat.id,'assistant','codex','图片都在 `nested` 文件夹里。');
+  const request=(reference,options={})=>fetch(root+'/api/files/image?'+new URLSearchParams({reference,chatId:chat.id,
+    sourceChatId:chat.id,sourceMessageId:message.id,...options.query}),
     {method:options.method,headers:{'X-Hub-Token':hub.token,...options.headers}});
   for(const [ext,mime,bytes] of imageFormats){
     const name='结果%20#L12 (1).'+ext,file=f.add('nested/'+name),reference=encodeURIComponent(name)+'#L12';
     writeFileSync(file,bytes);
-    assert.deepEqual(await f.service.readImage(reference,f.dir),{
+    assert.deepEqual(await f.service.readImage(reference,f.dir,{origin:{content:message.content}}),{
       path:file,name,mime,bytes,etag:'"'+createHash('sha256').update(bytes).digest('base64url')+'"',
-      relativePath:join('nested',name),foundInSubfolder:true
+      foundInReply:true
     });
     const response=await request(reference);
     assert.equal(response.status,200);

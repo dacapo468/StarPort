@@ -17,10 +17,10 @@ export async function until(check, message, timeout = 15000) {
   assert.fail(message);
 }
 
-export async function startEdge(profile, { syntheticMic = false } = {}) {
+export async function startEdge(profile, { syntheticMic = false, sandbox = false, args = [] } = {}) {
   const child = spawn(edge, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--no-first-run',
     ...(syntheticMic ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : []),
-    '--disable-background-networking', '--disable-gpu', '--no-sandbox',
+    '--disable-background-networking', '--disable-gpu', ...(sandbox ? [] : ['--no-sandbox']), ...args,
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore','ignore','pipe'], windowsHide: true });
   let stderr = '';
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-1000); });
@@ -30,6 +30,9 @@ export async function startEdge(profile, { syntheticMic = false } = {}) {
     for (const socket of sockets) socket.close();
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exited;
+    // A Chromium utility may inherit stderr and outlive the test browser.
+    // Once the browser has exited there is nothing left to diagnose here.
+    child.stderr.destroy();
   };
   try {
     const port = await until(async () => {

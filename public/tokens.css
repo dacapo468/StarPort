@@ -4,10 +4,8 @@ html[data-theme=sea] {
   --custom-wallpaper-blur: 0px;
   --theme-swatch-sea: #091322 url('/assets/star-sea.webp') center 60% / cover no-repeat;
   --theme-swatch-port: #03050a url('/assets/spaceport.webp') 64% 52% / cover no-repeat;
-  --theme-swatch-light: linear-gradient(90deg, #f0efec 28%, #faf9f7 28% 75%, #f0efec 75%);
+  --theme-swatch-light: #faf9f7;
   --theme-swatch-deep-space: #0c0f13 url('/assets/deep-space.webp') 64% 42% / cover no-repeat;
-  --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E");
-  --shadow-theme-swatch: 0 1px 4px #0006;
   --settings-tab-surface: #1d3550;
   --settings-tab-ink: #e6f3ff;
   --segment-active-surface: #233d56;
@@ -18,9 +16,6 @@ html[data-theme=sea] {
   --runtime-border: #44728f;
   --mobile-warning: #ffd482;
   --mobile-success: #3aab77;
-  --settings-card-selected: var(--field);
-  --settings-card-edge: var(--accent);
-  --settings-card-shadow: inset 0 0 0 1px var(--accent);
   --settings-tab-shadow: none;
   --switch-thumb-active: var(--bg);
   --surface-restart-disabled: #753640;
@@ -108,6 +103,8 @@ html[data-theme=sea] {
   --chart-blue: #748ff7;
   --theme-color-scheme: dark;
   --theme-chevron: #91a8bc;
+  --ink-theme-progress-light: #24324a;
+  --surface-theme-progress-light: #eff5fd;
   --sea-wallpaper-base: #091322;
   --sea-wallpaper-overlay: linear-gradient(90deg, #07121e70, #07121e0a 80%), linear-gradient(180deg, #07101e18 25%, #07101e08 55%, #07101e75 100%);
   --port-wallpaper-base: #03050a;
@@ -129,9 +126,6 @@ html[data-theme=port] {
   --runtime-border: #357084;
   --mobile-warning: #ffc26b;
   --mobile-success: var(--signal);
-  --settings-card-selected: var(--hud), var(--field);
-  --settings-card-edge: #5fd8ff8c;
-  --settings-card-shadow: none;
   --settings-tab-shadow: inset 2px 0 var(--accent);
   --surface-base: #05080c;
   --surface-rail: #06090f;
@@ -463,6 +457,11 @@ html[data-theme=light] {
   --workbench-wallpaper-chat-opacity: 0;
 }
 
+/* A theme card always shows its own colors, whichever theme is active. */
+.theme-card[data-theme-choice=sea] { --theme-card-rail: #091220; --theme-card-ink: #e6eef8; --theme-card-accent: #a0d4f3; }
+.theme-card[data-theme-choice=port] { --theme-card-rail: #06090f; --theme-card-ink: #e3ecf2; --theme-card-accent: #5fd8ff; }
+.theme-card[data-theme-choice=deep-space] { --theme-card-rail: #0f1318; --theme-card-ink: #eeeee9; --theme-card-accent: #dfb87d; }
+.theme-card[data-theme-choice=light] { --theme-card-rail: #f0efec; --theme-card-ink: #252724; --theme-card-accent: #245f92; }
 
 /* PDF reader modes are explicit choices independent of the workbench theme. */
 :root {

@@ -246,6 +246,43 @@ async function verifySource(page) {
   await until(() => ui.js(`a.source.text() === "One line" && d.querySelector(${JSON.stringify(sourceTrack)}).hidden`), 'short file hides the track');
 }
 
+async function verifyZoomBox(page, { js, mouse }) {
+  const box = () => js('d.querySelector("#zoom-level").value');
+  const shown = () => js('Math.round(d.querySelector(".page").getBoundingClientRect().width / 301 * 72 / 96 * 100)');
+  const press = async (key, code, windowsVirtualKeyCode) => {
+    for (const type of ['rawKeyDown', 'keyUp']) await page.call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode });
+  };
+  const click = async selector => {
+    const spot = await js(`(() => { const r = d.querySelector("${selector}").getBoundingClientRect(), f = w.frameElement?.getBoundingClientRect();
+      return { x: r.left + r.width / 2 + (f?.left || 0), y: r.top + r.height / 2 + (f?.top || 0) }; })()`);
+    await mouse('mousePressed', spot.x, spot.y);
+    await mouse('mouseReleased', spot.x, spot.y);
+    await uiFrame(js);
+  };
+  // A click selects the number, so what is typed replaces it.
+  await click('#zoom-level');
+  for (const [typed, zoom] of [['127', 127], ['115%', 115], ['１３３', 133], ['9999', 500], ['3', 25]]) {
+    await page.call('Input.insertText', { text: typed });
+    assert.equal(await box(), typed);
+    await press('Enter', 'Enter', 13);
+    assert.deepEqual([await box(), await shown()], [zoom + '%', zoom], 'typed ' + typed);
+  }
+  for (const typed of ['abc', '']) {
+    await js('d.querySelector("#zoom-level").select()');
+    await page.call('Input.insertText', { text: typed || ' ' });
+    await press('Enter', 'Enter', 13);
+    assert.deepEqual([await box(), await shown()], ['25%', 25], 'text that is no number changes nothing');
+  }
+  await page.call('Input.insertText', { text: '80' });
+  await press('Escape', 'Escape', 27);
+  assert.deepEqual([await box(), await shown()], ['25%', 25], 'Escape drops the typed number');
+  await page.call('Input.insertText', { text: '140' });
+  await click('#zoom-in');
+  assert.deepEqual([await box(), await shown()], ['161%', 161], 'leaving the box applies the number');
+  await click('#zoom-fit');
+  assert.ok(Math.abs(await js('d.querySelector(".page").offsetWidth - d.querySelector("#pdf-container").clientWidth')) < 60, 'fits the width');
+}
+
 async function verifyPdf(page, origin, embedded) {
   if (embedded) await page.call('Page.navigate', { url: origin + '/frame' });
   const scope = embedded ? 'document.querySelector("iframe")?.contentWindow' : 'window';
@@ -281,10 +318,11 @@ async function verifyPdf(page, origin, embedded) {
   let g = await ui.box(pdfTrack);
   await ui.mouse('mouseWheel', g.x, g.top + 20 + g.frameY, { deltaX: 0, deltaY: 90 });
   await until(async () => (await ui.box(pdfTrack)).scrollTop > 0, 'wheel scrolling over the track');
-  const scale = () => ui.js('parseInt(d.querySelector("#zoom-fit").textContent, 10)');
+  const scale = () => ui.js('parseInt(d.querySelector("#zoom-level").value, 10)');
   const before = await scale();
   await ui.mouse('mouseWheel', g.x, g.top + 20 + g.frameY, { deltaX: 0, deltaY: -90, modifiers: 2 });
   assert.ok(await scale() > before, 'Ctrl+wheel over the track still zooms the PDF');
+  await verifyZoomBox(page, ui);
   for (let n = 0; n < 25; n++) {
     const { scrollWidth, width } = await ui.box(pdfTrack);
     if (scrollWidth - width >= 150) break;

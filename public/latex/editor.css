@@ -358,8 +358,11 @@ span.vis-picture { display: inline-block; max-width: 100%; vertical-align: middl
   background: var(--field); color: var(--ink); font-size: 12px; cursor: pointer;
 }
 #pdf-theme:hover { background: var(--hover); }
-.zoom-label { min-width: 48px; height: 26px; padding: 0 6px; border-radius: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.zoom-label:hover { background: var(--hover); color: var(--ink); }
+.zoom-level {
+  width: 52px; height: 26px; padding: 0 4px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--field); color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center;
+}
+.zoom-level:hover { background: var(--hover); }
 .pdf-pane[data-pdf-theme=light] {
   color-scheme: light;
   --panel: var(--pdf-light-toolbar);
@@ -377,6 +380,9 @@ span.vis-picture { display: inline-block; max-width: 100%; vertical-align: middl
 .pdf-container:focus-visible { outline-offset: -2px; }
 .pdfViewer { --page-margin: 12px auto; --page-border: 0 solid transparent; padding: 2px 0 30px; }
 .pdfViewer .page { box-shadow: 0 2px 14px var(--shadow-pdf-page); }
+/* pdf.js trims a page to whole pixels its canvas can match; pdf-view.js fits the canvas instead, so
+   keep the true size and with it the text layer in place. */
+.pdfViewer .page { --scale-round-x: .01px !important; --scale-round-y: .01px !important; }
 [data-pdf-theme=dark] .pdfViewer .page { --page-bg-color: var(--pdf-dark-canvas); }
 /* Recolor the painted page while keeping text selection and SyncTeX overlays separate. */
 [data-pdf-theme=dark] .pdfViewer .canvasWrapper canvas { filter: invert(.9) hue-rotate(180deg); }

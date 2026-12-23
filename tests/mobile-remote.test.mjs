@@ -64,17 +64,6 @@ test('a phone controls only its selected computer and existing authorised conver
   assert.equal((await call(second, 'second-message', 'send', { chatId: second.chat.id, text: 'ASK_FIXTURE_FOR_APPROVAL' })).status, 'done');
   const waiting = (await call(second, 'read2', 'read', { chatId: second.chat.id })).data;
   assert.equal(waiting.run.approvals[0].id, 'mobile-approval');
-  const run=second.runner.active.get(second.chat.id);
-  const originalAnswer=run.control.answer;
-  let answering=0;
-  run.control.answer=(...args)=>{answering++;return originalAnswer(...args);};
-  run.turnMcp={close(){}};
-  const hiddenApproval=await call(second,'hidden-approval','read',{chatId:second.chat.id});
-  assert.deepEqual(hiddenApproval.data.run.approvals,[]);
-  assert.equal((await call(second,'restricted','answer',{chatId:second.chat.id,runId:run.id,requestId:'mobile-approval',decision:'accept'})).status,'failed');
-  assert.equal((await submit(second,{id:'forbidden-guidance',op:'guidance',chatId:second.chat.id,runId:run.id,text:'deny'})).status,400);
-  assert.equal(answering,0);
-  delete run.turnMcp;
   assert.equal((await call(second, 'stale', 'answer', { chatId: second.chat.id, runId: 'earlier-run', requestId: 'mobile-approval', decision: 'accept' })).status, 'failed');
   assert.equal((await call(second, 'approval', 'answer', { chatId: second.chat.id, runId: waiting.run.id, requestId: 'mobile-approval', decision: 'accept' })).status, 'done');
   const finished = await call(second, 'read3', 'read', { chatId: second.chat.id });

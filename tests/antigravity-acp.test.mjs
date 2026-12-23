@@ -19,7 +19,6 @@ async function run(t,scenario,extra={},onEvent=()=>{}){
     runtime:{command:process.execPath,prefixArgs:[fixture],env:{STARPORT_AGY_ACP_SCENARIO:scenario}},
     options:{mode:'auto',permissionMode:'configured'},prompt:'hello',signal:new AbortController().signal,
     contextMcp:scenario==='continue'?null:{http},...extra,
-    ...(extra.turnMcp?{turnMcp:{...extra.turnMcp,profileDir:cwd}}:{}),
     emit(event){events.push(event);onEvent(event,control);},setControl(value){control=value;}});
   return events;
 }
@@ -67,47 +66,10 @@ test('Antigravity ACP configures legacy model tiers separately and preserves an 
     ['gemini-4-neon-high','xhigh','gemini-4-neon','xhigh'],
     ['gemini-4-neon-high-edition-high',undefined,'gemini-4-neon-high-edition-high','low'],
   ]){
-    const events=await run(t,'model-tiers',{authorizedModel:expectedModel,options:{model,effort,mode:'default'}});
+    const events=await run(t,'model-tiers',{options:{model,effort,mode:'default'}});
     assert.equal(events.find(event=>event.type==='session').model,expectedModel);
     assert.equal(events.at(-1).text,expectedModel+' / '+expectedEffort);
   }
-  await assert.rejects(run(t,'model-tiers',{authorizedModel:'gemini-4-neon',options:{model:'gemini-4-carbon',mode:'default'}}),
-    error=>error.code==='computer_authorization_changed'&&error.beforeLaunch);
-});
-
-for(const step of ['model','thought_level','mode','discovery','drift'])test(`Antigravity rejects unverified native models during ${step}`,{timeout:10000},async t=>{
-  const events=[],closures=[];
-  const closed=Promise.withResolvers();
-  let discoveryChecks=0;
-  await assert.rejects(run(t,'computer-model-'+step,{
-    authorizedModel:'gemini-4-neon',
-    options:{model:'gemini-4-neon',effort:'xhigh',mode:'accept-edits',permissionMode:'configured'},
-    turnMcp:{name:'starport_fixture_computer',
-      http:{name:'starport_fixture_computer',type:'http',url:'http://127.0.0.1:7/mcp',headers:[]},
-      async confirmAcpMount(){discoveryChecks++;if(step==='discovery')await closed.promise;return true;},
-      computer:true,
-      close(reason){closures.push(reason);closed.resolve();}
-    },
-  },event=>events.push(event)),error=>error.code==='computer_authorization_changed'&&
-    /实际模型/.test(error.message)&&error.beforeLaunch===(step!=='drift'));
-  assert.deepEqual(closures,['revoke']);
-  assert.equal(discoveryChecks,['discovery','drift'].includes(step)?1:0);
-  assert.equal(events.some(event=>event.type==='session'),step==='drift');
-  assert.ok(!events.some(event=>event.type==='approval'||event.type==='final-answer'));
-});
-
-test('Antigravity mounts computer tools when allow all tools is on and the native mode matches',{timeout:10000},async t=>{
-  const closures=[];
-  const events=await run(t,'computer-allow-all',{
-    authorizedModel:'gemini-4-neon',
-    options:{model:'gemini-4-neon',effort:'xhigh',mode:'accept-edits',permissionMode:'allow-all'},
-    turnMcp:{name:'starport_fixture_computer',
-      http:{name:'starport_fixture_computer',type:'http',url:'http://127.0.0.1:7/mcp',headers:[]},
-      async confirmAcpMount(){return true;},confirmIdentity(){},computer:true,
-      close(reason){closures.push(reason);}},
-  });
-  assert.equal(events.at(-1).type,'final-answer');
-  assert.ok(!closures.includes('revoke'));
 });
 
 test('Antigravity ACP acknowledges a queued prompt that completes without updates',async t=>{

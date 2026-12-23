@@ -615,6 +615,7 @@
         !ready && tr('先选齐必选席位再运行。'),
         ...(id === 'builtin_all_hands' && !template.customized ? [
           assigned('scout') ? tr('侦察已选 · 按需查资料') : tr('侦察留空'),
+          assigned('designer') ? tr('创作已选 · 先出方案与样板，交付前验效果') : tr('创作留空'),
           assigned('inspector') ? tr('副脑已选 · 事前审方案，事后找漏洞') : tr('副脑留空')
         ] : [])
       ].filter(Boolean)
@@ -650,7 +651,7 @@
           tr('编排席位按连线委派，指挥汇总交付。'),
         policy.isolated ? tr('当前每次委派开独立工位，关闭后普通席位可共享上下文。') :
           tr('默认共享上下文，返工续聊。开启隔离后，每次委派开新工位。'),
-        id === 'builtin_all_hands' && !template.customized && tr('可选侦察按需调研。可选副脑事前审方案、事后查漏洞。')
+        id === 'builtin_all_hands' && !template.customized && tr('可选侦察按需调研。可选创作席出设计与样板。可选副脑事前审方案、事后查漏洞。')
       ].filter(Boolean);
     }
     return el('div', { class: 'collab-library-flow' }, [el('strong', { text: lines[0] }), ...lines.slice(1).map(note)]);
@@ -790,6 +791,7 @@
               globalThis.StarportAgentsRoom.showCollab(template.id);
             }),
             button(tr('编辑'), edit),
+            button(tr('复制'), () => openCollabEditor(template, { copy: true, onDone: redraw, back: redraw })),
             button(tr('导出'), download(template.id)),
             template.customized ? button(tr('恢复默认'), () => restoreTemplate(template, redraw, redraw)) : null,
             !template.builtin ? button(tr('删除'), remove, { danger: true, disabled: attached.some(mount => mount.runningId) }) : null
@@ -1087,8 +1089,9 @@
     }
   }
 
-  function openCollabEditor(template, { onDone = closeDialog, back = closeDialog } = {}) {
-    const definition = template ? JSON.parse(JSON.stringify(Object.fromEntries(templateFields.map(key => [key, template[key]])))) : {
+  function openCollabEditor(source, { copy = false, onDone = closeDialog, back = closeDialog } = {}) {
+    const template = copy ? null : source;
+    const definition = source ? JSON.parse(JSON.stringify(Object.fromEntries(templateFields.map(key => [key, source[key]])))) : {
       name: '', nameEn: '', description: '', descriptionEn: '', version: '1.0.0', author: '', license: 'MIT',
       engine: 'orchestrate',
       roles: [
@@ -1099,6 +1102,10 @@
       policy: Object.fromEntries(Object.entries(limits).map(([key, [, , fallback]]) => [key, fallback])),
       result: { synthesizer: '', includeDissents: false, requireVerdict: false }
     };
+    if (copy) {
+      definition.name = tr('{name}（副本）', { name: source.name }).slice(0, 80);
+      if (definition.nameEn) definition.nameEn = `${definition.nameEn} (copy)`.slice(0, 80);
+    }
     const roles = el('div', { class: 'collab-edit-roles' });
     const links = el('div', { class: 'collab-edit-links' });
     const policySection = el('section', { class: 'collab-form-section' });
@@ -1274,7 +1281,7 @@
     ]);
     const redraw = () => showDialog({
       size: 'wide sp-dialog collab-editor-dialog', showSubmitError: true,
-      title: template ? tr('编辑协作模板') : tr('新建协作模板'),
+      title: template ? tr('编辑协作模板') : copy ? tr('复制协作模板') : tr('新建协作模板'),
       body: [
         el('section', { class: 'collab-editor-basics' }, [
           el('div', { class: 'room-field-grid' }, [

@@ -13,11 +13,12 @@ import { PackageStorage } from '../src/workshop/storage.mjs';
 import { sha256 } from '../src/workshop/archive.mjs';
 import { engine } from '../src/themes/engine.mjs';
 import { catalogEngine, assertCatalogEngine } from '../src/workshop/catalog-version.mjs';
-import { optionalIds } from '../src/workshop/format.mjs';
+import { optionalIds, retiredIds } from '../src/workshop/format.mjs';
 import { Workshop } from '../src/workshop/manager.mjs';
 import { mirrorName } from '../src/workshop/sources.mjs';
 import { publisher } from './fixtures/workshop.mjs';
 
+const bundledIds = [...optionalIds].filter(id => !retiredIds.has(id));
 async function fixture(t, { legacy = false, version = '0.4.0', beforeCleanup } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starport-offline-workshop-'));
   t.after(async () => {
@@ -107,7 +108,7 @@ test('the 0.5.0 packager stages offline assets from its signed v2 directory whil
   assert(legacy.items.every(item => item.type === 'plugin' && item.engine === '^0.4.0'));
   assert(next.items.some(item => item.type === 'theme'));
   assert.deepEqual((await readdir(join(root, 'first-view'))).filter(name => name.endsWith('.zip')).sort(),
-    [...optionalIds].map(id => id + '.zip').sort());
+    bundledIds.map(id => id + '.zip').sort());
   const app = await open();
   assert.equal(app.get('test-aurora').compatible, true);
   assert.equal(app.get('voice-input').offlineInstall, true);
@@ -124,7 +125,7 @@ test('standalone release includes native-size portraits, complete scene groups a
   assert.equal(Object.hasOwn(release, 'portraitDisplay'), false);
   const bundled = await readdir(join(root, 'first-view'));
   assert.equal(bundled.filter(name => /^portrait-.*\.png$/.test(name)).length, 10);
-  assert.deepEqual(bundled.filter(name => name.endsWith('.zip')).sort(), [...optionalIds].map(id => id + '.zip').sort());
+  assert.deepEqual(bundled.filter(name => name.endsWith('.zip')).sort(), bundledIds.map(id => id + '.zip').sort());
   assert.equal(bundled.some(name => /^portrait-.*\.webp$/.test(name)), false);
   assert.deepEqual(await readFile(app.asset('/world/companion-portraits/gallery/deepseek-winter.png')), png);
   assert.deepEqual(await app.previewBytes('portrait-deepseek-winter'), small);
@@ -135,7 +136,7 @@ test('standalone release includes native-size portraits, complete scene groups a
   assert(app.asset('/world/assets/room.webp') && app.asset('/world/assets/floor.webp'));
   assert.deepEqual(actions, []);
   assert.deepEqual(app.installed(), []);
-  for (const id of optionalIds) assert.equal(app.get(id).offlineInstall, true);
+  for (const id of bundledIds) assert.equal(app.get(id).offlineInstall, true);
   const id = 'citation-check';
   await app.install(id);
   await app.remove(id);
@@ -186,7 +187,7 @@ test('0.4 to 0.5 restores signed official plugins offline without undoing switch
   const plugin = (id, version, engine) => p.release({ id, version, engine, source: 'official' },
     new Map([['main.mjs', Buffer.from('export const name='+JSON.stringify(id)+
       ';export const meta={optional:true};export function apply(){}')]]));
-  const ids = ['latex', 'computer-use', 'citation-check', 'focus-timer', 'edge-bridge'];
+  const ids = ['latex', 'voice-input', 'citation-check', 'focus-timer', 'edge-bridge'];
   const old = new Map(ids.map(id => [id, plugin(id, '0.4.0', engineOld)]));
   const next = new Map(ids.map(id => [id, plugin(id, '0.5.0', engineNew)]));
   const portrait = catalog.items.find(item => item.id === 'portrait-deepseek');
@@ -213,17 +214,17 @@ test('0.4 to 0.5 restores signed official plugins offline without undoing switch
   const commit = storage.commit.bind(storage);
   let blocked = true;
   storage.commit = async (id, pointer) => {
-    if (blocked && id === 'computer-use') throw Error('injected upgrade pointer failure');
+    if (blocked && id === 'voice-input') throw Error('injected upgrade pointer failure');
     return commit(id, pointer);
   };
   try {
     await workshop.start({ plugins });
-    assert.equal((await storage.readPointer('computer-use')).item.version, '0.4.0');
-    assert.equal(plugins.packages.has('computer-use'), false);
-    assert.equal(workshop.get('computer-use').repair, true);
+    assert.equal((await storage.readPointer('voice-input')).item.version, '0.4.0');
+    assert.equal(plugins.packages.has('voice-input'), false);
+    assert.equal(workshop.get('voice-input').repair, true);
   } finally { blocked = false; }
   await workshop.restore();
-  for (const id of ['latex', 'computer-use']) {
+  for (const id of ['latex', 'voice-input']) {
     assert.equal((await storage.readPointer(id)).item.version, '0.5.0');
     assert.equal(workshop.get(id).repair, false);
     assert.ok(plugins.packages.get(id)?.fiber, id + ' activates following the upgrade');

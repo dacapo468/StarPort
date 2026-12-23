@@ -198,14 +198,15 @@ const presets={
   },
   builtin_all_hands:{
     name:'军师点头再动手',nameEn:'Scout, aim, fire!',engine:'orchestrate',
-    description:'总指挥统筹拆解，按需并行委派调研、执行与副脑（方案审计与漏洞排查）协同作战（跨厂商多角色编排）。',
-    descriptionEn:'A lead breaks down the request and delegates research, execution, and a second brain for plan auditing and flaw checking as needed.',
+    description:'总指挥统筹拆解，按需并行委派调研、创作与设计、执行与副脑（方案审计与漏洞排查）协同作战（跨厂商多角色编排）。',
+    descriptionEn:'A lead breaks down the request and delegates research, creative and design work, execution, and a second brain for plan auditing and flaw checking as needed.',
     roles:[
-      role('commander','总指挥','Commander','lead','拆解任务和依赖，并行派发互不阻塞的任务。已安排「副脑 · 方案审计与漏洞排查」伙伴时：复杂任务或高风险改动在派发执行前先请副脑审计方案、吸收合理意见；在关键节点、疑难排查或交付前再续用同一副脑深挖漏洞、边界风险、回归问题与逻辑盲区，确认高风险问题闭环后再汇总交付。'),
+      role('commander','总指挥','Commander','lead','拆解任务和依赖，并行派发互不阻塞的任务。已安排「副脑 · 方案审计与漏洞排查」伙伴时：复杂任务或高风险改动在派发执行前先请副脑审计方案、吸收合理意见；在关键节点、疑难排查或交付前再续用同一副脑深挖漏洞、边界风险、回归问题与逻辑盲区，确认高风险问题闭环后再汇总交付。已安排「创作与设计」伙伴时：涉及视觉、交互、叙事或玩法体验的任务，先请创作席出方案或样板，再交核心执行实现；交付前请创作席对照设计意图检查实际效果。创作席与核心执行共用工作区，派活时划清各自写入的目录，同一文件串行交接。'),
       role('scout','侦察与调研','Scout & Research','worker','查明所需事实、来源与限制，把可核实结论交给总指挥。',{required:false}),
+      role('designer','创作与设计','Create & Design','worker','按总指挥的任务完成创作与设计，范围包括视觉美术、界面与交互、动画与声音、剧情叙事、世界观与角色、文案、关卡与玩法等。产出可直接使用的素材、文稿、样板或可运行原型，写清设计意图、可调参数和验收标准，交给核心执行落地。实现完成后对照设计意图检查还原度、体验与整体质量，列出具体偏差和修改意见。不改动核心执行负责的工程代码。',{required:false,accessHint:'workspace'}),
       role('builder','核心执行','Builder','worker','落实任务，验证结果并报告交付物与遗留问题。',{accessHint:'workspace'}),
       role('inspector','副脑 · 方案审计与漏洞排查','Second Brain · Audit & Flaw Check','worker','作为总指挥的批判性副脑，贯通事前方案审计与事后漏洞排查。执行前对照用户目标与约束审查拟定方案，指出逻辑漏洞、隐含假设、边界风险与遗漏依赖并给出改进建议；执行中与交付前深挖实现、推导与交付物中的隐蔽漏洞、逻辑断层、边界失效、回归风险及与用户约束的偏离，遇疑难卡点时协助定位根因。按严重度给出可复现证据或反例与针对性修补建议，复查时确认既有问题与事前风险点均已真正闭合且未引入新坑。',{required:false})
-    ],links:links('commander',['scout','builder','inspector'],'delegate'),policy:{maxCalls:12},result:{synthesizer:'commander',includeDissents:true}
+    ],links:links('commander',['scout','designer','builder','inspector'],'delegate'),policy:{maxCalls:16},result:{synthesizer:'commander',includeDissents:true}
   },
   builtin_swarm:{
     name:'伙伴们！出动！',nameEn:"All hands! Let's roll!",engine:'swarm',

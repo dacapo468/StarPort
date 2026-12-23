@@ -93,6 +93,37 @@ public static partial class StarportWindows {
     }
     public static string Capture(Identity window,bool restored,bool stable=false){
       Check(!window.minimized&&(long)window.w*window.h<=10000000,"snapshot_failed");
+      string result=PrintClient(window,restored,stable);
+#if WINDOW_FRAMES
+      // Only a successfully completed but blank PrintWindow pass qualifies.
+      // Keep all existing identity, permission, stability and controller failures.
+      if(result==null){
+        result=GraphicsClient(window,restored);
+        if(stable&&result!=null){
+          Thread.Sleep(32);
+          Check(String.Equals(result,GraphicsClient(window,restored),StringComparison.Ordinal),"snapshot_failed");
+        }
+      }
+#endif
+      Check(result!=null,"snapshot_failed");
+      return result;
+    }
+#if WINDOW_FRAMES
+    static string GraphicsClient(Identity original,bool restored){
+      var window=Verify(original,true);
+      var handle=new IntPtr(window.hwnd);
+      if(window.minimized||window.extendedStyle!=original.extendedStyle||
+        (!restored&&(window.extendedStyle&Layered)!=0))return null;
+      if(restored&&GetForegroundWindow()==handle)return null;
+      string frame;
+      try{frame=WindowPixels.Capture.Read(handle,window.x,window.y,window.w,window.h);}
+      catch(Exception){frame=null;}
+      var current=Verify(original,true);
+      Check(current.extendedStyle==window.extendedStyle&&(!restored||GetForegroundWindow()!=handle),"window_changed");
+      return frame;
+    }
+#endif
+    static string PrintClient(Identity window,bool restored,bool stable){
       var c=Open(new IntPtr(window.hwnd),true);
       try{
         if(restored){
@@ -110,6 +141,7 @@ public static partial class StarportWindows {
         byte[] best=null;
         int bestCount=0;
         string previous=null;
+        bool received=false;
         using(var hash=System.Security.Cryptography.SHA256.Create()){
           for(int i=0;i<5&&(i==0||timer.ElapsedMilliseconds<750);i++){
             if(i>0){
@@ -118,6 +150,7 @@ public static partial class StarportWindows {
             }
             var frame=Frame(c,window);
             if(frame==null){previous=null;continue;}
+            received=true;
             string key=Convert.ToBase64String(hash.ComputeHash(frame));
             if(stable){
               if(previous==key)return Convert.ToBase64String(frame);
@@ -130,6 +163,7 @@ public static partial class StarportWindows {
             if(count==3)break;
           }
         }
+        if(!received)return null;
         Check(best!=null,"snapshot_failed");
         return Convert.ToBase64String(best);
       }finally{MaaControllerDestroy(c);}

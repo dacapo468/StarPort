@@ -51,7 +51,7 @@ test('Windows Edge opens the 23 audit Markdown file and folder links', {
     for (const [target, path] of cases) {
       const source = JSON.stringify('[audit file](' + target + ')');
       const count = opened.length;
-      const status = await browser.evaluate(`(async () => {
+      const { status, dialogs } = await browser.evaluate(`(async () => {
         const block = markdown(${source});
         const link = block.querySelector('a.local-file-link');
         if (!link) return 'unbound';
@@ -62,12 +62,21 @@ test('Windows Edge opens the 23 audit Markdown file and folder links', {
           if (String(args[0]).startsWith('/api/files/open')) status = reply.status;
           return reply;
         };
+        // A name found only by searching is confirmed; a missing file offers a folder to look in.
+        const dialogs = [];
+        const watch = setInterval(() => {
+          const dialog = document.querySelector('.file-choice-dialog[open]');
+          if (!dialog) return;
+          dialogs.push(dialog.querySelector('.file-choice-item')?.textContent || (dialog.querySelector('h2').textContent === t('没找到这个文件') && 'missing'));
+          (dialog.querySelector('.file-choice-item') || dialog.querySelector('.dialog-footer button')).click();
+        }, 20);
         try { await link.onclick(new MouseEvent('click')); }
-        finally { window.fetch = request; }
-        return status;
+        finally { window.fetch = request; clearInterval(watch); }
+        return { status, dialogs };
       })()`);
       assert.equal(status, path ? 200 : 404, target);
       assert.equal(opened.length, count + Number(!!path), target);
+      assert.deepEqual(dialogs, { 'agent-only.md': [join('other', 'agent-only.md')], 'missing.md': ['missing'] }[target] || [], target);
       if (path) assert.deepEqual(opened.at(-1), { action: [directory, other].includes(path) ? 'open-folder' : 'open', path });
     }
   } finally {

@@ -290,7 +290,7 @@ test('conversation memory restrictions preserve the user evidence requirement',{
 
   // A migrated restriction leaves reading and history available.
   let card=await dispatch('@助手 我以后都想要简洁的结论');
-  assert.deepEqual(seen.at(-1).names,['starport_memory_search','starport_memory_read','starport_history_search','starport_history_read']);
+  assert.deepEqual(seen.at(-1).names,['starport_memory_search','starport_memory_read','starport_history_search','starport_history_read','starport_guide']);
   assert.match(seen.at(-1).prompt,/关键词候选索引/);assert.equal(seen.at(-1).prompt.includes('星港候选记忆约定'),false);
   assert.match(card.details.workflowRun.steps[0].output,/1$/);
 
@@ -299,7 +299,7 @@ test('conversation memory restrictions preserve the user evidence requirement',{
   store.message(chat.id,'user','codex','自动跳过了提问','complete',{nativeQuestionReply:{skipped:true}});
   store.message(chat.id,'user','codex','生成的点名提示','complete',{dispatchStep:{}});
   card=await dispatch('@助手 再看一次');
-  assert.deepEqual(seen.at(-1).names,['starport_memory_search','starport_memory_read','starport_history_search','starport_history_read','starport_memory_propose']);
+  assert.deepEqual(seen.at(-1).names,['starport_memory_search','starport_memory_read','starport_history_search','starport_history_read','starport_memory_propose','starport_guide']);
   assert.match(card.details.workflowRun.steps[0].output,/candidate,rejected,rejected,rejected,1/);
   const candidate=store.memory.list({view:'candidate'}).items[0];
   assert.equal(candidate.source_chat,chat.id,'the candidate points at the real conversation, not the hidden desk');
@@ -308,7 +308,7 @@ test('conversation memory restrictions preserve the user evidence requirement',{
   // Both off: no memory tools, no recall, no proposal protocol.
   store.db.prepare('INSERT INTO chat_companion_memory VALUES(?,?,0,0)').run(chat.id,'cx');
   await dispatch('@助手 第三次');
-  assert.deepEqual(seen.at(-1).names,['starport_history_search','starport_history_read']);assert.equal(seen.at(-1).prompt.includes('关键词候选索引'),false);
+  assert.deepEqual(seen.at(-1).names,['starport_history_search','starport_history_read','starport_guide']);assert.equal(seen.at(-1).prompt.includes('关键词候选索引'),false);
 
 });
 

@@ -473,6 +473,10 @@
     ]);
   }
 
+  // Links in a companion's reply are looked up from the message that companion wrote.
+  const fileSource = (msg, step) => step.deskChatId && step.deskMessageId ? step.deskChatId + ':' + step.deskMessageId
+    : step.mainMessageId ? msg.chat_id + ':' + step.mainMessageId : null;
+
   function renderStep(msg, step, boardEntry = null, level = null) {
     const run = msg.details.workflowRun;
     const isSwarm = swarmed(run);
@@ -569,6 +573,7 @@
     const node = el('section', {
       class: `wf-step ${step.status}${step.verdict ? ' verdict-' + step.verdict : ''}${isCall && !isSwarm ? ' wf-delegation' : ''}${swarmPost ? ' wf-swarm-post' : ''}${isConclusion ? ' wf-conclusion' : ''}${mention ? ' wf-mention-reply' : ''}`,
       'data-legacy-message-id': step.legacyMessageId || step.legacyCall?.id,
+      ...(fileSource(msg, step) ? { 'data-file-source': fileSource(msg, step) } : {}),
       ...(isCall ? { 'data-call-id': step.callId } : {}),
       ...(isSwarm && step.instanceId ? { 'data-instance-id': step.instanceId } : {})
     });
@@ -713,7 +718,8 @@
         mentionClock(step.started, step.ended, step.status === 'running' && !queued(step)),
         el('span', { class: 'wf-step-status ' + step.status, text: tr(stepLabel(step)) })
       ]);
-      const details = el('details', { class: 'wf-direct-call', 'data-call-message-id': call.id, 'data-call-id': run.id }, [summary]);
+      const details = el('details', { class: 'wf-direct-call', 'data-call-message-id': call.id, 'data-call-id': run.id,
+        ...(fileSource(call, step) ? { 'data-file-source': fileSource(call, step) } : {}) }, [summary]);
       const native = Workflows.stepNativeTree?.(step, key);
       const close = () => { details.open = false; expanded.set(key, false); };
       summary.onclick = event => {

@@ -4,12 +4,12 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {mkdir} from 'node:fs/promises';
 import {join,isAbsolute,resolve} from 'node:path';
-import {Client} from '../BackgroundAgent/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
-import {InMemoryTransport} from '../BackgroundAgent/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js';
-import {createServer} from '../BackgroundAgent/apps/background-agent/server.mjs';
-import {createOperator} from '../BackgroundAgent/apps/background-agent/operator.mjs';
-import {driverFiles,allowedWindows,directPath,powershell} from '../BackgroundAgent/src/computer-use/maa-runtime.mjs';
-import {windowsDriver} from '../BackgroundAgent/src/computer-use/maa-driver.mjs';
+import {Client} from '../QuietUse/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import {InMemoryTransport} from '../QuietUse/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js';
+import {createServer} from '../QuietUse/apps/background-agent/server.mjs';
+import {createOperator} from '../QuietUse/apps/background-agent/operator.mjs';
+import {driverFiles,allowedWindows,directPath,powershell} from '../QuietUse/src/computer-use/maa-runtime.mjs';
+import {windowsDriver} from '../QuietUse/src/computer-use/maa-driver.mjs';
 
 function launch(receive,stop){
   const child=spawn(powershell,['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',
@@ -17,7 +17,7 @@ function launch(receive,stop){
     "Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions "+
     "-TypeDefinition ([IO.File]::ReadAllText([IO.Path]::Combine($pwd.Path,'panel.cs')));"+
     "[BackgroundOperatorPanel]::Run()"],
-    {cwd:resolve(import.meta.dirname,'../BackgroundAgent/apps/background-agent'),windowsHide:true,stdio:['pipe','pipe','ignore']});
+    {cwd:resolve(import.meta.dirname,'../QuietUse/apps/background-agent'),windowsHide:true,stdio:['pipe','pipe','ignore']});
   child.once('exit',stop);child.once('error',stop);child.stdin.on('error',stop);
   const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
   lines.once('close',stop);
@@ -60,7 +60,7 @@ export function oneGrant({stop,show,local,unlock}){
 export async function openSession(signal,stop,{controlsOnly=false}={}){
   allowedWindows();
   if(!isAbsolute(process.env.LOCALAPPDATA||''))throw Error('Local data unavailable');
-  const root=join(process.env.LOCALAPPDATA,'StarPort','BackgroundAgent');
+  const root=join(process.env.LOCALAPPDATA,'QuietUse');
   await mkdir(root,{recursive:true});
   await directPath(root,true);
   const files=driverFiles(root,{custom:null});

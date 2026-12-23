@@ -6,11 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { computerPackageVersion, packageBytes } from '../scripts/workshop/pack.mjs';
-import { openPackage } from '../src/workshop/format.mjs';
+import { packageBytes } from '../scripts/workshop/pack.mjs';
+import { openPackage, retiredIds } from '../src/workshop/format.mjs';
 import { Workshop } from '../src/workshop/manager.mjs';
 import { publisher } from './fixtures/workshop.mjs';
-import { TurnMcp } from '../src/turn-mcp.mjs';
 import { PluginHost } from '../src/plugins.mjs';
 import { isOptionalFile, officialPlugins } from '../scripts/workshop/official-plugins.mjs';
 
@@ -103,49 +102,10 @@ test('community package update rolls back partial registrations, preserves toggl
   assert.deepEqual(await restarted.handle('GET', '/api/user-plugins/test-addon/value'), { data: 1 });
 });
 
-test('beforeDisable blocks failed removals and updates, then disposes when cleanup succeeds', async t => {
+test('a fresh install enables an optional plugin, but migration and user overrides remain authoritative', async t => {
   const f = await prepare(t);
-  let allow = false, disposals = 0;
-  const host = f.host({ turnMcp: {}, services: { allowStop: () => allow, disposed: () => disposals++ } });
-  const code = `
-    export const name = 'computer-use';
-    export const inject = ['turnMcp', 'routes', 'allowStop', 'disposed'];
-    export const meta = { optional: true, defaultEnabled: false };
-    export function apply(ctx) {
-      ctx.effect(() => ctx.routes.add('/test/stop', () => ({ data: true })));
-      ctx.effect(() => ctx.beforeDisable(() => { if (!ctx.allowStop()) throw Error('cleanup failed'); }));
-      ctx.effect(() => () => ctx.disposed());
-    }`;
-  const records = await Promise.all(['1.0.0', '1.1.0'].map(version => f.record({
-    id: 'computer-use', version, source: 'official', files: new Map([['main.mjs', code]]),
-  })));
-  await host.applyPackage(records[0]);
-  assert.deepEqual(await host.handle('GET', '/test/stop'), { data: true });
-  await assert.rejects(host.removePackage('computer-use'), /cleanup failed/);
-  await assert.rejects(host.applyPackage(records[1], records[0]), /cleanup failed/);
-  assert.equal(disposals, 0);
-  assert.deepEqual(await host.handle('GET', '/test/stop'), { data: true });
-  allow = true;
-  const save = f.store.setSetting;
-  f.store.setSetting = (key, value) => {
-    if (key === 'plugins.enabled' && value['computer-use'] === false) throw Error('settings write failed');
-    save(key, value);
-  };
-  await assert.rejects(host.setEnabled('computer-use', false), /settings write failed/);
-  assert.equal(disposals, 1);
-  assert.deepEqual(await host.handle('GET', '/test/stop'), { data: true });
-  f.store.setSetting = save;
-  await host.applyPackage(records[1], records[0]);
-  assert.equal(disposals, 2);
-  await host.removePackage('computer-use');
-  assert.equal(disposals, 3);
-  assert.equal(await host.handle('GET', '/test/stop'), null);
-});
-
-test('a fresh Computer Use install enables its UI, but migration and user overrides remain authoritative', async t => {
-  const f = await prepare(t);
-  const id = 'computer-use';
-  const module = `export const name = 'computer-use';
+  const id = 'edge-bridge';
+  const module = `export const name = 'edge-bridge';
     export const meta = { optional: true, defaultEnabled: false };
     export function apply() {}`;
   const record = await f.record({ id, source: 'official', files: new Map([['main.mjs', module]]) });
@@ -207,107 +167,76 @@ function minimalPdf() {
     'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n');
 }
 
-test('retired Computer Use packages remain removable and cannot load the old driver even if enabled', async t => {
-  const f = await prepare(t);
-  const host = f.host();
-  await host.queue;
-  f.store.setSetting('plugins.enabled', { 'computer-use': true });
-  const record = await f.record({ id: 'computer-use', source: 'official', files: new Map([
-    ['main.mjs', 'throw Error("must not load");'], ['src/computer-use/driver.mjs', 'throw Error("retired");'],
-  ]) });
-  await host.applyPackage({ ...record, migrating: true });
-  const retired = host.listCatalog().plugins.find(p => p.id === record.id);
-  assert.equal(retired.enabled, false);
-  assert.equal(retired.active, false);
-  assert.match(retired.error, /MaaFramework/);
-  await assert.rejects(host.setEnabled(record.id, true), /MaaFramework/);
-  await host.removePackage(record.id);
-});
-
-test('the Maa package replaces the old driver at a higher version and identical rebuilds keep it', async () => {
-  const { files, ...plugin } = officialPlugins(root).find(entry => entry.id === 'computer-use');
-  const definition = { ...plugin, version: '0.4.0', engine: '>=0.4.0 <0.5.0', source: 'official' };
-  const previous = { version: '0.4.0', sha256: '0'.repeat(64) };
-  const version = computerPackageVersion(definition, files, previous);
-  assert.equal(version, '0.4.1');
-  const pkg = packageBytes({ ...definition, version }, files);
-  const receipt = { ...definition, version, dependencies: {}, capabilities: [], bytes: pkg.bytes.length,
-    manifestSha256: pkg.manifestSha256, sha256: pkg.sha256 };
-  await openPackage(pkg.bytes, receipt);
-  assert.equal(computerPackageVersion(definition, files, receipt), version);
-  assert.equal(computerPackageVersion({ ...definition, version: '0.4.2' }, files, receipt), '0.4.2');
-});
-
-test('Workshop upgrades a retired signed computer package to Maa without legacy activation or a window grant', async t => {
-  const f = await prepare(t), p = publisher('^0.4.0');
-  const id = 'computer-use';
-  f.store.setSetting('plugins.enabled', { [id]: false });
-  const old = p.release({ id, version: '0.4.0', source: 'official' }, new Map([
-    ['main.mjs', Buffer.from('throw Error("old module must stay unloaded")')],
-    ['src/computer-use/driver.mjs', Buffer.from('throw Error("old driver must stay unloaded")')],
+test('a retired plugin is never listed as new, loaded or reinstalled, and uninstalls with its downloaded data', async t => {
+  const f = await prepare(t), p = publisher('^0.5.0');
+  const id = 'computer-use', reason = retiredIds.get(id);
+  const item = p.release({ id, version: '0.5.0', source: 'official' }, new Map([
+    ['main.mjs', Buffer.from('throw Error("a retired plugin must stay unloaded")')],
   ]));
-  const { files, ...meta } = officialPlugins(root).find(d => d.id === id);
-  const next = p.release({ ...meta, version: '0.4.1', source: 'official' }, files);
-  const fresh = p.catalog([next], 2);
-  const workshop = new Workshop({ root: f.dataDir, dataDir: f.dataDir, store: f.store, managed: true,
-    appVersion: '0.4.0', autoRefresh: false, initialCatalog: p.catalog([old]), publicKeys: p.keys, mirror: 'http://127.0.0.1:39020/',
-    fetcher: async url => {
-      assert.equal(url.hostname, '127.0.0.1');
-      return url.pathname === '/catalog.json' ? Response.json(fresh) : new Response(p.packets.get(url.pathname));
-    } });
-  t.after(() => workshop.close());
-  const host = f.host({ services: { workshop, computerTarget: () => ({}), computerSelectionKey: () => '',
-    computerApprovalDetail: () => null }, turnMcp: new TurnMcp() });
+  const other = p.release({ id: 'latex', version: '0.5.0', source: 'official' }, new Map([
+    ['main.mjs', Buffer.from("export const name='latex';export const meta={optional:true};export function apply(){}")],
+  ]));
+  f.store.setSetting('plugins.enabled', { [id]: true });
+  const make = () => {
+    const workshop = new Workshop({ root: f.dataDir, dataDir: f.dataDir, store: f.store, managed: true,
+      appVersion: '0.5.0', autoRefresh: false, initialCatalog: p.catalog([item, other]), publicKeys: p.keys,
+      fetcher: async () => { assert.fail('a retired plugin must not be downloaded'); } });
+    t.after(() => workshop.close());
+    return workshop;
+  };
+  const fresh = make();
+  assert.equal(fresh.catalog().items.some(row => row.id === id), false);
+  await assert.rejects(fresh.install(id));
+
+  const bytes = p.packets.values().next().value;
+  await fresh.storage.stage(item, await openPackage(bytes, item));
+  await fresh.storage.commit(id, { item });
+  const driver = join(f.dataDir, 'plugins', id, 'driver', 'runtime.bin');
+  await mkdir(dirname(driver), { recursive: true });
+  await writeFile(driver, 'fixture');
+
+  const workshop = make(), host = f.host({ services: { workshop } });
   await workshop.start({ plugins: host, data: { reconcile() {} } });
-  const state = () => host.handle('POST', '/api/computer-use', async () => ({action:'state'}), { source:'local' });
-  await workshop.install(id);
-  assert.equal(await state(), null);
-  assert.equal((await workshop.refresh()).items.find(i => i.id === id).updateAvailable, true);
-  await workshop.install(id);
-  assert.equal(workshop.get(id).installedVersion, next.version);
-  assert.equal(await state(), null);
-  await host.setEnabled(id, true);
-  const engine = (await state()).data;
-  assert.equal(engine.engine, 'MaaFramework');
-  assert.equal(engine.authorization, null);
-  assert.equal(engine.installed, false);
+  assert.equal(host.packages.has(id), false);
+  assert.equal(workshop.errors.get(id), reason);
+  const row = workshop.catalog().items.find(entry => entry.id === id);
+  assert.equal(row.installed, true);
+  assert.equal(row.retired, true);
+  assert.equal(row.repair, false);
+  assert.equal(row.updateAvailable, false);
+  assert.equal(row.error, reason);
+  await assert.rejects(workshop.install(id));
+
   await workshop.remove(id);
-  assert.equal(await state(), null);
+  assert.equal(workshop.catalog().items.some(entry => entry.id === id), false);
+  assert.equal(workshop.errors.has(id), false);
+  await assert.rejects(readFile(driver), { code: 'ENOENT' });
 });
 
-test('managed host loads all six official packages from the data directory, with independent citation assets', async t => {
+test('managed host loads all five official packages from the data directory, with independent citation assets', async t => {
   const f = await prepare(t);
   f.store.chat = id => id === 'fixture' ? { id, workspace: f.dataDir } : null;
-  const toolDisposers = new Set();
-  const add = value => {
-    toolDisposers.add(value);
-    return () => toolDisposers.delete(value);
-  };
   const host = f.host({ dir: undefined, services: {
     workshop: { managed: true, ready: new Promise(() => {}) },
     focusTimerOptions: { muteAlerts: true },
-    attachments: {}, ai: {}, computerTarget: () => ({}), computerSelectionKey: () => '', computerApprovalDetail: () => null,
-  }, turnMcp: { add, onSelectionChange: add } });
+    attachments: {}, ai: {},
+  } });
   await host.queue;
   assert.deepEqual(host.listCatalog().plugins.map(plugin => plugin.id), ['music']);
   const definitions = officialPlugins(root);
-  const maa = definitions.find(entry => entry.id === 'computer-use').files;
-  assert.equal(maa.has('src/computer-use/driver.mjs'), false);
-  assert.equal(maa.has('src/computer-use/windows.ps1'), false);
-  for (const name of ['maa-runtime.mjs', 'maa-driver.mjs', 'maa.ps1', 'maa-worker.cs', 'windows-native.cs', 'licenses/LGPL-3.0-only.txt'])
-    assert.ok(maa.has('src/computer-use/' + name), name);
-  assert.ok(![...maa.keys()].some(name => /\.(?:exe|dll|node|zip)$/i.test(name)));
-  assert.deepEqual(definitions.map(d => d.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
+  assert.deepEqual(definitions.map(d => d.id), ['citation-check', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
   assert.ok(definitions.find(d => d.id === 'voice-input').files.has('src/voice-input/worker.mjs'));
   assert.ok(definitions.every(d => [...d.files.keys()].every(isOptionalFile)));
-  for (const path of ['src/computer-use/capabilities.mjs', 'src/computer-use/antigravity-profile.mjs',
-    'src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs', 'public/vendor/katex.min.js', 'src/process.mjs']) {
+  // The desktop drivers ship with QuietUse, never inside the slim application or a plugin.
+  assert.equal(isOptionalFile('src/computer-use/maa-driver.mjs'), true);
+  assert.ok(definitions.every(d => ![...d.files.keys()].some(name => name.startsWith('src/computer-use/'))));
+  for (const path of ['src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs', 'public/vendor/katex.min.js', 'src/process.mjs']) {
     assert.equal(isOptionalFile(path), false, path);
   }
   const records = new Map();
   for (const definition of definitions) {
     let files = definition.files;
-    if (['voice-input', 'computer-use'].includes(definition.id)) {
+    if (definition.id === 'voice-input') {
       const meta = { ...definition, version: '0.5.0', engine: '>=0.4.0 <0.6.0', source: 'official' };
       const archive = packageBytes(meta, files);
       const receipt = { ...meta, dependencies: {}, capabilities: [], bytes: archive.bytes.length,
@@ -353,17 +282,9 @@ test('managed host loads all six official packages from the data directory, with
   } finally { globalThis.pdfjsWorker = previousWorker; }
   assert.equal(await host.handle('GET', '/api/latex/project'), null);
 
-  for (const id of ['computer-use', 'focus-timer', 'latex']) await host.applyPackage(records.get(id));
-  assert.deepEqual(host.listUi().plugins.map(p => p.id), ['citation-check', 'computer-use', 'focus-timer', 'latex', 'music']);
+  for (const id of ['focus-timer', 'latex']) await host.applyPackage(records.get(id));
+  assert.deepEqual(host.listUi().plugins.map(p => p.id), ['citation-check', 'focus-timer', 'latex', 'music']);
   assert.equal((await host.handle('GET', '/api/focus-timer')).status, 200);
-  const computer = await host.handle('POST', '/api/computer-use', async () => ({ action: 'state' }), { source: 'local' });
-  assert.equal(computer.status, 200);
-  assert.equal(computer.data.engine, 'MaaFramework');
-  assert.equal(computer.data.target.authorized, false);
-  assert.equal(toolDisposers.size, 2);
-  await host.removePackage('computer-use');
-  assert.equal(toolDisposers.size, 0);
-  assert.equal(await host.handle('POST', '/api/computer-use'), null);
 
   const edge = records.get('edge-bridge');
   await host.applyPackage({ ...edge, migrating: true });

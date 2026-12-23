@@ -7,8 +7,6 @@ import {requireClaudeNetworkProtection} from '../claude-network.mjs';
 import {companionWaitFollowUp} from '../companion-limits.mjs';
 import {deepseekContext} from '../context.mjs';
 import {redactNativeTool} from '../redacted-mcp.mjs';
-import {computerAuthorizationError} from '../computer-use/capabilities.mjs';
-import {armDeepseekComputer,deepseekComputerOverlay,missingDeepseekMethod} from './deepseek-computer.mjs';
 
 export function findDeepseekModel(catalog,{provider,model}) {
   const match=row=>row.id===model&&row.provider===provider;
@@ -102,20 +100,19 @@ function resumeUnavailable(error,sessionId) {
     message.startsWith('cannot resume: session persistence is not configured');
 }
 
-export async function runDeepseek({runtime,options,deepseekModel,prompt,session,ephemeral=false,freshPrompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl,turnMcp,authorizedModel}) {
+export async function runDeepseek({runtime,options,deepseekModel,prompt,session,ephemeral=false,freshPrompt,contextTools,contextEnv={},images=[],cwd,signal,emit,setControl}) {
   signal?.throwIfAborted();
   requireDeepseekSelection(options);
   await requireClaudeNetworkProtection(runtime);
   const resumeId=ephemeral?null:session;
-  const computer=!!turnMcp?.computer;
-  let sessionId=resumeId||'hub-'+randomUUID(),lifecycle,overlay,bridge;
+  let sessionId=resumeId||'hub-'+randomUUID(),lifecycle;
   let rpc,canceled=false,accepting=false,finished=false,dispatching=false,resolveEnd,completionCheck,closing,replacing=false;
   let prePromptWork=false;
   const eventState={},queued=[];
   const complete=new Promise(resolve=>{resolveEnd=resolve;});
   const finish=reason=>{finished=true;accepting=false;resolveEnd(reason);};
   const close=()=>closing??=(rpc?rpc.close():Promise.resolve());
-  const stop=async()=>{canceled=true;bridge?.close();await close();};
+  const stop=async()=>{canceled=true;await close();};
   const onAbort=()=>{stop().catch(()=>{});};
   const checkCompletion=()=>{
     clearImmediate(completionCheck);
@@ -124,7 +121,7 @@ export async function runDeepseek({runtime,options,deepseekModel,prompt,session,
     // silence timeout or an assistant's promise to return later.
     completionCheck=setImmediate(async()=>{
       const reason=lifecycle.completion();if(!reason||canceled||finished||dispatching)return;
-      if(!computer&&reason.kind==='completed'){
+      if(reason.kind==='completed'){
         const next=queued.shift();
         const followUp=next?null:companionWaitFollowUp(contextTools,emit);
         if(!next&&!followUp){finish(reason);return;}
@@ -144,20 +141,8 @@ export async function runDeepseek({runtime,options,deepseekModel,prompt,session,
     const {contextWindow,...selection}=await deepseekSelection(options,runtime,cwd,signal,deepseekModel);
     Object.assign(eventState,{contextWindow,model:selection.model});
     signal?.throwIfAborted();
-    if(computer)overlay=await deepseekComputerOverlay();
-    signal?.throwIfAborted();
-    rpc=new JsonRpc(runtime.command,[...runtime.prefixArgs,'--profile','sdk',...(overlay?.args??[])],{cwd,ipc:computer,env:{...runtime.env,...contextEnv,DSH_MAX_TOKENS_AS_SUCCESS:'false'},
+    rpc=new JsonRpc(runtime.command,[...runtime.prefixArgs,'--profile','sdk'],{cwd,env:{...runtime.env,...contextEnv,DSH_MAX_TOKENS_AS_SUCCESS:'false'},
       onEvent(method,params){
-        if(computer){
-          const starting=method==='session.event'&&params.event?.type==='turn/start';
-          if(method==='subagent.started'||starting&&(!lifecycle||sessionId!==params.sessionId||lifecycle.parent.started)){
-            turnMcp.close('revoke');
-            rpc.finish(computerAuthorizationError('DeepSeek Harness 代理或轮次已改变'));
-            return;
-          }
-          // The IPC handler emits the only tool records for these turns.
-          if(method==='session.event'&&['tool/call','tool/result','subagent/catalog'].includes(params.event?.type))return;
-        }
         if(!lifecycle){
           // Resume can publish restoration events before the new prompt is sent.
           if(params.sessionId===resumeId&&params.event?.type==='turn/start')prePromptWork=true;
@@ -194,7 +179,7 @@ export async function runDeepseek({runtime,options,deepseekModel,prompt,session,
         }
       },onRequest(request){rpc.respondError(request.id,'此 SDK 接口尚未提供交互审批支持');}
     });
-    setControl(computer?{stop}:{stop,inputMode:'queue',canSend:()=>accepting&&!canceled,steer:async(text,{id,images=[]})=>{
+    setControl({stop,inputMode:'queue',canSend:()=>accepting&&!canceled,steer:async(text,{id,images=[]})=>{
       if(!accepting||canceled)throw new Error('当前任务已结束；输入已保留，请重新发送。');
       queued.push({text,id,images});return {delivery:'queued'};
     }});signal?.addEventListener('abort',onAbort,{once:true});
@@ -206,20 +191,14 @@ export async function runDeepseek({runtime,options,deepseekModel,prompt,session,
       try{
         await rpc.request('session/resume',{sessionId:resumeId});
       }catch(error){
-        if(computer&&!missingDeepseekMethod(error,'session/resume'))throw error;
         if(canceled||signal?.aborted||prePromptWork||!freshPrompt||!resumeUnavailable(error,resumeId))throw error;
         prompt=await freshPrompt();
-        if(computer&&turnMcp.instructions)prompt=turnMcp.instructions+'\n\n'+prompt;
         if(prePromptWork)throw error;
         sessionId='hub-'+randomUUID();
       }
     }
     signal?.throwIfAborted();
     if(canceled)throw new Error('已停止');
-    if(computer){
-      bridge=await armDeepseekComputer(rpc,{sessionId,resumed:sessionId===resumeId,options,authorizedModel,turnMcp,emit});
-      prompt=bridge.instructions+prompt;
-    }
     lifecycle=new DeepseekLifecycle(sessionId);
     emit({type:'session',id:sessionId,model:selection.model,ephemeral});
     signal?.throwIfAborted();
@@ -227,22 +206,12 @@ export async function runDeepseek({runtime,options,deepseekModel,prompt,session,
     await rpc.request('session/prompt',{sessionId,contentBlocks:promptBlocks(prompt,images)});
     accepting=!finished;emit({type:'input-state'});
     const reason=await Promise.race([complete,rpc.closed.then(error=>{throw error;})]);
-    if(computer&&!bridge.confirmed())throw computerAuthorizationError('DeepSeek Harness 未确认会话隔离');
     if(reason?.kind!=='completed')throw new Error(reason?.error?.message||`DeepSeek 执行未完成：${reason?.kind||'unknown'}`);
-    bridge?.close();
     await rpc.request('shutdown',{},15000);
   }catch(error){
-    if(computer){
-      turnMcp.close('revoke');
-      if(canceled||signal?.aborted)throw Object.assign(new Error('已停止'),{canceled:true});
-      if(error.code!=='computer_authorization_changed')throw lifecycle
-        ?new Error('DeepSeek Harness 电脑操作未正常结束。')
-        :computerAuthorizationError('DeepSeek Harness 未确认主代理、模型或权限');
-    }
     if(canceled)error.canceled=true;throw error;
   }finally{
     accepting=false;clearImmediate(completionCheck);signal?.removeEventListener('abort',onAbort);
-    bridge?.close();
-    try{await close();}finally{await overlay?.close();}
+    await close();
   }
 }

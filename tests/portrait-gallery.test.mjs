@@ -271,3 +271,67 @@ test('portrait uploads, deletion and bindings require local same-origin authoriz
   assert.equal((await request('world/portrait?name=' + name, 'GET', undefined, {})).status, 200);
   assert.equal((await request('world/portrait', 'DELETE', { name })).status, 200);
 });
+
+test('uploaded portraits and avatars can be deleted, and whoever used them returns to the default', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'starport-delete-uploads-'));
+  const hub = createHub({ dataDir, port: 0, mobilePort: 0, seedBuiltinWorkbenchCompanions: true,
+    registry: { list: async () => [], resolve: () => null }, workshopOptions: { managed: false, autoRefresh: false } });
+  t.after(async () => {
+    await hub.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 8 });
+  });
+  const origin = 'http://127.0.0.1:' + await hub.listen();
+  const request = (path, method, body, headers = { Origin: origin }) => fetch(origin + '/api/' + path, {
+    method, headers: { 'X-Hub-Token': hub.token, 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const json = async (...args) => {
+    const response = await request(...args);
+    if (!response.ok) assert.fail(await response.text());
+    return response.json();
+  };
+  const a = 'default_chatgpt', b = 'default_claude';
+  const picture = async key => (await readFile(join(shipped, key + '.png'))).toString('base64');
+  await json('world/companions', 'GET');
+
+  // Portraits: deleting an unused one keeps the choice, deleting the one in use restores the default.
+  const upload = async (companionId, key) => (await json('world/portrait', 'POST',
+    { companionId, selection: null, upload: { name: key + '.png', data: await picture(key) } })).gallery;
+  const first = (await upload(a, 'claude')).current, second = (await upload(a, 'kimi')).current;
+  const other = (await upload(b, 'claude')).current;
+  assert.equal(other, first, 'the same picture has the same name in another gallery');
+  const erase = (selection, companionId = a, headers) => request('world/portrait', 'DELETE', { companionId, selection }, headers);
+  assert.equal((await erase(first, a, {})).status, 403);
+  for (const bad of ['builtin:chatgpt.png', 'custom:../../hub.sqlite', 'custom:' + 'f'.repeat(64) + '.png', null]) {
+    assert.equal((await erase(bad)).status, 404, String(bad));
+  }
+  assert.equal((await erase(first, 'unknown')).status, 404);
+  let { gallery } = await (await erase(first)).json();
+  assert.equal(gallery.current, second);
+  assert.equal(gallery.items.some(item => item.id === first), false);
+  ({ gallery } = await (await erase(second)).json());
+  assert.equal(gallery.current, 'builtin:chatgpt-winter.png');
+  assert.equal(gallery.explicit, null);
+  assert.deepEqual(await readdir(join(dataDir, 'world', 'gallery-portraits', a)), []);
+  assert.equal((await json('world/companions', 'GET')).portraitGalleries[b].current, first);
+  assert.equal((await erase(first)).status, 404);
+
+  // Avatars share one library.
+  const data = await picture('claude');
+  const added = await json('world/companion-avatar', 'POST', { name: 'mine.png', data });
+  const name = added.avatarImage.filename;
+  assert.equal(added.companionAvatars.find(item => item.filename === name).custom, true);
+  assert.equal(added.companionAvatars.filter(item => item.custom).length, 1);
+  hub.workflows.updateCompanion(b, { avatarImage: name });
+  const own = hub.workflows.createCompanion({ name: 'Own', provider: 'claude', avatarImage: name });
+  hub.store.setSetting('workflows.workbenchConfigs', { [a]: { avatarImage: name, persona: 'kept' } });
+  assert.equal((await request('world/companion-avatar', 'DELETE', { name: 'claude.png' })).status, 400);
+  assert.equal(hub.workflows.companion(b).avatarImage, name);
+  const removed = await json('world/companion-avatar', 'DELETE', { name });
+  assert.equal(removed.companionAvatars.some(item => item.custom), false);
+  assert.deepEqual(removed.reset, { [b]: 'claude.png', [own.id]: '' });
+  assert.equal(hub.workflows.companion(b).avatarImage, 'claude.png');
+  assert.equal(hub.workflows.companion(own.id).avatarImage, '');
+  assert.deepEqual(hub.store.setting('workflows.workbenchConfigs', {}), { [a]: { persona: 'kept' } });
+  assert.equal((await request('world/companion-avatar?name=' + name, 'GET')).status, 404);
+});

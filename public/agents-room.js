@@ -88,7 +88,14 @@ globalThis.StarportAgentsRoom = (() => {
       worldMeta.templatePortraitBindings = { ...meta.portraitBindings };
       worldMeta.portraitBindings = { ...(meta.roomPortraitBindings || meta.portraitBindings) };
     }
-    if (Array.isArray(meta.companionAvatars)) worldMeta.companionAvatars = meta.companionAvatars;
+    if (Array.isArray(meta.companionAvatars)) {
+      worldMeta.companionAvatars = meta.companionAvatars;
+      // A versioned address means the picture arrived after a placeholder was shown.
+      for (const { filename, url } of meta.companionAvatars) {
+        const version = /[?&]v=(\w+)/.exec(url || '')?.[1];
+        if (version) StarportUI.refreshAvatar?.(filename, version);
+      }
+    }
     if (meta.companionBehaviors && typeof meta.companionBehaviors === 'object') {
       worldMeta.templateCompanionBehaviors = { ...meta.companionBehaviors };
       worldMeta.companionBehaviors = { ...(meta.roomCompanionBehaviors || meta.companionBehaviors) };
@@ -158,7 +165,7 @@ globalThis.StarportAgentsRoom = (() => {
       : el('span', { class: 'companion-portrait-credit', text: tr(item.credit) });
   }
 
-  function portraitThumbnails(items, onSelect) {
+  function portraitThumbnails(items, onSelect, onRemove) {
     const buttons = items.map(item => el('button', {
       class: 'companion-portrait-thumbnail', type: 'button', title: portraitName(item),
       onclick: () => onSelect(item.id)
@@ -166,7 +173,9 @@ globalThis.StarportAgentsRoom = (() => {
       portraitThumbnail(item),
       el('span', { text: portraitName(item) })
     ]));
-    const node = el('div', { class: 'companion-portrait-thumbnails', role: 'group', 'aria-label': tr('立绘库') }, buttons);
+    const node = el('div', { class: 'companion-portrait-thumbnails', role: 'group', 'aria-label': tr('立绘库') },
+      buttons.map((button, index) => onRemove && /^(custom:|draft$)/.test(items[index].id)
+        ? globalThis.StarportUI.removableTile(button, tr('删除立绘'), () => onRemove(items[index])) : button));
     return { node, select(id, reveal = false) {
       buttons.forEach((button, index) => {
         const selected = items[index].id === id;
@@ -229,14 +238,25 @@ globalThis.StarportAgentsRoom = (() => {
       }
       if (!gallery) throw new Error(tr('未能保存立绘'));
       if (allowDownload) StarportWorkshopPortrait.restorePreview(item.packageId);
-      if (worldMetaRefresh) worldMetaRefreshAgain = true;
-      worldMeta.portraitGalleries[companionId] = gallery;
-      globalThis.StarportWorkshop?.renderPortraitDetails?.();
-      broadcastWorldSync({ type: 'portrait-changed' });
-      scheduleRender();
-      window.dispatchEvent(new Event('starport-portrait-gallery-changed'));
-      return gallery;
+      return portraitGalleryChanged(companionId, gallery);
     });
+  }
+
+  function portraitGalleryChanged(companionId, gallery) {
+    if (worldMetaRefresh) worldMetaRefreshAgain = true;
+    worldMeta.portraitGalleries[companionId] = gallery;
+    globalThis.StarportWorkshop?.renderPortraitDetails?.();
+    broadcastWorldSync({ type: 'portrait-changed' });
+    scheduleRender();
+    window.dispatchEvent(new Event('starport-portrait-gallery-changed'));
+    return gallery;
+  }
+
+  // Resolves to null when the user keeps the picture.
+  async function deletePortraitUpload(companionId, item) {
+    if (!window.confirm(tr('删除立绘「{name}」？如果正在使用，会换回默认立绘。', { name: portraitName(item) }))) return null;
+    const { gallery } = await api('/world/portrait', 'DELETE', { companionId, selection: item.id });
+    return portraitGalleryChanged(companionId, gallery);
   }
 
   async function removePortraitFiles(id) {
@@ -421,19 +441,20 @@ globalThis.StarportAgentsRoom = (() => {
     const remembered = W.companion(localStorage.getItem('hub-companion'));
     const rememberedChoice = remembered && rememberedGear(remembered, groupId, null);
     if (hasModel(rememberedChoice, remembered?.provider)) return withGear(remembered, rememberedChoice);
-    const ready = workbenchMembers(groupId).map(c => W.companion(c.id) || c)
+    const candidates = workbenchMembers(groupId).map(c => W.companion(c.id) || c)
       .flatMap(comp => {
         const gear = readyGear(comp, groupId);
         return gear ? [withGear(comp, gear)] : [];
       });
-    return ready[0] || null;
+    return candidates.find(comp => setup()?.canSelect(provider(comp.provider))) || candidates[0] || null;
   }
 
   function readyGear(companion, groupId = currentGroupId()) {
     const chosen = rememberedGear(companion, groupId, null);
-    const ready = gear => hasModel(gear, companion.provider) && setup()?.canSelect(provider(gear.provider || companion.provider));
-    if (hasModel(chosen, companion.provider)) return ready(chosen) ? chosen : null;
-    return companion.gears?.find(ready) || null;
+    const usable = check => gear => hasModel(gear, companion.provider) && check?.(provider(gear.provider || companion.provider));
+    const canRun = usable(setup()?.canRun);
+    if (hasModel(chosen, companion.provider)) return canRun(chosen) ? chosen : null;
+    return companion.gears?.find(usable(setup()?.canSelect)) || companion.gears?.find(canRun) || null;
   }
 
   function companionReadiness(companion, groupId = currentGroupId(), selected = activeCompanion()) {
@@ -442,7 +463,7 @@ globalThis.StarportAgentsRoom = (() => {
     const configuredGear = hasModel(chosen, base.provider) ? chosen : null;
     const preferred = configuredGear?.provider || base.provider;
     const gear = configuredGear
-      ? (setup()?.canSelect(provider(preferred)) ? configuredGear : null)
+      ? (setup()?.canRun(provider(preferred)) ? configuredGear : null)
       : readyGear(base, groupId);
     const readiness = setup()?.readiness(base.provider, preferred, gear, !!configuredGear) ||
       { state: gear ? 'ready' : 'select-model', gear, id: preferred, direct: true };
@@ -898,7 +919,9 @@ globalThis.StarportAgentsRoom = (() => {
 
   function sidebarCompanionRow(c, readiness, { activeId, mentionedIds }) {
     const isActive = c.id === activeId;
-    const status = memberStatus(c, isActive);
+    let status = memberStatus(c, isActive);
+    const lastCallFailed = readiness.gear && setup()?.phase(provider(readiness.gear.provider || c.provider)) === 'failed';
+    if (lastCallFailed && status.kind === 'idle') status = { kind: 'idle', text: '上次调用失败' };
     const mentioned = mentionedIds.has(c.id);
     const statusLabel = tr(status.text);
     const pick = () => pickCompanion(c, readiness);
@@ -953,7 +976,7 @@ globalThis.StarportAgentsRoom = (() => {
             class: 'room-member-main',
             'aria-pressed': String(isActive),
             'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
-            title: `${[c.name, modelLine(c)].join(' · ')}\n${tr('点击切换当前对话伙伴')}`,
+            title: [[c.name, modelLine(c)].join(' · '), lastCallFailed && tr('上次调用失败，可以直接再试'), tr('点击切换当前对话伙伴')].filter(Boolean).join('\n'),
             onclick: pick
           },
           [
@@ -1886,10 +1909,10 @@ globalThis.StarportAgentsRoom = (() => {
     });
   }
 
-  function extraTools(members, includeOfflineOllama = false) {
+  function extraTools(members) {
     return (state.providers || []).filter(p => !p.retired && (
-      p.id === 'ollama' && includeOfflineOllama && p.installed ||
-      setup()?.canSelect(p) && !members.some(([comp]) => companionUsesProvider(comp, p.id))
+      p.id === 'ollama' && p.installed ||
+      setup()?.canRun(p) && !members.some(([comp]) => companionUsesProvider(comp, p.id))
     ));
   }
 
@@ -1900,10 +1923,10 @@ globalThis.StarportAgentsRoom = (() => {
     const providers = state.providers || [];
     const people = displayMembers(workbenchMembers(groupId), groupId);
     const hasReady = people.some(([, readiness]) => readiness.gear);
-    const extra = extraTools(people, true);
+    const extra = extraTools(people);
     const intro = document.getElementById('welcome-setup-intro');
     if (intro) intro.hidden = people.some(([, readiness]) => ['ready', 'select-model'].includes(readiness.state)) ||
-      providers.some(p => connection?.canSelect(p));
+      providers.some(p => connection?.canRun(p));
     const signature = JSON.stringify([groupId, active?.id, active?.gearId, people,
       extra.map(p => [p.id, p.name, connection?.phase(p)]), i18n.language, !!W.data?.workbenchOrderCustom]);
     if (root.dataset.signature === signature) return;
@@ -1933,7 +1956,7 @@ globalThis.StarportAgentsRoom = (() => {
     root.replaceChildren(grid,
       el('div', { class: 'welcome-connection-links' }, [
         ...extra.map(p => el('button', { type: 'button', class: 'room-text-action', text: tr('使用 {name}', {name:p.name}),
-          onclick: () => connection.canSelect(p) ? connection.chat(p.id) : connection.open(p.id, { origin: 'welcome' }) })),
+          onclick: () => connection.canRun(p) ? connection.chat(p.id) : connection.open(p.id, { origin: 'welcome' }) })),
         el('button', { type: 'button', class: 'room-text-action', text: tr('创建新伙伴'), onclick: () => createWelcomeCompanion() }),
         extra.length ? null : el('button', { type: 'button', class: 'room-text-action', text: tr('使用其他工具'),
           onclick: () => StarportSettings.open('connections') })
@@ -2091,8 +2114,7 @@ globalThis.StarportAgentsRoom = (() => {
     function refreshPeople() {
       if (base) return;
       const members = W.status === 'ready' ? displayMembers(currentRoom().members) : [];
-      const extra = extraTools(members);
-      const signature = JSON.stringify([i18n.language, extra.map(p => [p.id, p.name]), members.map(([comp, readiness]) =>
+      const signature = JSON.stringify([i18n.language, members.map(([comp, readiness]) =>
         [comp.id, comp.name, comp.avatar, comp.avatarImage, readiness.state, readiness.id, readiness.direct, readiness.gear])]);
       if (peopleSignature === signature) return;
       peopleSignature = signature;
@@ -2119,13 +2141,6 @@ globalThis.StarportAgentsRoom = (() => {
           if (event.key === 'ArrowRight') { event.preventDefault(); expand(row, comp, true); }
         };
         list.append(row);
-      }
-      for (const p of extra) {
-        list.append(el('button', { type: 'button', class: 'gear-add gear-extra-tool', 'data-provider': p.id,
-          text: tr('使用 {name}', { name: p.name }), onclick: () => {
-            close();
-            setup().chat(p.id, p.id, undefined, options);
-          } }));
       }
       list.append(el('button', { type: 'button', class: 'gear-add', text: '＋ ' + tr('新建伙伴'),
         onclick: () => { close(); createWelcomeCompanion(options); } }));
@@ -2278,6 +2293,8 @@ globalThis.StarportAgentsRoom = (() => {
         readGallery: () => worldMeta.portraitGalleries[activeId],
         saveSelection: (selection, item) => savePortraitSelection(activeId, selection, undefined, item,
           item?.downloadable && !item.src ? item.sha256 : undefined),
+        uploadPortrait: upload => savePortraitSelection(activeId, null, upload),
+        deleteUpload: item => deletePortraitUpload(activeId, item),
         removePortrait: removePortraitFiles,
         visitWorld: () => globalThis.StarportWorldDock.openForCompanion({ companionId: activeId }).catch(error => toast(error.message))
     })).catch(error => toast(error.message));
@@ -3383,6 +3400,7 @@ globalThis.StarportAgentsRoom = (() => {
     workshopPortrait,
     savePortraitSelection,
     removePortraitFiles,
+    deletePortraitUpload,
     activeCompanion,
     runningChatCompanionId,
     captureDraftCompanion,

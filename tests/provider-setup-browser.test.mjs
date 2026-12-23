@@ -130,13 +130,9 @@ test('first contact in five isolated tool environments', { skip: !existsSync(edg
       assert.equal(await evaluate('$("#welcome-providers [data-companion-id=default_qwen]").dataset.readiness'), 'select-model');
       await escape();
       await click('#composer-provider');
-      assert.match(await evaluate('$("#room-provider-popover .gear-extra-tool").textContent'), /Use Ollama/);
-      await click('#room-provider-popover .gear-add:not(.gear-extra-tool)');
-      await wait('!!document.querySelector("#agent-desk-dialog[open]")');
-      assert.equal(await evaluate('document.querySelector("#agent-desk-dialog select").value'), 'ollama');
-      await escape();
-      await click('#composer-provider');
-      await click('#room-provider-popover .gear-extra-tool');
+      assert.deepEqual(await evaluate('[...document.querySelectorAll("#room-provider-popover > :not(.gear-person)")].map(node => node.textContent)'),
+        ['＋ New companion']);
+      await click('#room-provider-popover .gear-add');
       await wait('!!document.querySelector("#agent-desk-dialog[open]")');
       assert.equal(await evaluate('document.querySelector("#agent-desk-dialog select").value'), 'ollama');
       await escape();
@@ -256,9 +252,10 @@ test('draft send stays with its chosen gear across a connection failure and pres
   await wait('typeof window.releaseSend === "function"');
   await evaluate('provider("claude").verification = { ok: false }; StarportAgentsRoom.scheduleRender()');
   const card = '#welcome-providers [data-companion-id="' + comp.id + '"]';
-  await wait(`$(${q(card)})?.dataset.readiness === "recheck"`);
-  assert.equal(await evaluate(`$(${q(card + ' .welcome-companion-waiting')}).title`), 'My Claude');
-  assert.deepEqual(await evaluate('[currentId(), $("#composer-provider").dataset.readiness]'), ['claude', 'recheck']);
+  await wait(`document.querySelector(${q('#sidebar-companion-list [data-companion-id="' + comp.id + '"] .room-member-status')})?.textContent.match(/Last request failed|上次调用失败/)`);
+  assert.equal(await evaluate(`$(${q(card)}).dataset.readiness`), 'ready');
+  assert.match(await evaluate(`$(${q(card + ' .welcome-companion-gear')}).textContent`), /My Claude/);
+  assert.deepEqual(await evaluate('[currentId(), $("#composer-provider").dataset.readiness]'), ['claude', 'ready']);
   await evaluate('window.releaseSend()');
   await wait('!sendingMessage');
   assert.deepEqual(await evaluate('[state.chat, $("#prompt").value, StarportComposer.ids()]'),
@@ -278,6 +275,92 @@ test('draft send stays with its chosen gear across a connection failure and pres
   assert.equal((await post('/chats/' + chat.id + '/messages', { ...body, text: 'Private draft' })).status, 409);
   assert.equal(hub.store.messages(chat.id).length, 0);
   assert.equal(hub.store.db.prepare('SELECT count(*) AS n FROM chats').get().n, 1);
+  assert.deepEqual(browser.errors, []);
+});
+
+test('one failed request keeps its companion selectable, and only a real setup problem asks to connect', {
+  skip: !existsSync(edge), timeout: 45000
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'starport-failed-call-'));
+  const verified = {};
+  let revision = 0, fail = true;
+  const statuses = ['claude', 'codex'].map(id => ({ ...PROVIDERS[id], installed: true, status: 'installed', loggedIn: true }));
+  const registry = {
+    list: async () => statuses.map(p => ({ ...p, verification: verified[p.id] || null })),
+    probe: async id => ({ ...statuses.find(p => p.id === id), verification: verified[id] || null }),
+    models: async () => ({ models: [] }), verifications: () => verified,
+    resolve: () => ({ command: process.execPath, prefixArgs: [], source: 'fixture' }),
+    record: (id, ok, error) => { verified[id] = { ok, error, date: new Date().toISOString(), revision: ++revision }; }
+  };
+  const reply = async ({ emit }) => {
+    if (fail) throw Error('Temporary upstream timeout');
+    emit({ type: 'delta', text: 'Fixture reply' });
+  };
+  const hub = createHub({ port: 0, mobilePort: 0, dataDir: join(dir, 'data'), muteAlerts: true, registry,
+    implementations: { codex: reply, claude: reply } });
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+  });
+  const gpt = hub.workflows.createCompanion({ name: 'Failing GPT', provider: 'codex',
+    gears: [{ id: 'gpt', provider: 'codex', name: 'My GPT', model: 'gpt-5' }] });
+  const other = hub.workflows.createCompanion({ name: 'Other companion', provider: 'claude',
+    gears: [{ id: 'other', provider: 'claude', name: 'My Claude', model: 'claude-fixture' }] });
+  const url = 'http://127.0.0.1:' + await hub.listen();
+  browser = await startEdge(join(dir, 'profile'));
+  const { call, click, evaluate, wait } = browser;
+  const q = JSON.stringify;
+  const row = comp => '#sidebar-companion-list [data-companion-id="' + comp.id + '"]';
+  const status = comp => `document.querySelector(${q(row(comp) + ' .room-member-status')})?.textContent.trim()`;
+  const link = comp => `!!document.querySelector(${q(row(comp) + ' .companion-setup-link')})`;
+  const pick = async comp => {
+    await click(row(comp) + ' .room-member-main');
+    await wait(`StarportAgentsRoom.activeCompanion()?.id === ${q(comp.id)}`);
+    assert.equal(await evaluate('!!document.querySelector(".setup-dialog[open]")'), false);
+    // Let the switch settle: a click milliseconds later could meet the previous switch's late refresh.
+    await evaluate('refresh().then(() => true)');
+    await wait(`currentId() === ${q(comp.provider)} && (!state.chat || state.chat.provider === ${q(comp.provider)})`);
+  };
+  // A refresh is dropped when a live update overtakes it, so ask again until the page agrees.
+  const settled = (expression, message) => wait(`refreshList().then(() => new Promise(requestAnimationFrame)).then(() => ${expression})`, message);
+  await call('Page.navigate', { url });
+  await wait('!!document.querySelector(".first-theme-dialog[open]")');
+  await click('.first-theme-dialog [data-theme-choice="sea"]');
+  await wait(`!document.querySelector(".first-theme-dialog") && !!document.querySelector(${q(row(gpt))})`);
+  await evaluate('applyLanguage("zh")');
+  await pick(gpt);
+  const send = async text => {
+    await evaluate(`$("#prompt").value = ${q(text)}; $("#prompt").dispatchEvent(new Event("input", {bubbles:true}))`);
+    await click('#send');
+  };
+  await send('First question');
+  await wait('provider("codex").verification?.ok === false && !state.run');
+  await wait(`${link(gpt)} || ${status(gpt)} === "上次调用失败"`);
+  assert.equal(await evaluate(link(gpt)), false, 'one failed request must not ask to connect again');
+
+  // Leave and come back: the click selects the companion instead of opening the connection check.
+  await pick(other);
+  await pick(gpt);
+
+  // The next successful reply clears the hint without a refresh.
+  fail = false;
+  await send('Second question');
+  await wait('provider("codex").verification?.ok === true && !state.run');
+  await wait(status(gpt) + ' !== "上次调用失败"');
+  assert.equal(await evaluate(link(gpt)), false);
+
+  // Signed out, missing or unable to start still asks the user to connect.
+  const codex = statuses.find(p => p.id === 'codex');
+  for (const problem of [{ loggedIn: false }, { installed: false, status: 'missing' }, { status: 'check-failed' }]) {
+    Object.assign(codex, { installed: true, status: 'installed', loggedIn: true });
+    await settled('!' + link(gpt), 'usable again');
+    Object.assign(codex, problem);
+    await settled(link(gpt), JSON.stringify(problem));
+  }
+  await click(row(gpt) + ' .companion-setup-link');
+  await wait('!!document.querySelector(".setup-dialog[open]")');
   assert.deepEqual(browser.errors, []);
 });
 

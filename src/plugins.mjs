@@ -20,18 +20,10 @@ const CODE_ROOT=fileURLToPath(new URL('..',import.meta.url)),ACTIVE=2;
 const UI_ID=/^[a-z0-9][a-z0-9-]{0,40}$/;
 const SLOT=/^[a-z0-9_-]{1,64}$/;
 const CHAT_TOOLBAR_ORDER='plugins.chatToolbarOrder';
-const OFFICIAL_PACKAGES=new Set(['citation-check','computer-use','edge-bridge','focus-timer','latex','voice-input']);
+const OFFICIAL_PACKAGES=new Set(['citation-check','edge-bridge','focus-timer','latex','voice-input']);
 const CORE_IDS=new Set(['world','prompt-snippets','music-library','music','music-toolbar']);
 const RESERVED_IDS=new Set(['constructor','prototype']);
 const PACKAGE_IMPORTS={
-  'computer-use':{
-    'src/plugins/computer-use.mjs':{
-      '../computer-use/capabilities.mjs':'./computer-use/capabilities.mjs',
-      '../net-proxy.mjs':'./net-proxy.mjs'
-    },
-    'src/computer-use/gateway.mjs':{'./capabilities.mjs':'./computer-use/capabilities.mjs',sharp:'sharp'},
-    'src/computer-use/maa-runtime.mjs':{'../net-proxy.mjs':'./net-proxy.mjs'}
-  },
   'voice-input':{
     'src/voice-input/assets.mjs':{'../net-proxy.mjs':'./net-proxy.mjs'},
     'src/voice-input/sources.mjs':{'../voice/archives.mjs':'./voice/archives.mjs'}
@@ -114,12 +106,10 @@ export function coreChangedSince(since,{root=CODE_ROOT,skip=PLUGIN_DIR}={}){
 }
 
 export class PluginHost{
-  #turnMcp;
-  #beforeDisable=new Map();
-  constructor({dir=PLUGIN_DIR,services={},turnMcp=null,dataDir=null,onUiChange=null}={}){
+  constructor({dir=PLUGIN_DIR,services={},dataDir=null,onUiChange=null}={}){
     this.dir=dir;this.ctx=new Context();this.routes=new Map();this.loaded=new Map();this.packages=new Map();this.copies=0;
     this.workshop=services.workshop;
-    this.store=services.store;this.#turnMcp=turnMcp;this.enabledOverrides={};
+    this.store=services.store;this.enabledOverrides={};
     const toolbarOrder=this.store?.setting?.(CHAT_TOOLBAR_ORDER,[]);
     this.toolbarOrder=Array.isArray(toolbarOrder)?[...new Set(toolbarOrder.filter(id=>typeof id==='string'&&UI_ID.test(id)))]:[];
     this.dataDir=dataDir?resolve(dataDir):null;this.tempDataDir=null;
@@ -130,10 +120,10 @@ export class PluginHost{
     // routes and prompts are the host's own: what a plugin serves, and what it adds to a turn (prompt-parts.mjs).
     this.voice=services.voice||createVoiceService({workshop:this.workshop});
     for(const[name,value]of Object.entries({prompts:new PromptParts(),broadcast:()=>{},voice:this.voice,...services}))this.ctx.provide(name,value);
-    this.ctx.provide('routes',{add:(path,handler,{auth='hub',skipMutationCount=false,immediate=false}={})=>{
+    this.ctx.provide('routes',{add:(path,handler,{auth='hub',skipMutationCount=false}={})=>{
       if(!['hub','custom'].includes(auth))throw Error('插件路由鉴权方式无效');
       if(this.routes.has(path))throw Error(`路由 ${path} 已被占用`);
-      const route={handler,auth,skipMutationCount,immediate:auth==='hub'&&immediate===true};
+      const route={handler,auth,skipMutationCount};
       this.routes.set(path,route);
       return()=>{if(this.routes.get(path)===route)this.routes.delete(path);};
     }});
@@ -333,14 +323,12 @@ export class PluginHost{
     return module;
   }
   async startPackage(entry,verified=false){
-    if(entry.retired)throw pluginError(entry.retired,409);
     if(entry.module&&!verified)await this.verifyPackage(entry);
     entry.module??=await this.packageModule(entry);
     return entry.record.source==='official'?this.start(entry.module):this.startUser(entry.name,entry.module);
   }
   async stopPackage(entry){
     if(!entry?.fiber)return;
-    await this.#beforeDisable.get(entry.name)?.();
     await entry.fiber.dispose();
     entry.fiber=null;
   }
@@ -373,20 +361,15 @@ export class PluginHost{
       // An explicit Workshop install enables the plugin. Saved switches and legacy
       // migration defaults still take precedence. Window access is granted separately.
       const entry={name:id,record,root,file,module:null,fiber:null,error:null,defaultEnabled:true};
-      // Keep migrated Cua packages in the registry for update/removal, but never import their code.
-      if(official&&id==='computer-use'&&Object.hasOwn(manifest.files,'src/computer-use/driver.mjs')){
-        await this.verifyPackage(entry);
-        entry.retired=entry.error='旧版电脑操作已停用，请在工坊更新到 MaaFramework 版。';
-      }
       const enabled=this.enabled(entry);
-      if(!entry.retired&&(enabled||official))entry.module=await this.packageModule(entry);
+      if(enabled||official)entry.module=await this.packageModule(entry);
       const defaultEnabled=record.migrating===true&&official&&entry.module?entry.module.meta.defaultEnabled!==false:entry.defaultEnabled;
       const settings=this.settings();
       const hasSaved=Object.hasOwn(settings,id)&&typeof settings[id]==='boolean';
       const wasActive=!!old?.fiber;
       await this.stopPackage(old);
       try{
-        if(!entry.retired&&(hasSaved?settings[id]:defaultEnabled))entry.fiber=await this.startPackage(entry,true);
+        if(hasSaved?settings[id]:defaultEnabled)entry.fiber=await this.startPackage(entry,true);
         this.syncToolbarOrder();
         if(!hasSaved&&defaultEnabled!==entry.defaultEnabled)this.saveEnabled({...settings,[id]:defaultEnabled});
         this.packages.set(id,entry);
@@ -414,8 +397,7 @@ export class PluginHost{
     const settings=this.store?.setting?.('plugins.enabled',{})??this.enabledOverrides;
     return settings&&typeof settings==='object'&&!Array.isArray(settings)?settings:{};
   }
-  enabled({name,module,retired,defaultEnabled=module?.meta?.defaultEnabled!==false}){
-    if(retired)return false;
+  enabled({name,module,defaultEnabled=module?.meta?.defaultEnabled!==false}){
     const settings=this.settings();
     return Object.hasOwn(settings,name)&&typeof settings[name]==='boolean'?settings[name]:defaultEnabled;
   }
@@ -449,10 +431,7 @@ export class PluginHost{
         let started;
         try{
           if(enabled&&!entry.fiber)started=await (entry.record?this.startPackage(entry):this.start(entry.module));
-          if(!enabled){
-            if(entry.record)await this.stopPackage(entry);
-            else await this.#beforeDisable.get(id)?.();
-          }
+          if(!enabled&&entry.record)await this.stopPackage(entry);
           if(started)this.syncToolbarOrder();
           this.saveEnabled(settings);
         }catch(error){
@@ -648,26 +627,7 @@ export class PluginHost{
       this.uiVersion++;
     });
   }
-  async start(module,official=true){
-    if(official&&this.#turnMcp&&Array.isArray(module.inject)&&module.inject.includes('turnMcp')){
-      const original=module;
-      const turnMcp=this.#turnMcp;
-      const disable=()=>this.setEnabled(original.name,false);
-      const beforeDisable=callback=>{
-        this.#beforeDisable.set(original.name,callback);
-        return ()=>{
-          if(this.#beforeDisable.get(original.name)===callback)this.#beforeDisable.delete(original.name);
-        };
-      };
-      module={...original,inject:original.inject.filter(name=>name!=='turnMcp'),apply:ctx=>original.apply(new Proxy(ctx,{
-        get(target,key,receiver){
-          if(key==='turnMcp')return turnMcp;
-          if(key==='disableSelf')return disable;
-          if(key==='beforeDisable')return beforeDisable;
-          return Reflect.get(target,key,receiver);
-        }
-      }))};
-    }
+  async start(module){
     const fiber=this.ctx.plugin(module);
     try{await fiber;}catch(error){await fiber.dispose();throw error;}
     // Every service is provided up front, so a plugin still waiting is asking for one that does not exist.
@@ -677,7 +637,6 @@ export class PluginHost{
   // A route answers {status,data} as JSON, or {status,body,headers} for other content; request carries the URL.
   async handleRoute(auth,method,path,read,request){
     const current=this.routes.get(path);
-    if(current?.immediate&&current.auth===auth)return current.handler(method,read,request);
     if(auth==='custom'&&current?.auth==='hub')return null;
     await this.queue;
     const route=this.routes.get(path);

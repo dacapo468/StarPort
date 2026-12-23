@@ -1309,6 +1309,7 @@ html:not([data-theme=light]) .companion-lightbox-stage.contrast-backdrop .compan
   font-size: 11px;
   line-height: 1.3;
 }
+.companion-portrait-thumbnails > .sp-removable { flex: none; }
 .companion-portrait-thumbnail img {
   display: block;
   height: clamp(45px, 7dvh, 68px);

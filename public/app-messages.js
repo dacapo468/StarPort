@@ -186,6 +186,7 @@ function messageSignature(msg) {
             tools: null,
             subagents: null,
             finalAnswer: null,
+            themeProgress: msg.details?.themeProgress,
             contextCompaction: null,
             liveRevision: null,
             usage: null,
@@ -284,7 +285,8 @@ function activityOptions(msg, afterProcess, assignment) {
 }
 
 function renderMessageActivity(msg, afterProcess, assignment) {
-  const node = StarportActivity.render(msg, activityOptions(msg, afterProcess, assignment));
+  const display = globalThis.StarportThemeStudio?.replyForDisplay(msg) ?? msg;
+  const node = StarportActivity.render(display, activityOptions(msg, afterProcess, assignment));
   return assignment ? StarportWorkflows.showAssignment(node, assignment, markdown) : node;
 }
 
@@ -737,7 +739,7 @@ function renderMessages({ stickToBottom = true } = {}) {
       cursor = next;
     }
   }
-  globalThis.StarportThemeStudio?.syncPreview(chatId, root);
+  globalThis.StarportThemeStudio?.syncPreview(chatId, root, true);
   renderRun();
   if (focusedInput !== document.activeElement && focusedInput?.isConnected && runInputPanels.some(panel => panel.contains(focusedInput)))
     focusedInput.focus({ preventScroll: true });
@@ -862,6 +864,7 @@ function messageRow(msg, author, { inline = false, assignment } = {}) {
       'not-delivered': '未送达原工具'
     };
     if (msg.provider === 'claude') labels.queued = '等待 Claude 在执行间隙接收';
+    if (['opencode', 'codebuddy', 'grok'].includes(msg.provider)) labels.queued = '等待原工具在执行间隙接收';
     row.append(
       el('small', { class: 'guidance-receipt', text: t(labels[msg.details.guidance.state] || '未确认送达') })
     );
@@ -1088,6 +1091,11 @@ function editForm(msg,edit) {
     try {
       const saveBeforeEdit=saveChain;
       if(edit.attachmentsDirty)body.attachments=edit.attachments.map(row=>row.id);
+      if(globalThis.StarportThemeCommand?.describe(body.text)!=null&&!state.chat?.options?.desk){
+        const previous=edit.themeSnapshot;
+        body.viewport=previous?.text===body.text?previous.viewport:globalThis.StarportThemeCommand.viewport();
+        edit.themeSnapshot={text:body.text,viewport:body.viewport};
+      }
       const resend=async collab=>{
         const target=collab||card?null:snapshotChatTarget(edit.chatId);
         await saveBeforeEdit;
@@ -1402,6 +1410,12 @@ function syncChatBusy() {
   // the queue still needs to know that companions are at work.
   state.collabRunning = !!state.chat?.id && !!globalThis.StarportWorkflows?.collabRunning?.(state.chat.id);
   state.workflowRunning = !!state.chat?.id && !!globalThis.StarportWorkflows?.chatBusy?.(state.chat.id);
+  if (globalThis.StarportThemeMascot?.active) {
+    const busy = !!(state.run || state.collabRunning || state.workflowRunning);
+    const runs = globalThis.StarportWorkflows?.data?.running || [];
+    const ids = busy ? [state.run?.id, ...runs.filter(run => run.chatId === state.chat?.id && run.kind !== 'call').map(run => run.id)] : [];
+    globalThis.StarportThemeMascot.sync(state.chat?.id, busy, ids, state.messages);
+  }
 }
 
 function renderRun() {
@@ -1482,6 +1496,7 @@ function renderRun() {
         {
           revision: row.revision,
           ...(type === 'edit' ? { text: editText, ...(payload?.attachments ? { attachments: payload.attachments } : {}),
+            ...(!row.details?.themeTurn&&globalThis.StarportThemeCommand?.describe(editText)!=null?{viewport:globalThis.StarportThemeCommand.viewport()}:{}),
             ...(editTarget ? { target: next ? { ...editTarget, collab: { ...next, ...expected } } : editTarget } : {}) } : {}),
           ...(type === 'refresh-seats' ? expected : {}),
           ...(type === 'steer' ? { runId: state.run?.id } : {})
@@ -1529,9 +1544,6 @@ function renderRun() {
           el,
           t,
           scope: chatId + ':' + state.run.id,
-          detail: request.method === 'computer/gateway'
-            ? () => api('/computer-use', 'POST', {action:'approval-detail',chatId,id:request.id,runId:approvalRunId})
-            : undefined,
           answer: answer => api('/chats/' + chatId + '/approval', 'POST', {...answer,runId:approvalRunId}),
           onError: error => toast(error.message)
         })

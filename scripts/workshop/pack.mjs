@@ -1,18 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import semver from 'semver';
 import { check, checkPath, packZip, sha256, themeBounds } from '../../src/workshop/archive.mjs';
 import { canonical, makeManifest, verifyManifest } from '../../src/workshop/format.mjs';
 import { regularFile } from '../../src/workshop/storage.mjs';
-
-// Retired Computer Use receipts already occupy 0.4.0. Never give a different
-// package the same version or bump a second time when rebuilding identical bytes.
-export function computerPackageVersion(definition, files, previous) {
-  if (!previous || semver.gt(definition.version, previous.version)) return definition.version;
-  const candidate = packageBytes({ ...definition, version: previous.version }, files);
-  return candidate.sha256 === previous.sha256 ? previous.version : semver.inc(previous.version, 'patch');
-}
 
 export function packageBytes(definition, files) {
   const identity = { dependencies: {}, capabilities: [], ...definition };

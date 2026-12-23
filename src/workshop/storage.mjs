@@ -75,7 +75,7 @@ export class PackageStorage {
     const manifest = verifyManifest(parseJson(bytes, bounds.manifest), item);
     const names = Object.keys(manifest.files), files = new Map();
     const theme = item.type === 'theme';
-    if (theme) check(names.length < themeBounds.count, '主题包包含过多文件', 413);
+    if (theme) check(names.length + 1 <= themeBounds.count, '主题包包含过多文件', 413);
     let total = 0;
     // Reject extra files as well: a dependency imported through relative paths
     // must not be allowed to pick up an unlisted script or package.json.

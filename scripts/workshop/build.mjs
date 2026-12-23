@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { officialArt, isArtFile } from './official-art.mjs';
 import { officialPlugins } from './official-plugins.mjs';
 import { keyFor, signed } from './signing.mjs';
-import { packageBytes, computerPackageVersion } from './pack.mjs';
+import { packageBytes } from './pack.mjs';
 import { check, sha256 } from '../../src/workshop/archive.mjs';
 import { openPackage, verifyCatalog, verifyItem } from '../../src/workshop/format.mjs';
 import { catalogEngine, catalogName, legacyEntries } from '../../src/workshop/catalog-version.mjs';
@@ -53,16 +53,10 @@ for (const definition of definitions) {
     if (definition.type !== 'plugin' && isArtFile(path)) write(join(out, 'art', path), bytes);
   }
   const repo = definition.type === 'plugin' ? project : artRepo;
-  let packageVersion = version;
-  if (definition.id === 'computer-use') {
-    const seed = verifyCatalog(JSON.parse(readFileSync(join(source, 'catalog.json'))), keys);
-    packageVersion = computerPackageVersion({ ...metadata, version, engine }, files,
-      seed.items.find(entry => entry.id === definition.id));
-  }
-  const name = definition.id + '-' + packageVersion;
+  const name = definition.id + '-' + version;
   const base = 'https://github.com/' + repo + '/releases/download/' + release + '/';
   const folder = join(out, 'releases', repo.split('/')[1], release);
-  const item = { version: packageVersion, engine, capabilities: [], dependencies: {}, author: 'StarPort',
+  const item = { version, engine, capabilities: [], dependencies: {}, author: 'StarPort',
     license: 'MIT', discussion, ...metadata, source: 'official', url: base + name + '.zip' };
   const avatar = [...files.keys()].find(path => path.startsWith('public/world/companion-avatars/') && path.endsWith('.png'));
   if (item.type === 'portrait' || avatar) {

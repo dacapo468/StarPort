@@ -49,27 +49,47 @@ test('scan checks provenance, capture and scope before dispatching', async t => 
   assert.equal(prompts.length, 0);
 });
 
-test('scan respects rejection and separates same-title conflicts in both scopes', async t => {
+test('scan holds global proposals for review, respects rejection and never replaces newer project memories', async t => {
   const { store, project, scan, prompts, input, finish } = fixture(t);
   const memory = store.memory;
   const old = [globalPref, rule].map((item, i) => memory.create({
     ...item, content: 'Previous ' + i, project_id: i ? project.id : null
   }, { confirmed: true }));
   scan.start(input);
-  assert.equal((await finish()).created, 2);
+  assert.equal((await finish()).created, 1);
   assert.doesNotMatch(prompts.join(''), /Assistant-only claim|Hidden dispatch|ExampleSecret|Previous/);
-  const candidates = memory.list({ view: 'candidate' }).items;
-  for (const row of candidates) {
-    assert.equal(row.review_reason, 'same_title');
-    assert.equal(row.review_related_id, old[row.project_id ? 1 : 0].id);
-    memory.remove(row.id, row.revision);
-  }
+  const [row, ...rest] = memory.list({ view: 'candidate' }).items;
+  assert.equal(rest.length, 0);
+  assert.equal(row.project_id, null);
+  assert.equal(row.review_reason, 'same_title');
+  assert.equal(row.review_related_id, old[0].id);
+  memory.remove(row.id, row.revision);
+  memory.update(old[1].id, { revision: 1, content: 'Edited by hand' });
   store.message(input.chatIds[0], 'user', 'claude', globalPref.evidence + ' ' + rule.evidence);
+  store.db.prepare("UPDATE messages SET created='2020-01-01T00:00:00.000Z' WHERE chat_id=?").run(input.chatIds[0]);
   scan.start(input);
   assert.equal((await finish()).created, 0);
   assert.equal(prompts.length, 2);
   assert.equal(memory.list({ view: 'candidate' }).total, 0);
-  for (const row of old) assert.equal(memory.get(row.id).content, row.content);
+  assert.deepEqual(old.map(row => memory.get(row.id).content), ['Previous 0', 'Edited by hand']);
+});
+
+test('the later of two statements about the same project topic is kept', async t => {
+  const { store, project, scan, input, compactor, finish } = fixture(t);
+  compactor.reply = () => JSON.stringify([rule]);
+  scan.start(input);
+  assert.equal((await finish()).created, 1);
+  const [first] = store.memory.list({ projectId: project.id }).items;
+  assert.equal(first.content, rule.content);
+  const evidence = '采样结果以后改用毫秒记录';
+  const later = store.message(input.chatIds[0], 'user', 'claude', evidence);
+  store.db.prepare("UPDATE messages SET created='2099-01-01T00:00:00.000Z' WHERE id=?").run(later.id);
+  compactor.reply = () => JSON.stringify([{ ...rule, content: '记录单位是毫秒', evidence }]);
+  scan.start(input);
+  assert.equal((await finish()).created, 1);
+  const { items } = store.memory.list({ projectId: project.id });
+  assert.deepEqual(items.map(row => [row.id, row.content]), [[first.id, '记录单位是毫秒']]);
+  assert.equal(store.memory.list({ view: 'candidate' }).total, 0);
 });
 
 test('stop discards late replies, and an invalid reply does not advance the checkpoint', async t => {
@@ -140,8 +160,8 @@ test('long messages preserve boundary quotes and completed batches survive retri
   scan.start(input);
   assert.equal((await finish()).created, 1);
   assert.ok(prompts.slice(2).every(prompt => !prompt.includes(globalPref.evidence)));
-  assert.equal(store.memory.list({ view: 'confirmed' }).total, 0);
-  assert.equal(store.memory.list({ view: 'candidate' }).total, 2);
+  assert.deepEqual(store.memory.list({ view: 'confirmed' }).items.map(row => row.content), [evidence]);
+  assert.equal(store.memory.list({ view: 'candidate' }).total, 1);
   const next = new HistoryMemoryScan({ store, compactor });
   next.start(input);
   while (next.busy) await delay(5);

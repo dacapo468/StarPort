@@ -124,8 +124,12 @@
           <option value="dark" data-i18n="深色">深色</option>
         </select>
         <button id="zoom-out" type="button" class="icon-button" aria-label="缩小" data-i18n-aria-label="缩小" title="缩小" data-i18n-title="缩小">−</button>
-        <button id="zoom-fit" type="button" class="zoom-label" title="适合宽度" data-i18n-title="适合宽度">100%</button>
+        <input id="zoom-level" class="zoom-level" type="text" inputmode="decimal" maxlength="7" autocomplete="off" spellcheck="false" value="100%"
+          title="输入缩放比例（25%–500%），按回车生效" data-i18n-title="输入缩放比例（25%–500%），按回车生效" aria-label="缩放比例" data-i18n-aria-label="缩放比例">
         <button id="zoom-in" type="button" class="icon-button" aria-label="放大" data-i18n-aria-label="放大" title="放大" data-i18n-title="放大">＋</button>
+        <button id="zoom-fit" type="button" class="icon-button" title="适合宽度" data-i18n-title="适合宽度" aria-label="适合宽度" data-i18n-aria-label="适合宽度">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3"/></svg>
+        </button>
       </div>
       <div class="pdf-frame">
         <div id="pdf-container" class="pdf-container" tabindex="0">

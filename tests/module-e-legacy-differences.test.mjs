@@ -92,7 +92,7 @@ test('a previously poisoned copied_hash cannot override the explicit destination
   assert.deepEqual(copies('candidate').map(m=>m.content),['changed at source']);
 });
 
-test('legacy manual edits stay protected from an assistant while a locally untouched copy follows its own source',t=>{
+test('an assistant update forks a legacy copy, which then stops following its source',t=>{
   const {store,target,create,claim,copies}=fixture(t);
   const old=create('source title');
   const edit=store.memory.update(old.id,{revision:old.revision,content:'manually edited at source'});
@@ -102,13 +102,13 @@ test('legacy manual edits stay protected from an assistant while a locally untou
   assert.equal(copy.source_user_edited,1);
   const chat=store.newChat({project_id:target.id,project_bound:1,world_visible:0});
   const user=store.message(chat.id,'user','codex','Record the new project convention.');
-  const candidate=store.memory.propose(chat,{kind:'knowledge',scope:'project',title:copy.title,content:'suggested replacement',evidence:user.content,
+  const updated=store.memory.propose(chat,{kind:'knowledge',scope:'project',title:copy.title,content:'suggested replacement',evidence:user.content,
     supersedes:copy.id,target_revision:copy.revision},[user]);
-  assert.equal(candidate.status,'candidate');
-  assert.equal(store.memory.get(copy.id).content,edit.content);
+  assert.equal(updated.id,copy.id);assert.equal(updated.source_user_edited,1);
   store.memory.update(old.id,{content:'revised by original owner',revision:edit.revision});
   claim();
-  assert.equal(store.memory.get(copy.id).content,'revised by original owner');
+  assert.equal(store.memory.get(copy.id).content,'suggested replacement');
+  assert.equal(store.memory.get(old.id).content,'revised by original owner');
 });
 
 test('keeping one source contribution preserves a shared copy when a second deleted source is dismissed',t=>{

@@ -357,7 +357,7 @@ test('Edge preserves each conversation’s next companion through navigation and
       const endTool = await start('HOLD_TOOL', tool);
       await open(tool); await wait(busy(tool));
       await click('#composer-provider');
-      assert.equal(await evaluate('document.querySelectorAll("#room-provider-popover .gear-tool").length'), 0);
+      assert.deepEqual(await evaluate('[...document.querySelectorAll("#room-provider-popover > :not(.gear-person)")].map(node => node.className)'), ['gear-add']);
       await click('#composer-provider');
       await endTool();
       await externalBind(tool, {id:null});

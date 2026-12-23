@@ -34,6 +34,24 @@ async function existing(places){
   return (await Promise.all(places.map(async place=>{try{return(await stat(place.path)).isDirectory()?place:null;}catch{return null;}}))).filter(Boolean);
 }
 
+// Chinese by pinyin whatever the system language, after everything else. The zh collation alone
+// would put Chinese before Latin, so each run of Chinese characters is compared separately.
+const pinyin=new Intl.Collator('zh-CN-u-co-pinyin'),plain=new Intl.Collator('en',{sensitivity:'base',numeric:true}),exact=new Intl.Collator('en',{numeric:true});
+const han=/^\p{Script=Han}/u;
+const nameRuns=name=>name.normalize('NFC').match(/\p{Script=Han}+|\d+|[^]/gu)||[];
+function compareRuns(a,b){
+  for(let i=0;i<Math.min(a.length,b.length);i++){
+    const chinese=han.test(a[i]);
+    const order=chinese!==han.test(b[i])?(chinese?1:-1):(chinese?pinyin:plain).compare(a[i],b[i]);
+    if(order)return order;
+  }
+  return a.length-b.length;
+}
+export function sortByName(items){
+  return items.map(item=>({item,runs:nameRuns(item.name)}))
+    .sort((a,b)=>compareRuns(a.runs,b.runs)||exact.compare(a.item.name,b.item.name)).map(({item})=>item);
+}
+
 export async function browseFolders(value,defaultPath,places=userFolders) {
   const path=await directoryPath(value||defaultPath);let entries;
   try{entries=await readdir(path,{withFileTypes:true});}
@@ -44,10 +62,9 @@ export async function browseFolders(value,defaultPath,places=userFolders) {
     if(entry.isSymbolicLink())try{const info=await stat(child);directory=info.isDirectory();file=info.isFile();}catch{}
     return directory?{name:entry.name,path:child}:file?{name:entry.name,file:true}:null;
   }));
-  const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true});
-  const folders=listed.filter(item=>item&&!item.file).sort(byName);
+  const folders=sortByName(listed.filter(item=>item&&!item.file));
   // Files are listed by name only, so the picker shows where something dropped in has landed.
-  const allFiles=listed.filter(item=>item?.file).sort(byName);
+  const allFiles=sortByName(listed.filter(item=>item?.file));
   const files=allFiles.slice(0,FILE_LIST_LIMIT).map(({name})=>({name}));
   const roots=[...(await existing(await places())).map(place=>({...place,kind:'place'})),{label:'主目录',path:homedir(),kind:'place'},{label:'默认工作目录',path:defaultPath,kind:'place'}];
   if(process.platform==='win32'){

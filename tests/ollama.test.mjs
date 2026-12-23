@@ -4,8 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ollamaHost, runOllama, contextWindow, ollamaEffortLevels, ollamaThink,ollamaComputerSelection } from '../src/adapters/ollama.mjs';
-import {openTurnMcp} from '../src/turn-mcp.mjs';
+import { ollamaHost, runOllama, contextWindow, ollamaEffortLevels, ollamaThink } from '../src/adapters/ollama.mjs';
 import { loadModels } from '../src/models.mjs';
 import { PROVIDERS } from '../src/providers.mjs';
 import { PROVIDER_IDS } from '../src/provider-ids.mjs';
@@ -15,7 +14,7 @@ import { createHub } from '../src/server.mjs';
 
 // A stand-in for the local Ollama server: /api/tags, /api/show and a streamed /api/chat.
 async function fakeOllama(t, { models = [{ name: 'qwen3:4b', details: { parameter_size: '4.0B' } }], capabilities = ['completion', 'thinking'],
-  modelInfo = { 'qwen3.context_length': 40960 }, loadedModels=models, chunks, onChat = () => {} } = {}) {
+  modelInfo = { 'qwen3.context_length': 40960 }, chunks, onChat = () => {} } = {}) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -23,9 +22,8 @@ async function fakeOllama(t, { models = [{ name: 'qwen3:4b', details: { paramete
     const data = body ? JSON.parse(body) : null;
     requests.push({ path: req.url, data });
     if (req.url === '/api/tags') return res.end(JSON.stringify({ models }));
-    if (req.url === '/api/ps') return res.end(JSON.stringify({models:loadedModels}));
     if (req.url === '/api/show') {
-      if (!models.some(row => row.name === data.model||row.digest&&'sha256:'+row.digest===data.model)) {
+      if (!models.some(row => row.name === data.model)) {
         res.writeHead(404); return res.end(JSON.stringify({ error: `model '${data.model}' not found` }));
       }
       return res.end(JSON.stringify({ capabilities, model_info: modelInfo }));
@@ -49,44 +47,6 @@ test('Ollama is a provider of its own without native sessions', () => {
   assert.deepEqual(PROVIDERS.ollama.fields.map(field => field.key), ['model', 'effort']);
   assert.ok(DEFAULT_BUDGETS.ollama >= 8);
   for (const preset of Object.values(ACCESS)) assert.deepEqual(preset.ollama, {});
-});
-
-for(const scenario of ['vision','controls','tag-changed','loaded-digest-changed'])test(`Ollama computer turn pins the digest and handles ${scenario} safely`,async t=>{
-  const model='qwen3:4b',digest='a'.repeat(64),models=[{name:model,digest}],events=[],controller=new AbortController();
-  const loadedModels=[{name:`sha256-${digest}:latest`,digest}];
-  const {host,requests}=await fakeOllama(t,{models,loadedModels,capabilities:['tools',...scenario==='controls'?[]:['vision']],onChat(body,res){
-    const first=body.messages.length===1;
-    if(first&&scenario==='tag-changed')models[0].digest='b'.repeat(64);
-    if(first&&scenario==='loaded-digest-changed')loadedModels[0].digest='b'.repeat(64);
-    res.end(JSON.stringify({model:body.model,done:true,message:first?{thinking:'private reasoning',tool_calls:[{function:{name:'computer_inspect',arguments:{}}}]}:{content:'done'}})+'\n');
-    return true;
-  }});
-  const runtime={env:{OLLAMA_HOST:host}};
-  const {observation}=await ollamaComputerSelection(runtime,model);
-  assert.equal(observation,scenario==='controls'?'controls':'image');
-  let calls=0;
-  const turn=await openTurnMcp('computer-use',{transport:'direct',computer:true,observation,instructions:'fixture',
-    confirmIdentity(){},suspendIdentity(){},
-    tools:[{name:'computer_inspect',description:'inspect',inputSchema:{type:'object'}}],call(){
-      calls++;
-      return {content:[{type:'text',text:'private result'},{type:'image',data:'aGk='}]};
-    }},controller.signal);
-  t.after(()=>controller.abort());
-  assert.equal(turn.url,undefined);
-  const running=runOllama({runtime,options:{model,computerModelDigest:digest},turnMcp:turn,signal:controller.signal,prompt:'fixture',emit:e=>events.push(e)});
-  if(scenario.endsWith('-changed')){
-    await assert.rejects(running,{code:'computer_authorization_changed'});
-    assert.equal(calls,0);
-  }else{
-    await running;
-    assert.equal(calls,1);
-    const chats=requests.filter(row=>row.path==='/api/chat');
-    assert.ok(chats.every(row=>row.data.model==='sha256:'+digest));
-    const tool=chats[1].data.messages.at(-1);
-    assert.equal(tool.role,'tool');
-    assert.deepEqual(tool.images,scenario==='vision'?['aGk=']:undefined);
-    assert.doesNotMatch(JSON.stringify(events),/private result|private reasoning|aGk=/);
-  }
 });
 
 test('Ollama supplies the companion reminder with the same chat history',async t=>{

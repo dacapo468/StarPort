@@ -268,8 +268,8 @@ test('the library uses English names, exports the backend payload, and previews 
   assert.match(textOf(dialog), /Scout, aim, fire!.*Built-in · MIT/);
   assert.match(textOf(dialog), /All hands! Let's roll!.*Built-in · MIT/);
   const allHands = withClass(dialog, 'wf-library-card').find(card => textOf(card).includes('Scout, aim, fire!'));
-  assert.ok(textOf(allHands).includes('A lead breaks down the request and delegates research, execution, and a second brain for plan auditing and flaw checking as needed.'));
-  assert.equal(withClass(allHands, 'wf-library-position').length, 4);
+  assert.ok(textOf(allHands).includes('A lead breaks down the request and delegates research, creative and design work, execution, and a second brain for plan auditing and flaw checking as needed.'));
+  assert.equal(withClass(allHands, 'wf-library-position').length, 5);
   assert.doesNotMatch(textOf(allHands), /Plan Auditor/);
   const secondBrain = withClass(allHands, 'wf-library-position').find(seat => textOf(seat).includes('Second Brain · Audit & Flaw Check'));
   assert.match(textOf(secondBrain).trim(), /^Second Brain · Audit & Flaw Check\s+·\s+Optional$/);
@@ -291,7 +291,7 @@ test('the library uses English names, exports the backend payload, and previews 
   assert.equal(f.calls.some(request => request.method === 'POST'), false);
   const preview = textOf(dialog);
   for (const label of ['Scout, aim, fire!', "All hands! Let's roll!", "Let's talk it through", 'Auto-authorized delegation',
-    'Conversation context', 'Author Starport · License MIT', 'Call limit 12', 'Call limit 16', 'Parallel limit 4',
+    'Conversation context', 'Author Starport · License MIT', 'Call limit 16', 'Parallel limit 4',
     'Delegation depth 2', 'Revision limit 1', 'Importing does not activate templates']) assert.ok(preview.includes(label), label);
   await submit(dialog);
   assert.deepEqual(f.calls.find(request => request.method === 'POST'), { path: '/collaborations/import', method: 'POST', body: payload });
@@ -373,7 +373,7 @@ for (const language of ['zh', 'en']) {
     assert.equal(library.length, 5);
     for (const [index, copy] of [
       [0, '默认共享上下文，返工续聊。开启隔离后，每次委派开新工位。'],
-      [1, '可选侦察按需调研。可选副脑事前审方案、事后查漏洞。'],
+      [1, '可选侦察按需调研。可选创作席出设计与样板。可选副脑事前审方案、事后查漏洞。'],
       [2, '协调员派活 → 行动席并行施工与留言板 @ 对表 → 预合并验收后写回'],
       [3, '观点席起草 → 匿名互评 → 主持人综合'],
       [4, '留空产出方时直接复核已有内容。选两位复核方可并行检查。']
@@ -600,7 +600,7 @@ test('draft rules override each worker independently and drop overrides for chan
   const depth = id => labeled(seat(id), '自调用深度', 'input');
   const change = (id, value) => controls(seat(id), 'select')[0].onchange({ target: { value } });
   openRules();
-  assert.deepEqual(rows().map(node => node.dataset.roleId), ['scout', 'builder', 'inspector']);
+  assert.deepEqual(rows().map(node => node.dataset.roleId), ['scout', 'designer', 'builder', 'inspector']);
   assert.equal(depth('scout').value, '2');
   assert.notEqual(depth('scout').getAttribute('readonly'), undefined);
   assert.equal(depth('inspector'), undefined);
@@ -623,6 +623,28 @@ test('draft rules override each worker independently and drop overrides for chan
   const roles = template.roles.map(role => role.id === 'inspector' ? { ...role, kind: 'reviewer' } : role);
   assert.deepEqual(plain(f.W.collabRuleOverrides({ ...template, roles }, stored)), { selfCallDepth: { scout: false } });
   assert.deepEqual(plain(f.W.collabRuleOverrides({ ...template, engine: 'swarm' }, stored)), {});
+});
+
+test('copying a built-in template creates a new template and leaves the original untouched', async () => {
+  const f = fixture({ handle: ({ path, method, body }) => {
+    if (path === '/collaborations' && method === 'POST') return { id: 'collab_copy', ...collabData(plain(body)), builtin: false, customized: false };
+  } });
+  await f.W.load();
+  f.W.openCollabLibrary();
+  const card = withClass(f.dialog(), 'wf-library-card').find(node => textOf(node).includes('军师点头再动手'));
+  button(card, '复制').click();
+  const dialog = f.dialog();
+  assert.match(textOf(dialog), /复制协作模板/);
+  assert.equal(button(dialog, '恢复默认'), undefined);
+  assert.equal(labeled(dialog, '名称', 'input').value, '军师点头再动手（副本）');
+  await submit(dialog);
+  const writes = f.calls.filter(call => call.method !== 'GET');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].path, '/collaborations');
+  assert.equal(writes[0].method, 'POST');
+  assert.equal(writes[0].body.nameEn, 'Scout, aim, fire! (copy)');
+  assert.deepEqual(writes[0].body.roles.map(role => role.id), ['commander', 'scout', 'designer', 'builder', 'inspector']);
+  assert.equal(builtins[1].name, '军师点头再动手');
 });
 
 test('editing, adding and ordering seats sends only the schema fields and reset uses its dedicated body', async () => {
@@ -792,9 +814,9 @@ test('sidebar rows show assigned portraits in template seat order and ignore a r
   f.W.selectSidebarCollab(collabId);
   const section = f.W.collabSection('chat', 'room');
   const seats = withClass(section, 'collab-sidebar-seat');
-  assert.deepEqual(seats.map(seat => seat.dataset.roleId), ['commander', 'scout', 'builder', 'inspector']);
+  assert.deepEqual(seats.map(seat => seat.dataset.roleId), ['commander', 'scout', 'designer', 'builder', 'inspector']);
   assert.deepEqual(walk(section).filter(node => node.getAttribute('src')).map(node => new URL(node.getAttribute('src'), 'http://starport').searchParams.get('name')), ['a.webp', 'a.webp', 'b.webp']);
-  assert.deepEqual(seats.filter(seat => withClass(seat, 'collab-seat-optional').length).map(seat => seat.dataset.roleId), ['scout', 'inspector']);
+  assert.deepEqual(seats.filter(seat => withClass(seat, 'collab-seat-optional').length).map(seat => seat.dataset.roleId), ['scout', 'designer', 'inspector']);
   assert.equal(withClass(section, 'collab-seat-isolated').length, seats.length);
   assert.equal(withClass(section, 'collab-seat-isolated')[0].getAttribute('title'), '独立隔离');
   assert.equal(withClass(section, 'collab-seat-shared').length, 0);
@@ -1222,7 +1244,7 @@ test('legacy backend falls back for first mount, edit, pause, enable and detach'
   const dialog = f.dialog();
   await submit(dialog);
   const payload = {
-    collabId: 'builtin_all_hands', assignments: { commander: null, scout: null, builder: null, inspector: null },
+    collabId: 'builtin_all_hands', assignments: { commander: null, scout: null, designer: null, builder: null, inspector: null },
     active: true, overrides: {}
   };
   assert.deepEqual(f.calls.filter(call => call.method !== 'GET'), [
@@ -2155,7 +2177,7 @@ test('English sidebar translates the duties of the swarm and strategist seats', 
     f.W.selectSidebarCollab(id);
     const section = f.W.collabSection('chat', 'room');
     const titles = withClass(section, 'collab-seat-name').map(node => node.getAttribute('title'));
-    assert.equal(titles.length, id === 'builtin_swarm' ? 5 : 4);
+    assert.equal(titles.length, 5);
     for (const title of titles) {
       assert.match(title, /[A-Za-z]+ [A-Za-z]+/);
       assert.doesNotMatch(title, /\p{Script=Han}/u);

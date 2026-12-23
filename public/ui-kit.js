@@ -94,26 +94,67 @@ globalThis.StarportUI = (() => {
     return node;
   }
 
-  function avatar(c, className = 'room-avatar') {
-    if (c?.avatarImage) {
-      const src = `/api/world/companion-avatar?name=${encodeURIComponent(c.avatarImage)}`;
-      let wrap;
-      const img = el('img', {
-        class: 'room-avatar-img',
-        src,
-        alt: '',
-        draggable: 'false',
-        onerror: () => {
-          if (!wrap) return;
-          wrap.className = className;
-          wrap.replaceChildren();
-          wrap.textContent = c?.avatar || '·';
-        }
-      });
-      wrap = el('span', { class: className + ' has-image', 'aria-hidden': 'true' }, [img]);
-      return wrap;
+  // A picture can arrive after its placeholder was drawn. The page would reuse that
+  // placeholder for the same address, so later requests carry a new version.
+  const avatarVersions = new Map();
+  const avatarPainters = new WeakMap();
+  const avatarRetries = [2000, 8000, 30000];
+
+  function avatarUrl(name) {
+    const version = avatarVersions.get(name);
+    return `/api/world/companion-avatar?name=${encodeURIComponent(name)}` + (version ? '&v=' + version : '');
+  }
+
+  function refreshAvatar(name, version) {
+    if (!name || !version || avatarVersions.get(name) === version) return;
+    avatarVersions.set(name, version);
+    for (const wrap of document.querySelectorAll('[data-avatar-image]')) {
+      if (wrap.dataset.avatarImage === name) avatarPainters.get(wrap)?.();
     }
-    return el('span', { class: className, 'aria-hidden': 'true', text: c?.avatar || '·' });
+    // Profile pictures and the enlarged view use plain images.
+    for (const img of document.querySelectorAll('img[src]')) {
+      if (img.closest('[data-avatar-image]')) continue;
+      const url = new URL(img.src, location.href);
+      if (url.origin !== location.origin) continue;
+      const shown = url.pathname === '/api/world/companion-avatar' ? url.searchParams.get('name')
+        : url.pathname.startsWith('/world/companion-avatars/') ? url.pathname.split('/').pop() : '';
+      if (shown !== name) continue;
+      url.searchParams.set('v', version);
+      img.src = url.pathname + url.search;
+    }
+  }
+
+  function avatar(c, className = 'room-avatar') {
+    if (!c?.avatarImage) return el('span', { class: className, 'aria-hidden': 'true', text: c?.avatar || '·' });
+    let wrap, latest, attempts = 0;
+    const picture = extra => el('img', {
+      class: 'room-avatar-img', src: avatarUrl(c.avatarImage), alt: '', draggable: 'false', ...extra
+    });
+    const failed = () => {
+      if (!wrap) return;
+      wrap.className = className;
+      wrap.replaceChildren();
+      wrap.textContent = c.avatar || '·';
+      if (attempts < avatarRetries.length) {
+        const timer = setTimeout(() => { if (wrap.isConnected) load(); }, avatarRetries[attempts++]);
+        timer?.unref?.();
+      }
+    };
+    // Keep what is on screen until the new picture is ready.
+    const load = () => {
+      const img = latest = picture({
+        onload: () => {
+          if (img !== latest) return;
+          wrap.classList.add('has-image');
+          wrap.replaceChildren(img);
+        },
+        onerror: () => { if (img === latest && !wrap.querySelector('img')) failed(); }
+      });
+    };
+    wrap = el('span', { class: className + ' has-image', 'aria-hidden': 'true', 'data-avatar-image': c.avatarImage },
+      [picture({ onerror: failed })]);
+    avatarPainters.set(wrap, load);
+    return wrap;
   }
 
   function previewAvatars(people, { label = people.map(person => person.name).join(tr('、')), title = label, limit = 3 } = {}) {
@@ -143,6 +184,12 @@ globalThis.StarportUI = (() => {
 
   function textAction(label, onclick, disabled = false) {
     return el('button', { type: 'button', class: 'room-text-action', text: label, disabled, onclick });
+  }
+
+  // A picture the user added: hovering its tile shows a small button that deletes it.
+  function removableTile(tile, label, onRemove) {
+    return el('span', { class: 'sp-removable' }, [tile,
+      el('button', { type: 'button', class: 'sp-removable-x', title: label, 'aria-label': label, onclick: onRemove })]);
   }
 
   function fastModeDescription(provider, models, modelId, { global = false } = {}) {
@@ -303,7 +350,7 @@ globalThis.StarportUI = (() => {
       'aria-checked': item.checked == null ? null : String(item.checked),
       'data-value': item.value ?? null,
       class: [item.className || (item.danger ? 'delete-action' : ''), item.hint ? 'menu-item-hinted' : ''].filter(Boolean).join(' '),
-      text: item.hint ? null : label,
+      text: item.hint || item.lead ? null : label,
       title: item.title || null,
       disabled: !!item.disabled,
       onclick: () => {
@@ -312,7 +359,8 @@ globalThis.StarportUI = (() => {
       }
     });
     // A short muted note on the right, such as a connection state.
-    if (item.hint) node.append(el('span', { text: label }), el('span', { class: 'menu-hint', text: item.hint }));
+    if (item.lead) node.append(item.lead, el('span', { text: label }));
+    else if (item.hint) node.append(el('span', { text: label }), el('span', { class: 'menu-hint', text: item.hint }));
     return node;
   }
 
@@ -737,5 +785,5 @@ globalThis.StarportUI = (() => {
     };
   }
 
-  return { el, icon, avatar, previewAvatars, replyHeader, iconButton, textAction, optionSwitch, fastModeDescription, field, showDialog, closeDialog, isCurrentDialog, confirmDialog, menu, closeMenu, segmented, serviceName, hasModel, modelPicker, gearPicker, effortName, isImplicitDefaultGear, gearDisplayName, requireGearSupport, gearUpgradeError, gearListMatches, verifyGearList, providerConnection, invalidateModels, PROVIDER_LABELS, syncProviderLabels };
+  return { el, icon, avatar, avatarUrl, refreshAvatar, previewAvatars, replyHeader, iconButton, textAction, removableTile, optionSwitch, fastModeDescription, field, showDialog, closeDialog, isCurrentDialog, confirmDialog, menu, closeMenu, segmented, serviceName, hasModel, modelPicker, gearPicker, effortName, isImplicitDefaultGear, gearDisplayName, requireGearSupport, gearUpgradeError, gearListMatches, verifyGearList, providerConnection, invalidateModels, PROVIDER_LABELS, syncProviderLabels };
 })();

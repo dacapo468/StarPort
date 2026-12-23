@@ -4,10 +4,8 @@ import { join } from 'node:path';
 const pdfjs = 'public/vendor/pdfjs/';
 const citationPdfjs = 'src/citation-check/ui/pdfjs/';
 const sharedTeX = ['src/latex/build.mjs', 'src/latex/project.mjs', 'src/latex/inputs.mjs'];
-const coreComputerFiles = new Set([
-  'src/computer-use/antigravity-profile.mjs',
-  'src/computer-use/capabilities.mjs',
-]);
+// The desktop drivers belong to QuietUse, which ships on its own.
+const standalone = 'src/computer-use/';
 
 const plugins = [
   {
@@ -15,12 +13,6 @@ const plugins = [
     description: '核查文稿或论文中的文献引用与论断一致性，在对话顶栏和 LaTeX 编辑器中提供入口。',
     descriptionEn: 'Check whether citations support the claims in a draft or paper. Open from the chat toolbar or LaTeX editor.',
     paths: ['src/citation-check/'],
-  },
-  {
-    id: 'computer-use', title: '电脑操作', titleEn: 'Computer Use',
-    description: '授权一扇 Windows 窗口或一个 Edge、Chrome 标签页，后台点击、输入、按键、滚动和拖动。支持的窗口可保持最小化。',
-    descriptionEn: 'Click, type, press keys, scroll and drag in one authorized Windows window or Edge or Chrome tab. Supported targets can stay minimized.',
-    paths: ['src/computer-use/'],
   },
   {
     id: 'edge-bridge', title: 'Microsoft Edge 与视频字幕', titleEn: 'Microsoft Edge and Video Captions',
@@ -50,8 +42,7 @@ const plugins = [
 ].map(plugin => ({ ...plugin, entry: 'src/plugins/' + plugin.id + '.mjs' }));
 
 export function isOptionalFile(relativePath) {
-  if (coreComputerFiles.has(relativePath)) return false;
-  return plugins.some(({ entry, paths }) => relativePath === entry || paths.some(path =>
+  return relativePath.startsWith(standalone) || plugins.some(({ entry, paths }) => relativePath === entry || paths.some(path =>
     path.endsWith('/') ? relativePath.startsWith(path) : relativePath === path));
 }
 

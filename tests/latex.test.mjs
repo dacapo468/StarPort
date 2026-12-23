@@ -1077,6 +1077,47 @@ test('forced real latexmk refreshes an equal-length edit within the same timesta
   assert.ok(existsSync(join(workspace, 'main.pdf')));
 });
 
+test('opening after a cold start refreshes existing output and reuses concurrent work', {
+  skip: runnable?.synctex ? false : 'TeX (latexmk and synctex) is not runnable here', timeout: 90000
+}, async t => {
+  const workspace = project({
+    'paper/main.tex': '\\documentclass{article}\n\\begin{document}\nFresh preview marker.\n\n\\end{document}\n'
+  });
+  const rootRel = 'paper/main.tex', outDir = join(workspace, 'paper');
+  await new Promise((resolve, reject) => execFile(runnable.latexmk, ['-pdf', '-norc', '-interaction=nonstopmode', '-synctex=0', 'main.tex'],
+    { cwd: outDir, timeout: 40000, windowsHide: true }, error => error ? reject(error) : resolve()));
+  assert.ok(existsSync(join(outDir, 'main.pdf')));
+  assert.ok(!existsSync(join(outDir, 'main.synctex.gz')));
+
+  const builds = new LatexBuilds({ tools: async () => runnable });
+  const store = new Store(':memory:'), editor = new LatexEditor(store, { builds, tools: async () => runnable });
+  t.after(async () => { await builds.close(); store.close(); });
+  const chat = store.newChat({ workspace });
+  const post = (route, body) => editor.handle('/api/latex/' + route, 'POST', async () => ({ chatId: chat.id, ...body }));
+  const initial = await post('link', { root: rootRel });
+  assert.equal(initial.data.build.id, 0);
+  const open = () => post('compile', { root: rootRel, force: true, after: initial.data.build.id });
+  const [{ data: first }, { data: concurrent }] = await Promise.all([open(), open()]);
+  assert.equal(first.state, 'running');
+  assert.equal(concurrent.state, 'running');
+  assert.equal(concurrent.id, first.id);
+  const proj = await editor.linked(chat);
+  await until(() => builds.status(proj).state === 'idle', 45000);
+  const done = builds.status(proj);
+  assert.equal(done.buildId, first.id);
+  assert.equal(done.ok, true, done.tail);
+  assert.deepEqual((await open()).data, done, 'an open based on the old snapshot reuses the completed build');
+  assert.ok(existsSync(join(outDir, 'main.synctex.gz')));
+  const pdf = await editor.handle('/api/latex/pdf', 'GET', null, { url: new URL('http://localhost/?' +
+    new URLSearchParams({ chatId: chat.id, b: done.pdfId })) });
+  assert.ok(pdf.body.equals(readFileSync(join(outDir, 'main.pdf'))));
+  const { boxes } = await editor.synctex(chat, { to: 'pdf', path: rootRel, line: 3, pdfId: done.pdfId });
+  assert.ok(boxes.length);
+  const { page, left, top, height } = boxes[0];
+  assert.deepEqual(await editor.synctex(chat, { page, x: left + 20, y: top + height / 2, pdfId: done.pdfId }),
+    { source: { path: rootRel, line: 3 } });
+});
+
 test('a real TeX build: bibliography, SyncTeX both ways, and located errors', { skip: runnable ? false : 'TeX (latexmk) is not runnable here', timeout: 180000 }, async t => {
   const rootRel = '论文 文件/我的 论文.tex';
   const dir = project({

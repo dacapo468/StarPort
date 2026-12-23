@@ -29,9 +29,12 @@ globalThis.StarportWorkshop = (() => {
   const isCommunityCode = item => item.source === 'community' && item.type === 'plugin';
 
   let catalog, loadError = '', sourceError = '';
-  let visible = false, selectedId = null, pending = null;
+  let visible = false, selectedId = null, catalogAction = null;
   let reading = false, readAgain = false, catalogRevision = 0, timer;
   const failures = new Map();
+  // One job per item, in click order. Jobs beyond the limit wait here, where they can be cancelled.
+  const jobs = new Map();
+  const parallelJobs = 2;
   const previewObserver = globalThis.IntersectionObserver && new IntersectionObserver(entries => {
     for (const { isIntersecting, target } of entries) {
       if (!isIntersecting) continue;
@@ -46,7 +49,7 @@ globalThis.StarportWorkshop = (() => {
     return sizes.get(i18n.locale).format(bytes / (bytes >= 1048576 ? 1048576 : 1024)) + (bytes >= 1048576 ? ' MiB' : ' KiB');
   }
   function visual(item) {
-    const official = { 'focus-timer': 'clock', 'citation-check': 'book', latex: 'exam', 'edge-bridge': 'external', 'computer-use': 'sliders' };
+    const official = { 'focus-timer': 'clock', 'citation-check': 'book', latex: 'exam', 'edge-bridge': 'external' };
     const symbols = { workflow: 'flow', companion: 'collab', player: 'heart', portrait: 'star', world: 'star', theme: 'star', plugin: 'process' };
     const symbol = item.source === 'official' && Object.hasOwn(official, item.id) ? official[item.id] : symbols[item.type];
     const icon = StarportUI.icon(symbol, 'workshop-symbol');
@@ -84,9 +87,11 @@ globalThis.StarportWorkshop = (() => {
   }
 
   function itemStatus(item) {
-    if (item.removing || pending?.id === item.id && pending.action === 'remove') return '正在卸载…';
-    if (pending?.id === item.id && pending.action === 'portrait') return pending.label;
-    if (pending?.id === item.id || item.status === 'downloading') return item.offlineInstall ? '正在安装…' : '正在下载…';
+    const job = jobs.get(item.id);
+    if (job && !job.running) return '排队中…';
+    if (item.removing || job?.action === 'remove') return '正在卸载…';
+    if (job?.action === 'portrait') return job.label;
+    if (job || item.status === 'downloading') return item.offlineInstall ? '正在安装…' : '正在下载…';
     if (item.local) return '本地源码';
     if (!item.compatible) return '当前星港版本不兼容';
     if (item.repair) return '需要修复';
@@ -97,18 +102,28 @@ globalThis.StarportWorkshop = (() => {
     return '';
   }
 
+  function jobButton(item, action, label, key, run, { primary = false, danger = false, disabled = false } = {}) {
+    const job = jobs.get(item.id);
+    if (job?.action === action && !job.running) {
+      // The second half of a double-click must not undo the first.
+      return button('取消排队', key, event => { if (event.detail < 2) cancelJob(item.id); });
+    }
+    return button(label, key, run, {
+      primary, danger, disabled: disabled || !!job || item.removing || portraits.busy(item.id) || item.status === 'downloading'
+    });
+  }
+
   function primaryAction(item, primary = false) {
     if (remote) return null;
     if (item.cleanupPending) return removeAction(item, '重试清理', primary);
+    if (item.retired) return removeAction(item, '卸载', primary);
     if (item.local || !item.compatible || !item.version || !checksum(item)) return null;
     if (item.included && !item.repair && !item.updateAvailable) return null;
     if (item.installed && !item.updateAvailable && !item.repair) return null;
     const retry = failures.get(item.id)?.action === 'install' || item.status === 'error';
     const label = retry ? '重试' : item.installed ? '更新'
       : item.type === 'portrait' || item.type === 'world' ? '下载' : '安装';
-    return button(label, 'install:' + item.id, () => install(item), {
-      primary, disabled: !!pending || item.removing || portraits.busy(item.id) || item.status === 'downloading'
-    });
+    return jobButton(item, 'install', label, 'install:' + item.id, () => install(item), { primary });
   }
 
   function renderRow(item) {
@@ -179,20 +194,18 @@ globalThis.StarportWorkshop = (() => {
     const { companionId, portrait } = choice;
     const download = !portrait.src && portrait.downloadable;
     const current = !!portrait.src && portrait.id === choice.current;
-    const busy = pending?.id === item.id && pending.action === 'portrait' && pending.label;
-    const action = button(busy || (current ? '当前立绘' : '设为立绘'),
-      'portrait:' + item.id, () => mutate('portrait', item, { companionId, portrait, download }), {
-        primary: true, disabled: !!pending || item.removing || portraits.busy(item.id) ||
-          item.status === 'downloading' || current || (!portrait.src && !download)
+    const job = jobs.get(item.id);
+    const own = job?.action === 'portrait';
+    const action = jobButton(item, 'portrait', own ? job.label : current ? '当前立绘' : '设为立绘',
+      'portrait:' + item.id, () => enqueue('portrait', item, { companionId, portrait, download }), {
+        primary: true, disabled: current || (!portrait.src && !download)
       });
-    if (!busy && download) action.textContent = portraits.downloadLabel(item.bytes);
+    if (!own && download) action.textContent = portraits.downloadLabel(item.bytes);
     return action;
   }
 
   function removeAction(item, label, primary = false) {
-    return button(label, 'remove:' + item.id, () => mutate('remove', item), {
-      primary, danger: true, disabled: !!pending || item.removing || portraits.busy(item.id) || item.status === 'downloading'
-    });
+    return jobButton(item, 'remove', label, 'remove:' + item.id, () => enqueue('remove', item), { primary, danger: true });
   }
 
   function renderDetails(item) {
@@ -205,7 +218,7 @@ globalThis.StarportWorkshop = (() => {
     ].filter(([, value]) => value);
     const state = itemStatus(item);
     const error = failures.get(item.id);
-    const remove = item.installed && !item.cleanupPending && !item.local && !remote && !(item.type === 'portrait' && item.included)
+    const remove = item.installed && !item.retired && !item.cleanupPending && !item.local && !remote && !(item.type === 'portrait' && item.included)
       ? removeAction(item, item.type === 'portrait' ? '移除本地文件' : error?.action === 'remove' ? '重试卸载' : '卸载') : null;
     const choice = portraitChoice(item);
     const usePortrait = portraitAction(item, choice);
@@ -255,18 +268,18 @@ globalThis.StarportWorkshop = (() => {
     const githubOnly = catalog?.mirrorAvailable === false && !catalog.localAvailable;
     source.hidden = githubOnly;
     source.value = catalog?.source || 'auto';
-    source.disabled = remote || !catalog || !!pending;
+    source.disabled = remote || !catalog || !!catalogAction || jobs.size > 0;
     const resolved = catalog?.activeSource;
     activeSource.hidden = !githubOnly && (!['cn', 'github', 'local'].includes(resolved) || resolved === catalog.source);
     activeSource.textContent = githubOnly ? 'GitHub' : activeSource.hidden ? '' : t('当前使用 {source}', {
       source: t(resolved === 'local' ? '本机离线目录' : sources[resolved])
     });
-    refreshButton.disabled = remote || !!pending || !!catalog?.refreshing;
+    refreshButton.disabled = remote || !!catalogAction || jobs.size > 0 || !!catalog?.refreshing;
     const notices = [
       (loadError || sourceError || catalog?.error) && notice(loadError || sourceError || catalog.error),
       catalog?.offline && t(catalog.items.some(item => item.offlineInstall)
         ? '本版官方插件可离线安装。' : '正在使用离线目录。'),
-      (pending?.action === 'refresh' || pending?.action === 'source') && t('正在刷新目录…'),
+      catalogAction && t('正在刷新目录…'),
       remote && t('请在电脑端管理工坊内容。')
     ].filter(Boolean);
     note.replaceChildren(...notices.map(message => el('span', { text: message })));
@@ -296,7 +309,7 @@ globalThis.StarportWorkshop = (() => {
       }
     }
     if (focusKey && !focused.isConnected && document.activeElement === document.body) {
-      const itemTitle = focusKey.startsWith('install:') && focusTarget(focusKey.replace('install:', 'details:'));
+      const itemTitle = focusTarget(focusKey.replace(/^(?:install|portrait|remove):/, 'details:'));
       (focusTarget(focusKey) || itemTitle || $('#workshop-item-name') || search).focus({ preventScroll: true });
     }
   }
@@ -324,6 +337,7 @@ globalThis.StarportWorkshop = (() => {
     try {
       const result = await api('/workshop');
       if (revision === catalogRevision) saveCatalog(result);
+      else readAgain = true;
     } catch (error) {
       if (revision === catalogRevision) loadError = error.status === 404 ? '工坊目录暂不可用。' : error.message;
     } finally {
@@ -336,13 +350,62 @@ globalThis.StarportWorkshop = (() => {
     }
   }
 
-  async function mutate(action, item, data) {
-    if (remote || pending) return;
-    pending = { action, id: item?.id };
-    if (action === 'portrait') pending.label = data.download ? '正在下载立绘' : '正在保存…';
-    if (item) failures.delete(item.id);
-    else sourceError = '';
+  async function changeCatalog(action, data) {
+    if (remote || catalogAction || jobs.size) return;
+    catalogAction = action;
+    sourceError = '';
     render();
+    try {
+      const result = await (action === 'source' ? api('/workshop/source', 'PATCH', data) : api('/workshop/refresh', 'POST', {}));
+      catalogRevision++;
+      saveCatalog(result);
+    } catch (error) {
+      sourceError = error.message;
+    } finally {
+      catalogAction = null;
+      startJobs();
+      render();
+      scheduleRefresh();
+    }
+  }
+
+  function enqueue(action, item, data) {
+    if (remote || jobs.has(item.id)) return;
+    const label = action !== 'portrait' ? '' : data.download ? '正在下载立绘' : '正在保存…';
+    jobs.set(item.id, { action, item, data, label, running: false });
+    failures.delete(item.id);
+    startJobs();
+    render();
+  }
+
+  function cancelJob(id) {
+    if (!jobs.get(id) || jobs.get(id).running) return;
+    jobs.delete(id);
+    startJobs();
+    render();
+  }
+
+  // Order matters between a package and its dependency, and between two portraits for one companion.
+  function related(a, b) {
+    return Object.hasOwn(a.item.dependencies ?? {}, b.item.id) || Object.hasOwn(b.item.dependencies ?? {}, a.item.id) ||
+      a.action === 'portrait' && b.action === 'portrait' && a.data.companionId === b.data.companionId;
+  }
+
+  function startJobs() {
+    if (catalogAction) return;
+    const earlier = [];
+    let running = [...jobs.values()].filter(job => job.running).length;
+    for (const job of jobs.values()) {
+      if (!job.running && running < parallelJobs && !earlier.some(other => related(job, other))) {
+        job.running = true;
+        running++;
+        void runJob(job);
+      }
+      earlier.push(job);
+    }
+  }
+
+  async function runJob({ action, item, data }) {
     try {
       if (action === 'portrait') {
         await globalThis.StarportAgentsRoom.savePortraitSelection(data.companionId, data.portrait.id, undefined, data.portrait,
@@ -350,23 +413,19 @@ globalThis.StarportWorkshop = (() => {
         catalogRevision++;
         await refresh();
       } else {
-        const path = item ? itemPath(item.id) : '/workshop';
-        const result = await (
-          action === 'remove' ? (item.type === 'portrait'
-            ? globalThis.StarportAgentsRoom.removePortraitFiles(item.id) : api(path, 'DELETE'))
-            : action === 'source' ? api(path + '/source', 'PATCH', data)
-            : api(path + '/' + action, 'POST', data)
-        );
+        const path = itemPath(item.id);
+        const result = await (action === 'install' ? api(path + '/install', 'POST', data)
+          : item.type === 'portrait' ? globalThis.StarportAgentsRoom.removePortraitFiles(item.id) : api(path, 'DELETE'));
         catalogRevision++;
         saveCatalog(result);
-        if (item?.type === 'portrait') await globalThis.StarportAgentsRoom?.refreshWorldMeta();
+        if (item.type === 'portrait') await globalThis.StarportAgentsRoom?.refreshWorldMeta();
       }
     } catch (error) {
-      if (item) failures.set(item.id, { action, error: error.message });
-      else sourceError = error.message;
+      failures.set(item.id, { action, error: error.message });
       if (action === 'remove' && error.status === 409) await refresh();
     } finally {
-      pending = null;
+      jobs.delete(item.id);
+      startJobs();
       render();
       scheduleRefresh();
     }
@@ -374,15 +433,15 @@ globalThis.StarportWorkshop = (() => {
 
   function install(item) {
     const { version, sha256 } = item;
-    if (remote || pending || !version || !checksum(item)) return;
-    const apply = async confirmed => {
+    if (remote || jobs.has(item.id) || !version || !checksum(item)) return;
+    const apply = confirmed => {
       const current = catalog?.items.find(entry => entry.id === item.id);
       if (!current || current.version !== version || current.sha256 !== sha256 ||
           current.source !== item.source || current.type !== item.type) {
         toast('目录中的版本或校验值已变更，请重新确认。');
         return;
       }
-      await mutate('install', item, { version, sha256, confirmed });
+      enqueue('install', current, { version, sha256, confirmed });
     };
     if (!isCommunityCode(item)) return apply(false);
     const name = title(item) + ' ' + version;
@@ -405,9 +464,9 @@ globalThis.StarportWorkshop = (() => {
       ],
       footer: [cancel, confirm],
       focus: cancel,
-      onsubmit: async () => {
+      onsubmit: () => {
         ui.closeDialog();
-        await apply(true);
+        apply(true);
       }
     });
   }
@@ -426,11 +485,11 @@ globalThis.StarportWorkshop = (() => {
   search.addEventListener('input', render);
   for (const filter of [origin, type]) filter.addEventListener('change', render);
   source.addEventListener('change', () => {
-    if (source.value !== catalog?.source) void mutate('source', null, { source: source.value });
+    if (source.value !== catalog?.source) void changeCatalog('source', { source: source.value });
   });
   refreshButton.addEventListener('click', () => {
     if (loadError) void refresh();
-    else void mutate('refresh', null, {});
+    else void changeCatalog('refresh');
   });
   window.addEventListener('starport-language-changed', relabel);
   relabel();

@@ -7,7 +7,7 @@ function pageOperation(url,op,args){
   const key='__starportBoundPage';
   if(op==='reset'){delete globalThis[key];return {};}
   if(op==='dimensions')return {w:innerWidth,h:innerHeight,scale:visualViewport?.scale??1};
-  if(op==='visibility')return {hidden:document.hidden};
+  if(op==='visibility')return {hidden:document.hidden,...document.fullscreenElement?{pageFullscreen:true}:{}};
   const view=()=>[innerWidth,innerHeight,scrollX,scrollY,devicePixelRatio,visualViewport?.scale,
     visualViewport?.offsetLeft,visualViewport?.offsetTop].join('/');
   const parent=n=>n.assignedSlot||n.parentElement||n.getRootNode().host;
@@ -144,13 +144,22 @@ function pageOperation(url,op,args){
     return ancestor(n,v=>v.matches('.cm-content,.cm-editor,.CodeMirror,.CodeMirror-code,.monaco-editor,.inputarea,'+
       '.native-edit-context,.ace_editor,.ace_text-input,.xterm,.xterm-helper-textarea'));
   }
-  function editType(n){
+  function editType(n,host){
     if(!n?.isConnected||n.ownerDocument!==document&&!frames?.has(n.ownerDocument)||n.matches(':disabled')||n.readOnly||
       ancestor(n,a=>protectedNode(a)||a.matches('[aria-readonly="true"]'))||
       /(password|one-time-code|cc-|webauthn)/i.test(n.getAttribute('autocomplete')||''))return;
     if(partialEditor(n)||confidential(n)||ancestor(n,v=>v.matches('[aria-hidden="true"]')))return;
     const mask=n.ownerDocument.defaultView.getComputedStyle(n).webkitTextSecurity;
     if(mask&&mask!=='none')return;
+    // Mixed documents may contain links, widgets or images. A visible,
+    // literal paragraph can be addressed independently without flattening
+    // its siblings. The host, paragraph and text run must survive focus.
+    if(host){
+      if(n.parentElement===host&&editType(host)==='plain'&&is(n,'p')&&textElement(n,true)&&
+        n.childNodes.length===1&&n.firstChild.nodeType===Node.TEXT_NODE&&n.firstChild.data.trim()&&
+        n.innerText===n.firstChild.data&&n.firstChild.length<=1800)return 'plain';
+      return;
+    }
     if(is(n,'input')&&formatted.has(n.type)){
       if(n.validity.badInput||!inputFormat(n,n.type))return;
       return n.type;
@@ -737,6 +746,9 @@ function pageOperation(url,op,args){
     const reader=request&&previous?.snapshot===request.webSnapshot&&previous?.nodes?.get(request.readKey);
     if(request&&(!reader?.canPage||reader.role!=='Edit'))return error('web_view_changed');
     const state=globalThis[key]={snapshot:uid(),nodes,frames,view:view(),allowEdit:args.allowEdit===true};
+    // Keep the document and viewport guard for coordinates, but do not walk
+    // the DOM, query editor values or mint field tokens for a visual-only read.
+    if(args.screenOnly===true)return {items:[],snapshot:state.snapshot,width:innerWidth,height:innerHeight};
     if(args.passages===true){
       if(!args.allowRead||!args.textRange||request||args.scanMore||!document.body||visualViewport?.scale!==1)
         return error('invalid_control');
@@ -777,22 +789,31 @@ function pageOperation(url,op,args){
       }
       return !old&&!now;
     }
-    function add(node,role,transfer){
+    function add(node,role,transfer,host){
       if(items.length>=maxItems||!node||dropNodes.has(node)||
-        ancestor(node,v=>v!==node&&v.matches('[contenteditable]')||v.matches('[aria-hidden="true"]')))return;
+        ancestor(node,v=>v!==node&&v!==host&&v.matches('[contenteditable]')||v.matches('[aria-hidden="true"]')))return;
       const p=point(node);
       if(!p)return;
       const name=label(node,role);
       const same=reader&&reader.node===node&&reader.doc===node.ownerDocument&&
         reader.name===name&&attached(reader)&&sameContainer(reader.doc)&&role==='Edit'&&reader.domId===node.id;
       const id=same?request.readKey:uid();
-      let type=role==='Edit'?editType(node):null;
+      let type=role==='Edit'?editType(node,host):null;
       const inline=args.inlineText===true;
       const flow=type==='plain'?plainFlow(node,false,inline):undefined;
-      if(type==='plain'&&!flow)type=null;
+      if(host&&!flow)return;
+      if(type==='plain'&&!flow){
+        if(inline&&args.allowRead&&!request&&node.children.length>1&&node.children.length<=256&&
+           node.querySelector(':scope > :is(h1,h2,h3,h4,h5,h6,ul,ol,blockquote,figure),:scope > p img')){
+          for(const paragraph of node.children){
+            if(is(paragraph,'p'))add(paragraph,'Edit',undefined,node);
+          }
+        }
+        type=null;
+      }
       const format=inputFormat(node,type);
       let editable=!!type&&(state.allowEdit||read(node,type)==='');
-      const available=keys(role,type),checked=controlState(node),range=slider(node);
+      const available=host?[]:keys(role,type),checked=controlState(node),range=slider(node);
       if(role==='Slider'&&!range)return;
       const targeted=!request&&include(role,name);
       let text;
@@ -804,14 +825,19 @@ function pageOperation(url,op,args){
           text=value;fieldsLeft--;charactersLeft-=text.length;
         }
       }
-      if(flow?.styled&&!text)editable=false;
+      // Enter can submit a form. Offer it only for a complete, authorized,
+      // nonblank single-line value. Never infer the value from the prompt.
+      const submit=text?.trim()&&['text','search'].includes(type)&&node.validity.valid?
+        {value:text,form:node.form,action:node.form?.action,method:node.form?.method,target:node.form?.target}:undefined;
+      if(submit)available.push('Enter');
+      if((host||flow?.styled)&&!text)editable=false;
       let options=choices(node);
       if(options?.length>optionsLeft)options=undefined;
       if(options)optionsLeft-=options.length;
       const original=options&&Array.from(node.options,o=>[o,o.value,o.label]);
       const doc=node.ownerDocument,frame=frames.get(doc);
       if(transfer)dropNodes.add(node);
-      const textRange=args.textRange===true&&!!text&&['text','search','textarea','plain'].includes(type)&&!confidential(node);
+      const textRange=!host&&args.textRange===true&&!!text&&['text','search','textarea','plain'].includes(type)&&!confidential(node);
       const area=args.scrollMetrics===true&&role==='Edit'&&areaEditor(node);
       // Page reads re-resolve the very same element and document. This is a
       // separate, non-editable result, never a prefix in item.text.
@@ -827,8 +853,8 @@ function pageOperation(url,op,args){
       const metric=args.scrollMetrics===true?{}:undefined;
       const scrollDirections=scrollArea?directions(node,role,metric):undefined;
       const extent=scrollArea&&metric?extentOf(node,role):undefined;
-      nodes.set(id,{node,doc,p,path:lineage(node),flow,area,extent,textRange,transfer,...canPage?{canPage,domId:node.id}:{},...transfer?{host:node.parentNode,domId:node.id}:{},role,name,type,format,editable,options,original,checked,available,range,offsets:offsets(node)});
-      items.push({role,key:id,...editable&&flow?.styled?{patchOnly:true}:{},...canPage?{canPage}:{},...pageValue!==undefined?{pageValue}:{},...metric,...scrollDirections?{scrollDirections}:{},...p,...transfer?{transfer}:{},...frame?{frame:frame.ordinal}:{},label:name,editable,...format?{format}:{},...text!==undefined?{text}:{},...textRange?{textRange:true}:{},...checked?{state:checked}:{},
+      nodes.set(id,{node,doc,p,path:lineage(node),paragraphHost:host,flow,submit,area,extent,textRange,transfer,...canPage?{canPage,domId:node.id}:{},...transfer?{host:node.parentNode,domId:node.id}:{},role,name,type,format,editable,options,original,checked,available,range,offsets:offsets(node)});
+      items.push({role,key:id,...editable&&(host||flow?.styled)?{patchOnly:true}:{},...canPage?{canPage}:{},...pageValue!==undefined?{pageValue}:{},...metric,...scrollDirections?{scrollDirections}:{},...p,...transfer?{transfer}:{},...frame?{frame:frame.ordinal}:{},label:name,editable,...format?{format}:{},...text!==undefined?{text}:{},...textRange?{textRange:true}:{},...checked?{state:checked}:{},
         ...range?{range}:{},...available.length?{keys:available}:{},...options?{options}:{}});
     }
     const rows=args.tableRows===true&&args.allowRead===true&&!request;
@@ -952,12 +978,13 @@ function pageOperation(url,op,args){
   }
   if(op==='written'){
     const n=entry?.node;
-    return {confirmed:!!entry?.type&&editType(n)===entry.type&&read(n,entry.type)===args.value&&
+    return {confirmed:!!entry?.type&&editType(n,entry.paragraphHost)===entry.type&&read(n,entry.type)===args.value&&
       (entry.type!=='plain'||sameMarks(entry.flow,plainFlow(n,false,entry.flow.extended),entry.patch))&&
       (!entry.format||n.validity.valid&&JSON.stringify(inputFormat(n,entry.type))===JSON.stringify(entry.format))};
   }
   if(state.view!==view()||visualViewport?.scale!==1)return error('web_view_changed');
-  if(op==='frame')return {valid:true};
+  if(op==='frame')return {valid:true,...document.fullscreenElement?{pageFullscreen:true}:{},
+    ...window.length>0?{hasSubframes:true}:{}};
   function spanStart(text,piece){
     if(args.matchAt===undefined){
       const i=text.indexOf(piece);
@@ -967,7 +994,7 @@ function pageOperation(url,op,args){
     return Number.isSafeInteger(i)&&i>=0&&text.slice(i,i+piece.length)===piece?i:-1;
   }
   if(state.passages){
-    if(!entry||!(op==='textRange'||op==='selectedText')||!entry.v.select)return error('invalid_control');
+    if(!entry||!['textRange','selectedText','copyText'].includes(op)||!entry.v.select)return error('invalid_control');
     const {node,t,source,v}=entry,{expected,piece}=args;
     if(!node.isConnected||t.parentElement!==node||t.data!==source||!same(entry.offsets)||v.text!==expected)
       return error('web_view_changed');
@@ -981,6 +1008,7 @@ function pageOperation(url,op,args){
        end!==source.length&&spans.containing(end)?.index!==end)return error('invalid_control');
     const range=document.createRange(),sel=window.getSelection();
     range.setStart(t,start);range.setEnd(t,end);
+    if(op==='copyText')return {confirmed:range.toString()===piece};
     if(op==='textRange'){
       const a=active();
       if(!sel||sel.rangeCount>1||!sel.isCollapsed&&!sameSelection(sel,range)||
@@ -1030,10 +1058,11 @@ function pageOperation(url,op,args){
     // Check every waypoint and sample the connecting lines in this document
     // before pressing. A forbidden point aborts the entire gesture.
     const pts=args.points;
-    if(!Array.isArray(pts)||pts.length<3||pts.length>14)return error('invalid_coordinates');
+    if(!Array.isArray(pts)||pts.length<3||pts.length>130)return error('invalid_coordinates');
+    let budget=24000;
     for(let i=1;i<pts.length;i++){
       const a=pts[i-1],b=pts[i],count=Math.max(1,Math.ceil(Math.hypot(a.x-b.x,a.y-b.y)/8));
-      if(!Number.isInteger(count)||count>1500)return error('invalid_coordinates');
+      if(!Number.isInteger(count)||count>1500||(budget-=count)<0)return error('invalid_coordinates');
       for(let j=0;j<=count;j++){
         const x=Math.round(a.x+(b.x-a.x)*j/count),y=Math.round(a.y+(b.y-a.y)*j/count);
         if(!at(x,y))return error('invalid_coordinates');
@@ -1048,7 +1077,7 @@ function pageOperation(url,op,args){
     if(!p||!same(entry.offsets)||p.x!==entry.p.x||p.y!==entry.p.y||entry.name!==label(n,entry.role))
       return error('web_view_changed');
     if(controlState(n)!==entry.checked)return error('control_changed');
-    if(op==='textRange'||op==='selectedText'){
+    if(op==='textRange'||op==='selectedText'||op==='copyText'){
       const {expected,piece}=args;
       if(!entry.textRange||editType(n)!==entry.type||confidential(n)||typeof piece!=='string'||!piece||
           typeof expected!=='string'||!expected)return error('invalid_control');
@@ -1060,6 +1089,9 @@ function pageOperation(url,op,args){
       if(entry.type==='plain'){
         if(!sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended)))return error('control_changed');
         const range=plainRange(entry.flow,start,end),sel=doc.defaultView.getSelection();
+        // Range.toString() drops line breaks between block elements.
+        // Use the checked innerText and its validated DOM endpoints.
+        if(op==='copyText')return {confirmed:!!range&&read(n,entry.type).slice(start,end)===piece};
         if(!range||!sel)return error('invalid_selection');
         if(op==='textRange'){
           if(sel.rangeCount>1||!sel.isCollapsed&&(!n.contains(sel.anchorNode)||!n.contains(sel.focusNode)))return error('control_changed');
@@ -1068,6 +1100,7 @@ function pageOperation(url,op,args){
         return {confirmed:sameSelection(sel,range)&&sel.toString()===piece&&read(n,entry.type)===expected&&n.isConnected&&sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended))};
       }
       // Native text controls need no focus, key events or clipboard access.
+      if(op==='copyText')return {confirmed:n.value.slice(start,end)===piece};
       if(op==='textRange')n.setSelectionRange(start,end);
       return {confirmed:n.selectionStart===start&&n.selectionEnd===end&&n.value===expected&&n.isConnected};
     }
@@ -1108,17 +1141,22 @@ function pageOperation(url,op,args){
     if(op==='keyfocus'||op==='keyready'){
       if(!entry.available.includes(args.pressKey)||entry.type&&editType(n)!==entry.type)return error('invalid_control');
       if(entry.type==='plain'&&!sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended)))return error('control_changed');
+      const saved=entry.submit;
+      const unchanged=()=>args.pressKey!=='Enter'||!entry.type||saved&&n.value===saved.value&&n.validity.valid&&
+        n.form===saved.form&&n.form?.action===saved.action&&n.form?.method===saved.method&&n.form?.target===saved.target;
+      if(!unchanged())return error('control_changed');
       if(op==='keyfocus')n.focus({preventScroll:true});
       if(active(doc)!==n)return error('invalid_control');
+      if(!unchanged())return error('control_changed');
     }
     if(args.write){
-      if(!entry.editable||!entry.type||editType(n)!==entry.type)return error('invalid_control');
+      if(!entry.editable||!entry.type||editType(n,entry.paragraphHost)!==entry.type)return error('invalid_control');
       const current=read(n,entry.type);
       if(args.mode==='empty'){
         if(current!=='')return error('nonempty_document');
       }else if(!state.allowEdit||current!==args.expected)return error('text_changed');
       if(entry.type==='plain'&&!sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended)))return error('control_changed');
-      if(entry.flow?.styled){
+      if(entry.paragraphHost||entry.flow?.styled){
         if(args.mode!=='patch'||args.multilinePatch!==false||!entry.flow.runs.some(v=>
           v.start<=args.start&&args.start<args.end&&args.end<=v.end))return error('invalid_write');
         if(op==='ready')entry.patch={start:args.start,end:args.end,length:args.length,old:current.length};
@@ -1146,13 +1184,14 @@ function pageOperation(url,op,args){
         return {set:true};
       }
       if(op==='formatted'||formatted.has(entry.type))return error('invalid_control');
+      const editor=entry.paragraphHost||n;
       if(op==='focus'){
         // A click can itself erase a search box (its native clear button)
         // or start an unrelated action on an enclosing control.
-        n.focus({preventScroll:true});
-        if(active(doc)!==n)return error('invalid_control');
+        editor.focus({preventScroll:true});
+        if(active(doc)!==editor)return error('invalid_control');
       }else if(op==='focused'||op==='ready'){
-        if(active(doc)!==n)return error('invalid_control');
+        if(active(doc)!==editor)return error('invalid_control');
         const append=args.mode==='append',patch=args.mode==='patch';
         const start=patch?args.start:append?current.length:0,end=patch?args.end:current.length;
         if(entry.type==='plain'){
@@ -1174,11 +1213,20 @@ function pageOperation(url,op,args){
           if(op==='focused'){
             selection.removeAllRanges();selection.addRange(range);
           }
-          if(active(doc)!==n||!sameSelection(selection,range)||!sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended))||
+          if(active(doc)!==editor||!sameSelection(selection,range)||!sameFlow(entry.flow,plainFlow(n,false,entry.flow.extended))||
              patch&&selection.toString()!==current.slice(start,end))return error('control_changed');
         }else{
           if(op==='focused')n.setSelectionRange(start,end);
           if(n.selectionStart!==start||n.selectionEnd!==end)return error('control_changed');
+        }
+        if(op==='ready'&&typeof args.paste==='string'){
+          // Only the approved plain text is visible to page handlers. A
+          // canceled event disables default insertion, even on an empty field.
+          const data=new DataTransfer();
+          data.setData('text/plain',args.paste);
+          const accepted=n.dispatchEvent(new ClipboardEvent('paste',{
+            clipboardData:data,bubbles:true,composed:true,cancelable:true}));
+          return {accepted};
         }
       }
     }

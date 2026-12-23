@@ -24,7 +24,7 @@ const png='AQID'.repeat(16),pngURL='data:image/png;base64,'+png;
 function recorder(render=()=>pngURL){
   const timers=fakeTimers();
   let listener,hidden,settings,images=0,closed=0,stops=0;
-  const outgoing=[],queue=[],sizes=[];
+  const outgoing=[],queue=[],sizes=[],bitmap={width:600,height:400},viewport={w:600,h:400};
   const track={readyState:'live',muted:false,stop(){this.readyState='ended';stops++;}};
   const stream={getTracks:()=>[track],getVideoTracks:()=>[track]};
   let pixels;
@@ -35,7 +35,7 @@ function recorder(render=()=>pngURL){
     navigator:{mediaDevices:{async getUserMedia(options){settings=options;return stream;}}},
     ImageCapture:class{
       constructor(t){assert.equal(t,track);}
-      async grabFrame(){return {width:600,height:400,rgb:await queue.shift()||[0,0,0],close(){closed++;}};}
+      async grabFrame(){return {...bitmap,rgb:await queue.shift()||[0,0,0],close(){closed++;}};}
     },
     document:{createElement(tag){
       assert.equal(tag,'canvas');
@@ -52,15 +52,61 @@ function recorder(render=()=>pngURL){
   vm.runInContext(source('live.js'),context);
   const owner=randomUUID();
   const call=(op,params={},sender=worker)=>new Promise(resolve=>{
-    if(!listener({owner,op,route:'tab-surface',...params},sender,resolve))resolve('ignored');
+    if(!listener({owner,op,route:'tab-surface',viewport:{...viewport},...params},sender,resolve))resolve('ignored');
   });
-  return {...timers,call,owner,track,queue,outgoing,sizes,hide:()=>hidden(),
+  return {...timers,call,owner,track,queue,outgoing,sizes,viewport,bitmap,hide:()=>hidden(),
     get data(){return {images,closed,stops,settings};},
     open:ms=>call('open',{until:timers.Date.now()+ms,w:600,h:400,stream:'approved'}),
     paint(phase,rgb,actual=rgb){queue.push(actual);return call('frame',{phase,rgb});},
   };
 }
 const a=[61,72,82],b=[173,184,194],clean=[150,0,44];
+test('4K oversized PNG retries once from the exact proven clean canvas, without a new frame',async()=>{
+  for(const fits of [true,false]){
+    let encodes=0;
+    const large='data:image/png;base64,'+'x'.repeat(12*1024*1024+4);
+    const v=recorder(()=>++encodes===2&&fits?pngURL:large);
+    const w=3840,h=2160;
+    Object.assign(v.bitmap,{width:w,height:h});
+    Object.assign(v.viewport,{w,h});
+    await v.call('open',{until:v.Date.now()+60000,w,h,stream:'approved'});
+    assert.equal((await v.paint('first',a)).matched,true);
+    assert.equal((await v.paint('second',b)).matched,true);
+    const captured=await v.paint('clean',b,clean);
+    assert.equal(fits?captured.data:captured.error,fits?png:true);
+    assert.equal(v.data.closed,3);
+    assert.equal(encodes,2);
+    assert.deepEqual(v.sizes.slice(0,3),[[10,10],[10,10],[3840,2160]]);
+    const [width,height]=v.sizes.at(-1);
+    assert.ok(width*height<=2103000&&Math.abs(width/height-16/9)<0.002);
+    await v.call('end');
+  }
+});
+test('hidden capture follows a resize within its initial limits and binds all three frames to one geometry',async()=>{
+  const v=recorder();await v.open(60000);
+  const constraints=v.data.settings.video.mandatory;
+  assert.deepEqual([constraints.minWidth,constraints.maxWidth,constraints.minHeight,constraints.maxHeight],
+    [96,600,96,400]);
+  Object.assign(v.viewport,{w:1200,h:700});
+  v.bitmap.height=350;
+  assert.equal((await v.paint('first',a)).matched,true);
+  assert.equal((await v.paint('second',b)).matched,true);
+  assert.equal((await v.paint('clean',b,clean)).data,png);
+  assert.deepEqual(v.sizes.at(-1),[600,350]);
+  await v.paint('first',a);
+  v.viewport.w+=1;
+  assert.equal((await v.call('frame',{phase:'second',rgb:b})).error,true);
+  v.viewport.w-=1;
+  await v.paint('first',a);await v.paint('second',b);
+  v.bitmap.height+=2;
+  assert.equal((await v.paint('clean',b,clean)).error,true);
+  v.bitmap.height=400;
+  assert.equal((await v.paint('first',a)).error,true);
+  Object.assign(v.bitmap,{width:1200,height:700});
+  assert.equal((await v.paint('first',a)).error,true);
+  assert.equal(v.data.images,1);
+  await v.call('end');
+});
 test('video-only share is bound to one worker and expires independently of the operator or page',async()=>{
   const v=recorder();
   assert.equal(await v.call('open',{}, {...worker,tab:{id:1}}),'ignored');
@@ -189,6 +235,20 @@ function navigation(options={}){
     navigate(name,params={}){this.fire(name,{...frame,...params});},
   };
 }
+test('tab capture accounts for CSS zoom without accepting a changed viewport or pinch zoom',()=>{
+  const t=navigation();
+  const size=(w,h,z,tab={width:1044,height:649},scale=1)=>t.run(
+    'surfaceSize('+JSON.stringify({w,h,scale})+','+z+','+JSON.stringify(tab)+')');
+  for(const [w,h,z] of [[4176,2596,.25],[835,519,1.25],[696,433,1.5],[208,129,5]]){
+    assert.deepEqual({...size(w,h,z)},{w:1044,h:649});
+  }
+  assert.deepEqual({...size(1200,900,.75,{})},{w:900,h:675});
+  assert.equal(size(696,433,1.5,undefined,1.1),undefined);
+  assert.equal(size(1044,649,1,{width:1144,height:649}),undefined);
+  assert.equal(size(120,75,1,{}),undefined);
+  assert.equal(size(1000,640,5.1,{}),undefined);
+  assert.equal(size(20000,12000,1,{}),undefined);
+});
 test('frame access invalidates the view on loading but never extends the main document grant',async()=>{
   const options={sameOrigin:false,frames:true};
   const ok=navigation(options);
@@ -271,7 +331,7 @@ test('plain editor ranges follow visible line breaks, reject stale nodes and nev
     try{await browser?.close();}
     finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
   });
-  browser=await startEdge(folder);
+  browser=await startEdge(folder,{sandbox:true});
   const {evaluate,call}=browser;
   await browser.viewport(980,770);
   const html='<style>div{min-height:18px}#fake::before{content:"NEW "}#hide div{display:none}</style>'+
@@ -310,6 +370,9 @@ test('plain editor ranges follow visible line breaks, reject stale nodes and nev
     return {snapshot,key:field.key};
   };
   const item=await pick(),span={...item,expected,piece};
+  const prior=await evaluate('getSelection().toString()');
+  assert.deepEqual(await run('copyText',span),{confirmed:true});
+  assert.equal(await evaluate('getSelection().toString()'),prior);
   assert.deepEqual(await run('textRange',span),{confirmed:true});
   assert.equal(await evaluate('getSelection().toString()'),piece);
   assert.deepEqual(await run('selectedText',span),{confirmed:true});
@@ -337,7 +400,7 @@ test('open web components resolve their own labels and cannot reuse a moved fiel
     try{await browser?.close();}
     finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
   });
-  browser=await startEdge(folder);
+  browser=await startEdge(folder,{sandbox:true});
   const {evaluate}=browser;
   await browser.viewport(980,770);
   const page='<span id="caption">Wrong outside text</span><app-box></app-box>'+
@@ -415,7 +478,7 @@ test('deeper frames need both grants and a hit through every unchanged same-orig
     }
   });
   await new Promise((resolve,reject)=>server.on('error',reject).listen(0,'127.0.0.1',resolve));
-  browser=await startEdge(folder);
+  browser=await startEdge(folder,{sandbox:true});
   const {evaluate}=browser;
   await browser.viewport(980,770);
   const url='http://127.0.0.1:'+server.address().port+'/0';
@@ -480,7 +543,7 @@ test('flat HTML and ARIA row previews bind visible headings, text and identity w
     try{await browser?.close();}
     finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
   });
-  browser=await startEdge(folder);
+  browser=await startEdge(folder,{sandbox:true});
   const {evaluate}=browser;
   await browser.viewport(990,762);
   const page='<style>td,th{padding:8px} [role=row]{display:flex}[role=row]>div{width:140px;height:40px}</style>'+
@@ -537,7 +600,7 @@ test('paragraph patches preserve the inline mark extent and never act on editor 
     try{await browser?.close();}
     finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
   });
-  browser=await startEdge(folder);
+  browser=await startEdge(folder,{sandbox:true});
   const {evaluate,call}=browser;
   await browser.viewport(980,790);
   const html='<style>div{min-height:20px}p{margin:0}#fake span:after{content:"NEW"}</style>'+
@@ -590,4 +653,432 @@ test('paragraph patches preserve the inline mark extent and never act on editor 
   await evaluate('const s=document.querySelector("#body strong");s.replaceWith(s.textContent);true');
   assert.deepEqual(await check(),{confirmed:false});
   assert.equal(await evaluate('document.getElementById("body").innerText'),value);
+});
+
+async function browserFixture(options={}){
+  const env=navigation({background:true,attached:true,browserTools:true,manageWindow:true,allowClose:true,closeWindow:true,...options});
+  Object.assign(env.win,{focused:false,width:980,height:700,type:'normal'});
+  const calls=[];
+  let zoom=1,scope='per-origin';
+  const chrome=env.run('chrome');
+  chrome.debugger.sendCommand=async({tabId},method,params)=>{
+    assert.equal(tabId,42);
+    if(method==='Runtime.evaluate'){
+      assert.equal(params.expression,'window');assert.equal(params.throwOnSideEffect,true);
+      return {result:{objectId:'window'}};
+    }
+    if(method==='DOMDebugger.getEventListeners')return {listeners:env.win.listeners??[]};
+    assert.equal(method,'Runtime.releaseObjectGroup');
+  };
+  chrome.scripting.executeScript=async()=>[{documentId:'doc1',result:{valid:true}}];
+  Object.assign(chrome.tabs,{
+    getZoom:async()=>zoom,
+    getZoomSettings:async()=>({mode:'automatic',scope}),
+    async setZoomSettings(id,settings){calls.push([id,settings.scope]);scope=settings.scope;},
+    async setZoom(id,value){calls.push([id,value]);zoom=value;},
+    async remove(id){calls.push(['removed',id]);env.fire('onRemoved',id,{isWindowClosing:false});},
+  });
+  const post=async(url,params)=>{
+    const path=new URL(url).pathname;
+    if(path!=='/check')calls.push([path,JSON.parse(params.body)]);
+    return {ok:true,async json(){return {allowed:true,applied:true};}};
+  };
+  env.state.endpoint='http://localhost:44678';
+  env.run('globalThis').fetch=post;
+  const inspect=async()=>{env.state.view={snapshot:'test',browser:await env.run('browserState(state)')};};
+  const send=async(action,extra={})=>{
+    const task=JSON.stringify({op:'browser',snapshot:'test',action,...extra});
+    const result=env.run("execute(state,'task',"+task+")");
+    result.catch(()=>{});
+    for(let j=0;j<9;j++){await new Promise(resolve=>setImmediate(resolve));env.run('tick(100)');}
+    return result;
+  };
+  await inspect();
+  return {...env,calls,send,inspect,chrome};
+}
+
+test('leaving browser fullscreen rechecks the minimized Edge window and never activates either browser',async()=>{
+  for(const family of ['Chrome','Edge']){
+    const f=await browserFixture({family});
+    f.win.state='fullscreen';
+    await f.inspect();
+    const events=[];
+    f.run('globalThis').fetch=async(url,{body})=>{
+      const path=new URL(url).pathname;
+      events.push(path);
+      if(path==='/window'){
+        assert.equal(family,'Edge');
+        assert.equal(f.win.state,'fullscreen');
+        assert.deepEqual(JSON.parse(body),{id:'task',state:'fullscreen',w:980,h:700});
+        f.win.state='minimized';
+      }else assert.equal(path,'/check');
+      return {ok:true,json:async()=>({allowed:true,applied:true})};
+    };
+    f.chrome.windows.update=async(id,opts)=>{
+      assert.equal(id,81);
+      assert.equal(f.win.state,family==='Edge'?'minimized':'fullscreen');
+      assert.deepEqual({...opts},family==='Edge'?{state:'normal',focused:false}:{state:'normal'});
+      events.push('restore');
+      f.win.state='normal';
+    };
+    assert.equal((await f.send('restore')).browser.windowState,'normal');
+    assert.deepEqual(events,family==='Edge'?['/check','/window','/check','/check','restore']:['/check','restore']);
+    await assert.rejects(f.send('restore'),/web_view_changed/);
+  }
+});
+
+test('native focus verdict must be explicit, paired and current before the extension delivers input',async()=>{
+  for(const verdict of ['foreground','unknown','inactive_desktop','background','switched','resized','reactivated']){
+    const f=await browserFixture({jobId:'task'});
+    f.state.focusCheck=true;f.state.delivering=true;f.win.focused=verdict!=='reactivated';
+    f.chrome.windows.get=async()=>({...f.win});
+    f.run('globalThis').fetch=async(url,{body})=>{
+      assert.equal(new URL(url).pathname,'/focus');
+      assert.deepEqual(JSON.parse(body),{id:'task',state:'normal',w:980,h:700});
+      if(verdict==='switched')f.tab.active=false;
+      if(verdict==='resized')f.win.width++;
+      if(verdict==='reactivated')f.win.focused=true;
+      return {ok:true,json:async()=>({focus:['switched','resized','reactivated'].includes(verdict)?'background':verdict})};
+    };
+    const input=f.run('verifyInput(state)');
+    if(verdict==='background')await input;
+    else await assert.rejects(input,/browser_in_use|web_view_changed/);
+    assert.deepEqual(f.calls,[]);
+  }
+});
+
+test('deferred window resizing never calls windows.update and requires a minimized window',async()=>{
+  const f=await browserFixture({resizeOnRestore:true});
+  const dims={width:810,height:570};
+  await assert.rejects(f.send('resize_on_restore',dims),/web_view_changed/);
+  f.win.state='minimized';f.win.focused=true;
+  await f.inspect();
+  f.run('globalThis').fetch=async(url,{body})=>{
+    const path=new URL(url).pathname;
+    if(path==='/window'){
+      assert.deepEqual(JSON.parse(body),{id:'task',state:'minimized',w:980,h:700});
+      Object.assign(f.win,dims);
+    }else assert.equal(path,'/check');
+    return {ok:true,json:async()=>({allowed:true,applied:true})};
+  };
+  const result=await f.send('resize_on_restore',dims);
+  assert.equal(result.browser.windowState,'minimized');assert.equal(result.browser.width,dims.width);
+  await f.inspect();f.state.resizeOnRestore=false;
+  await assert.rejects(f.send('resize_on_restore',dims),/web_permission/);
+});
+
+test('Edge never takes the second fullscreen step after a takeover, revocation or failed minimize',async()=>{
+  for(const [change,error] of [
+    ['denied',/authorization_revoked/],['changed',/web_view_changed/],['failed',/browser_unverified/],
+    ['tab',/web_view_changed/],['focus',/browser_in_use/],['page',/browser_unavailable/],
+    ['alreadyVideo',/browser_unavailable/],['moved',/web_changed/],
+  ]){
+    const f=await browserFixture({family:'Edge'});
+    f.win.state='fullscreen';
+    await f.inspect();
+    let count=0,restores=0;
+    f.chrome.windows.update=async()=>{restores++;};
+    f.chrome.scripting.executeScript=async()=>[{documentId:'doc1',result:{
+      valid:true,pageFullscreen:change==='alreadyVideo'||change==='page'&&count>0}}];
+    f.run('globalThis').fetch=async url=>{
+      if(new URL(url).pathname==='/window'){
+        count++;
+        if(change!=='changed')f.win.state='minimized';
+        if(change==='focus')f.win.focused=true;
+        if(change==='tab')f.tab.active=false;
+        if(change==='moved')f.tab.windowId++;
+      }
+      return {ok:true,json:async()=>({allowed:!count||change!=='denied',applied:change!=='failed'})};
+    };
+    await assert.rejects(f.send('restore'),error,change);
+    assert.equal(restores,0,change);
+    assert.equal(count,change==='alreadyVideo'?0:1,change);
+  }
+});
+
+test('browser zoom switches to per-tab before changing zoom and keeps the document one-shot',async()=>{
+  const f=await browserFixture();
+  const result=await f.send('zoom',{percent:125});
+  assert.equal(result.browser.zoomPercent,125);
+  assert.deepEqual(f.calls,[[42,'per-tab'],[42,1.25]]);
+  await assert.rejects(f.send('zoom',{percent:75}),/web_view_changed/);
+  // A minimized browser can remain the browser's last focused window.
+  Object.assign(f.win,{focused:true,state:'minimized'});
+  await f.inspect();
+  assert.equal(f.state.view.browser.focused,false);
+  assert.equal(f.calls.length,2);
+});
+test('foreground, changed, unmanaged and multi-tab targets fail without any window or activation request',async()=>{
+  const f=await browserFixture();
+  f.win.focused=true;
+  await assert.rejects(f.send('minimize'),/web_view_changed/);
+  await f.inspect();
+  await assert.rejects(f.send('restore'),/browser_in_use/);
+  f.win.focused=false;f.state.manageWindow=false;
+  await f.inspect();
+  await assert.rejects(f.send('minimize'),/web_permission/);
+  f.state.closeWindow=false;
+  await f.inspect();
+  await assert.rejects(f.send('close_window'),/web_permission/);
+  f.state.closeWindow=true;
+  await f.inspect();
+  await assert.rejects(f.send('close_tab'),/browser_tab_count/);
+  f.chrome.tabs.query=async()=>[f.tab,{id:587,active:false}];
+  await f.inspect();
+  await assert.rejects(f.send('close_window'),/browser_tab_count/);
+  assert.deepEqual(f.calls,[]);
+  await f.inspect();
+  f.win.listeners=[{type:'beforeunload'}];
+  await assert.rejects(f.send('close_tab'),/browser_close_guard/);
+  assert.deepEqual(f.calls,[]);
+  f.win.listeners=[];
+  await f.inspect();
+  assert.equal((await f.send('close_tab')).closed,'close_tab');
+  assert.deepEqual(f.calls,[['removed',42]]);
+});
+test('closing an inactive tab preserves the selected sibling and checks for a user takeover and possible prompts',async()=>{
+  for(const event of ['none','guard','child','lateChild','changed','selected','duringRemoval','lostFocus','noPermission']){
+    const f=await browserFixture({allowClose:event!=='noPermission'});
+    f.win.focused=true;f.tab.active=false;
+    const sibling={id:561,active:true};
+    let selections=0,frames=0;
+    f.chrome.tabs.query=async query=>{
+      if(!query.active)return [f.tab,sibling];
+      selections++;
+      if(event==='changed'&&selections===2||event==='duringRemoval'&&selections===3)sibling.id++;
+      if(event==='lostFocus'&&selections===2)f.win.focused=false;
+      if(event==='selected'&&selections===2){f.tab.active=true;return [f.tab];}
+      return [sibling];
+    };
+    f.chrome.scripting.executeScript=async()=>[{documentId:'doc1',result:{
+      valid:true,hasSubframes:event==='child'||event==='lateChild'&&++frames===2}}];
+    if(event==='guard')f.win.listeners=[{type:'beforeunload'}];
+    await f.inspect();
+    if(event==='child')f.state.view.browser=await f.run('browserState(state,{hasSubframes:true})');
+    if(event==='none'){
+      assert.equal((await f.send('close_tab')).closed,'close_tab');
+      assert.equal(selections,3);
+    }else{
+      const reason={guard:/browser_close_guard/,child:/browser_close_guard/,lateChild:/web_view_changed/,
+        duringRemoval:/browser_unverified/,noPermission:/web_permission/}[event]??/browser_in_use/;
+      await assert.rejects(f.send('close_tab'),reason,event);
+    }
+    assert.deepEqual(f.calls,['none','duringRemoval'].includes(event)?[['removed',42]]:[],event);
+  }
+});
+
+test('private web copy retains an unrelated edit selection and canceled paste has no default insertion',{
+  skip:!existsSync(edge),timeout:60000
+},async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'wba-copy-test-'));
+  const browser=await startEdge(directory,{sandbox:true});
+  t.after(async()=>{
+    try{await browser.close();}
+    finally{await rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
+  });
+  const {evaluate}=browser;
+  await browser.viewport(900,650);
+  await evaluate(`document.body.innerHTML='<input id="a" aria-label="甲" value="花园花园"><textarea id="b" aria-label="乙"></textarea><p>夏日花园</p>';
+    b.focus();b.addEventListener('paste',e=>{e.preventDefault();window.fromPaste=e.clipboardData.getData("text/plain");});true`);
+  await evaluate(source('page.js')+'\n globalThis.run=(op,args)=>pageOperation(location.href,op,args);true');
+  const run=(op,args)=>evaluate('run('+JSON.stringify(op)+','+JSON.stringify(args)+')');
+  const read=()=>run('inspect',{textRange:true,allowRead:true,allowEdit:true});
+  const first=await read(),input=first.items.find(i=>i.label==='甲');
+  const start={snapshot:first.snapshot,key:input.key,expected:'花园花园',piece:'花园',matchAt:2};
+  assert.equal((await run('copyText',start)).confirmed,true);
+  assert.equal(await evaluate('document.activeElement===b && a.selectionStart===a.selectionEnd'),true);
+  await evaluate('a.value="changed"');
+  assert.ok((await run('copyText',start)).error);
+  const current=await read(),target=current.items.find(i=>i.label==='乙');
+  const params={snapshot:current.snapshot,key:target.key,mode:'empty',expected:'',write:true,length:2};
+  assert.ok(!(await run('focus',params)).error);
+  assert.ok(!(await run('focused',params)).error);
+  assert.deepEqual(await run('ready',{...params,paste:'花园'}),{accepted:false});
+  assert.equal(await evaluate('window.fromPaste'), '花园');
+  assert.equal(await evaluate('b.value'), '');
+});
+
+test('returning to a covered tab stops a drag even when the native probe still reports background',async()=>{
+  for(const switchBack of [false,true]){
+    const f=await browserFixture({focusCheck:true});
+    f.tab.active=false;f.win.focused=true;
+    const sent=[];
+    f.state.delivering=true;
+    f.run('globalThis').fetch=async()=>({ok:true,json:async()=>({focus:'background',allowed:true})});
+    f.chrome.debugger.sendCommand=async(_dest,method,params)=>{
+      sent.push(params.type);
+      if(params.type==='mouseMoved'){
+        f.tab.active=true;
+        f.fire('onActivated',{windowId:81,tabId:42});
+        if(switchBack){
+          f.tab.active=false;
+          f.fire('onActivated',{windowId:81,tabId:76});
+        }
+      }
+    };
+    const pending=f.run("press(state,'id',{x:10,y:10},{x:10,y:200},9000)");
+    const denied=assert.rejects(pending,/browser_in_use/);
+    for(let j=0;j<6;j++){await new Promise(resolve=>setImmediate(resolve));f.run('tick(60)');}
+    await denied;
+    assert.deepEqual(sent,['mousePressed','mouseMoved','mouseReleased']);
+    assert.equal(f.state.pressing,false);
+    f.state.interrupted=false;
+    assert.equal((await f.run('browserState(state)')).focused,!switchBack);
+    if(!switchBack)await assert.rejects(f.run('verifyInput(state)'),/browser_in_use/);
+    f.tab.active=false;
+    f.fire('onActivated',{windowId:81,tabId:72});
+    await f.run('verifyInput(state)');
+  }
+});
+
+test('a foreground takeover interrupts a held web drag, releases exactly once and sends no further moves',async()=>{
+  const f=await browserFixture();
+  const sent=[];
+  f.state.delivering=true;
+  f.chrome.debugger.sendCommand=async(_dest,method,params)=>{
+    assert.equal(method,'Input.dispatchMouseEvent');
+    sent.push(params.type);
+    if(params.type==='mouseMoved')f.win.focused=true;
+  };
+  const pending=f.run("press(state,'id',{x:10,y:10},{x:10,y:200},9000)");
+  const denied=assert.rejects(pending,/browser_in_use/);
+  for(let j=0;j<6;j++){await new Promise(resolve=>setImmediate(resolve));f.run('tick(60)');}
+  await denied;
+  assert.deepEqual(sent,['mousePressed','mouseMoved','mouseReleased']);
+  assert.equal(f.state.pressing,false);
+});
+
+test('Enter on web fields requires a readable, complete single-line value and a stable form', {
+  skip:!existsSync(edge),timeout:60000
+},async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'background-enter-'));
+  let browser;
+  t.after(async()=>{
+    try{await browser?.close();}
+    finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
+  });
+  browser=await startEdge(folder,{sandbox:true});
+  const {evaluate}=browser;
+  await browser.viewport(1000,750);
+  const html='<form id="form" action="https://example.org/find">'+
+    '<input id="query" type="search" value="book"><input id="note" value="新安排">'+
+    '<input id="blank" value="   "><textarea id="body">text</textarea>'+
+    '<input id="pin" value="1234"><input id="url" type="url" value="https://example.org">'+
+    '<input id="masked" value="private" style="-webkit-text-security:disc">'+
+    '<input id="long"><input id="password" type="password" value="private"></form>';
+  await evaluate('document.body.innerHTML='+JSON.stringify(html)+';document.getElementById("long").value="a".repeat(1900);true');
+  await evaluate(source('page.js')+'\n globalThis.run=(op,args)=>pageOperation(location.href,op,args);true');
+  const run=(op,args)=>evaluate('run('+JSON.stringify(op)+','+JSON.stringify(args)+')');
+  const inspect=allowRead=>run('inspect',{scanMore:true,allowRead});
+  const enabled=list=>list.items.filter(x=>x.role==='Edit'&&x.keys?.includes('Enter')).map(v=>v.label);
+  assert.deepEqual(enabled(await inspect(false)),[]);
+  const list=await inspect(true);
+  assert.deepEqual(enabled(list),['query','note']);
+  const key=s=>({snapshot:s.snapshot,key:s.items.find(i=>i.label==='query').key,pressKey:'Enter'});
+  assert.ok(!(await run('keyfocus',key(list))).error);
+  assert.ok(!(await run('keyready',key(list))).error);
+  await evaluate('document.getElementById("query").value="changed"');
+  assert.equal((await run('keyready',key(list))).error,'control_changed');
+  const second=await inspect(true);
+  await evaluate('document.querySelector("form").method="post"');
+  assert.equal((await run('keyfocus',key(second))).error,'web_view_changed');
+  await evaluate('document.activeElement.blur();document.getElementById("query").focus=function(options){HTMLElement.prototype.focus.call(this,options);this.value="swapped"};true');
+  const third=await inspect(true);
+  assert.equal((await run('keyfocus',key(third))).error,'control_changed');
+});
+
+test('mixed content exposes only direct plain paragraphs for a verified literal patch', {
+  skip:!existsSync(edge),timeout:60000
+},async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'background-paragraph-'));
+  let browser;
+  t.after(async()=>{
+    try{await browser?.close();}
+    finally{await rm(folder,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
+  });
+  browser=await startEdge(folder,{sandbox:true});
+  const {evaluate,call}=browser;
+  await browser.viewport(1000,750);
+  await evaluate('document.body.innerHTML='+JSON.stringify(
+    '<div contenteditable id="draft"><h2>Title</h2><p>Hello world</p><p><a href="/">private-link</a></p>'+
+    '<p contenteditable="false">private-widget</p><p style="opacity:0">private-opacity</p>'+
+    '<p><span>private-styled</span></p><p><img alt="private-media"></p></div>'));
+  await evaluate(source('page.js')+'\n globalThis.run=(op,args)=>pageOperation(location.href,op,args);true');
+  const run=(op,args)=>evaluate('run('+JSON.stringify(op)+','+JSON.stringify(args)+')');
+  const list=options=>run('inspect',{allowEdit:true,allowRead:true,inlineText:true,textRange:true,scanMore:true,...options});
+  for(const opt of [{allowRead:false},{inlineText:false},{allowEdit:false},{}]){
+    const {items}=await list(opt);
+    assert.doesNotMatch(JSON.stringify(items),/private-/);
+    const allowed=!Object.keys(opt).length;
+    assert.equal(items.filter(x=>x.editable).length,allowed?1:0);
+    assert.equal(items.filter(x=>x.patchOnly).length,allowed?1:0);
+    if(opt.allowRead===false)assert.ok(!items.some(x=>x.text));
+  }
+  const params=async()=>{
+    const {items,snapshot}=await list({});
+    const {key}=items.find(v=>v.text==='Hello world');
+    return {snapshot,key,mode:'patch',write:true,expected:'Hello world',start:6,end:11,length:8,multilinePatch:false};
+  };
+  const stale=await params();
+  assert.equal((await run('focus',{...stale,mode:'replace'})).error,'invalid_write');
+  await evaluate('document.querySelector("p").replaceWith(document.querySelector("p").cloneNode(true));true');
+  assert.ok((await run('focus',stale)).error);
+  const patch=await params();
+  for(const step of ['focus','focused','ready'])assert.ok(!(await run(step,patch)).error,step);
+  await call('Input.insertText',{text:'世界'});
+  assert.equal((await run('written',{...patch,value:'Hello 世界'})).confirmed,true);
+  assert.equal(await evaluate('document.querySelector("a").textContent'),'private-link');
+});
+
+test('popup keeps new permissions off, handles tab loading, and prioritizes disconnect over live view',{
+  skip:!existsSync(edge),timeout:60000
+},async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'wba-popup-'));
+  let browser;
+  t.after(async()=>{
+    try{await browser?.close();}
+    finally{await rm(directory,{recursive:true,force:true,maxRetries:8,retryDelay:200});}
+  });
+  browser=await startEdge(directory,{sandbox:true});
+  const {evaluate,wait}=browser;
+  const html=source('popup.html').split('<body>')[1].split('</body>')[0];
+  await evaluate('document.body.innerHTML='+JSON.stringify(html)+';true');
+  const shim=[
+    'const el=id=>document.getElementById(id);',
+    'const demoTab={id:7,windowId:4,status:"loading",url:"https://example.org/guide"};',
+    'const seen=[];let updated,tick,finishShare;',
+    'const paired={connected:true,tabId:7,origin:"https://example.org",canShare:true,until:Date.now()+120000};',
+    'const setInterval=callback=>{tick=callback};',
+    'const chrome={tabs:{query:async()=>[{...demoTab}],onUpdated:{addListener:fn=>{updated=fn}}},',
+    ' runtime:{async sendMessage(request){seen.push(request);',
+    ' if(request.op==="connect")return paired;',
+    ' if(request.op==="share")return new Promise(r=>{finishShare=()=>r({...paired,sharing:true})});',
+    ' return {connected:false};}}};',
+    source('popup.js'),
+    'globalThis.ui={el,demoTab,seen,tick:()=>tick(),end:()=>finishShare(),change:info=>updated(7,info)};true'
+  ].join('\n');
+  await evaluate('(()=>{'+shim+'})()');
+  await wait('ui.el("status").textContent==="加载中"&&ui.el("pair").hidden');
+  await evaluate('ui.demoTab.status="complete";ui.tick();true');
+  await wait('!ui.el("pair").hidden');
+  await evaluate('ui.el("lang").click();true');
+  assert.equal(await evaluate('ui.el("status").textContent'),'Ready');
+  assert.equal(await evaluate('document.querySelectorAll("input:checked").length'),0);
+  await evaluate('ui.el("frames").click();ui.el("nested").click();ui.el("frames").click();true');
+  assert.equal(await evaluate('ui.el("extra").textContent'),'All off');
+  await evaluate('ui.el("code").value="1234."+"a".repeat(32);ui.el("background").click();ui.el("connect").click();true');
+  await wait('ui.el("status").textContent==="Paired"');
+  const [sent]=await evaluate('ui.seen.filter(m=>m.op==="connect")');
+  assert.equal(sent.background,true);
+  for(const flag of ['frames','nested','sameOrigin','manageWindow','allowClose','closeWindow'])assert.equal(sent[flag],false);
+  assert.equal(await evaluate('ui.el("code").value'), '');
+  await evaluate('ui.el("share").click();ui.el("stop").click();true');
+  await wait('ui.el("status").textContent==="Ready"');
+  await evaluate('ui.end();true');
+  await wait('!ui.el("share").disabled');
+  assert.deepEqual(await evaluate('ui.seen.slice(-2).map(r=>r.op)'),['share','stop']);
+  assert.equal(await evaluate('ui.el("status").textContent'),'Ready');
+  await evaluate('ui.el("code").value="test";ui.el("allowClose").click();ui.change({url:"https://example.org/new"});true');
+  assert.equal(await evaluate('ui.el("pair").hidden&&ui.el("code").value===""&&!ui.el("allowClose").checked'),true);
+  assert.equal(await evaluate('ui.el("status").textContent'),'Unavailable');
 });

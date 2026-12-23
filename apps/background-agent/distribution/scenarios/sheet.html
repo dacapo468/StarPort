@@ -1,0 +1,17 @@
+<!DOCTYPE html><html lang=zh-CN><meta charset=utf-8><title>工作样例</title><style>
+body{background:#f4f6f8;color:#183043;font:17px "Segoe UI","Microsoft YaHei UI";margin:65px auto;width:940px}
+main{background:white;border:1px solid #d9e1e8;padding:40px;border-radius:14px}h1{font-size:30px;margin:10px 0 26px}
+p{line-height:1.6}input{font:inherit;border:0;outline-color:#198a6b}label{display:block;color:#72818e;border-bottom:1px solid #eee;padding:15px 0}input{width:80%}
+button{font:inherit;background:#006c55;color:white;border:0;border-radius:8px;padding:8px 24px;cursor:pointer}output{margin-left:20px;color:#297c51}
+.ql-editor{font:18px "Segoe UI","Microsoft YaHei UI";min-height:200px}.ql-toolbar{margin-top:18px}
+.ql-container{margin-bottom:14px}.tabulator,.tabulator input{font-size:18px}.tabulator-cell{padding:12px!important}.tabulator-row{height:52px}.tabulator{margin:12px 0}section{margin:24px 0}
+</style><link rel=stylesheet href=sheet.css><main><div>采购　/　十二月</div><h1>样件采购单</h1>
+<div id=table></div><section>合计数量 <output id=sum></output></section>
+<button id=store>保存表格</button><output id=saved></output></main>
+<script src=sheet.js></script><script>
+const rows=[{id:1,part:'S-01',name:'光纤',amount:'16'},{id:2,part:'T-04',name:'滤镜',amount:'12'},{id:3,part:'V-12',name:'切换器',amount:'3'}];
+const app=new Tabulator('#table',{layout:'fitColumns',data:rows,rowHeight:52,columns:[{title:'编号',field:'part'},{title:'模块',field:'name'},{title:'数量',field:'amount',editor:'input',sorter:'number'}]});
+const totals=()=>sum.textContent=app.getData().reduce((s,r)=>s+Number(r.amount),0);
+app.on('tableBuilt',totals);app.on('cellEdited',totals);
+let output;store.onclick=()=>{output=app.getData();saved.textContent='表格已保存'};
+</script>

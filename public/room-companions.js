@@ -6,7 +6,7 @@
   const Room = globalThis.StarportAgentsRoom;
   const W = globalThis.StarportWorkflows;
   const Knowledge = globalThis.StarportKnowledge;
-  const { el, icon, iconButton, avatar, textAction, field, showDialog, closeDialog, confirmDialog, menu, closeMenu, segmented, modelPicker, isCurrentDialog } =
+  const { el, icon, iconButton, avatar, textAction, removableTile, field, showDialog, closeDialog, confirmDialog, menu, closeMenu, segmented, modelPicker, isCurrentDialog } =
     globalThis.StarportUI;
   const { effortName, requireGearSupport, verifyGearList, gearListMatches } = globalThis.StarportUI;
   const tr = (text, values) => globalThis.StarportI18n?.t(text, values) || String(text).replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match);
@@ -24,7 +24,7 @@
   function openAvatarLightbox(c) {
     const fn = c?.avatarImage || '';
     if (!fn || typeof document === 'undefined') return;
-    const src = `/api/world/companion-avatar?name=${encodeURIComponent(fn)}`;
+    const src = globalThis.StarportUI.avatarUrl(fn);
     const compName = (c?.name || tr('伙伴')).trim();
 
     if (!avatarLightboxDialog) {
@@ -913,9 +913,10 @@
     };
     const avatarPreviewHost = el('span', { class: 'companion-avatar-preview-host' });
     const previewName = el('strong', { class: 'companion-settings-name' });
-    const avatarOptions = el('div', { class: 'companion-avatar-options', role: 'group', 'aria-label': tr('星港内置头像') });
+    let avatarButtons = [];
+    const avatarOptions = el('div', { class: 'companion-avatar-options', role: 'group', 'aria-label': tr('选择头像') });
     const avatarLibrary = el('details', { class: 'companion-avatar-library' }, [
-      el('summary', { text: tr('选择星港内置头像') }),
+      el('summary', { text: tr('选择头像') }),
       avatarOptions
     ]);
     const avatarUploadInput = el('input', {
@@ -938,16 +939,19 @@
       }
       avatarPreviewHost.replaceChildren(node);
       previewName.textContent = compSnap.name;
-      for (const option of avatarOptions.children) {
+      for (const option of avatarButtons) {
         option.setAttribute('aria-pressed', String(option.dataset.filename === currentAvatarImage));
       }
     };
     const renderAvatarOptions = () => {
       avatarLibrary.hidden = !avatarChoices?.length;
+      avatarButtons = [];
+      // The user's own pictures follow the built-in ones.
+      const choices = [...(avatarChoices || [])].sort((a, b) => !!a.custom - !!b.custom);
       avatarOptions.replaceChildren(
-        ...(avatarChoices || []).map(({ filename, label }) => {
+        ...choices.map(({ filename, label, custom }) => {
           const title = label || filename;
-          return el('button', {
+          const button = el('button', {
             type: 'button',
             class: 'companion-avatar-option',
             title: filename,
@@ -961,8 +965,30 @@
             avatar({ avatarImage: filename, avatar: title.slice(0, 1) }),
             el('span', { class: 'companion-avatar-option-name', text: title })
           ]);
+          avatarButtons.push(button);
+          return custom ? removableTile(button, tr('删除头像'), () => deleteAvatar(filename, title)) : button;
         })
       );
+    };
+    const deleteAvatar = async (filename, title) => {
+      if (!window.confirm(tr('删除头像「{name}」？正在使用它的伙伴会换回默认头像。', { name: title }))) return;
+      avatarOptions.inert = true;
+      try {
+        const res = await api('/world/companion-avatar', 'DELETE', { name: filename });
+        avatarChoices = res.companionAvatars;
+        if (Room.worldMeta) Room.worldMeta.companionAvatars = avatarChoices;
+        if (currentAvatarImage === filename) {
+          currentAvatarImage = [activeTarget?.avatarImage, res.reset?.[existing?.id], templateComp?.avatarImage]
+            .find(image => image && image !== filename) || '';
+        }
+        renderAvatarOptions();
+        syncAvatarPreview();
+        notifyWorldRosterChanged('default');
+      } catch (error) {
+        toast(tr(error.message));
+      } finally {
+        avatarOptions.inert = false;
+      }
     };
     const uploadAvatarBtn = textAction(tr('上传图片头像…'), () => avatarUploadInput.click());
     avatarUploadInput.onchange = async e => {
@@ -1154,9 +1180,25 @@
         }
         refreshPortrait();
         reviewedDownload = downloadKey(previewItem());
-      }) : null;
+      }, canSavePortrait ? deletePortrait : undefined) : null;
       portraitChoices.replaceChildren(...(thumbnails ? [thumbnails.node, portraitInfo] : []));
       refreshPortrait();
+    };
+    const deletePortrait = async item => {
+      try {
+        if (item === portraitDraft) clearPortraitDraft();
+        else if (!await Room.deletePortraitUpload(existing?.id || createdCompanion?.id, item)) return;
+        if (portraitClosed) return;
+        if (selected === item.id) {
+          // Nothing is chosen any more: show what the companion uses now.
+          portraitEdited = false;
+          selection = undefined;
+          selected = gallery.current;
+        }
+        drawPortraitOptions();
+      } catch (error) {
+        toast(tr(error.message));
+      }
     };
     const uploadPortraitBtn = textAction(tr('上传立绘图片…'), () => portraitUploadInput.click());
     uploadPortraitBtn.hidden = !canSavePortrait;

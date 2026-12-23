@@ -446,6 +446,19 @@ html[lang='en'] .sidebar-bottom .plain-button {
   color: currentColor;
 }
 
+/* Holds the conversation and any docked panel. It bounds their height, which keeps the
+   composer in view, so it must not depend on an optional plugin's stylesheet. */
+.workarea {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.workarea > .main {
+  flex: 1 1 auto;
+}
+
 .main {
   min-width: 0;
   min-height: 0;

@@ -1,7 +1,7 @@
 // Request exactly one typed action OR stop from a local GGUF model. No
 // tool executor, Python process, API token, cloud path, or free-form reply.
 import {request} from 'node:http';
-import {localModel} from '../BackgroundAgent/apps/background-agent/practice.ollama.mjs';
+import {localModel} from '../QuietUse/apps/background-agent/practice.ollama.mjs';
 const name='qwen3.5:4b';
 const remote=row=>!!(row?.remote_host||row?.remote_model||row?.remoteHost||row?.remoteModel||row?.cloud);
 const problem=()=>Object.assign(Error('invalid local response'),{publicMessage:'本机模型没有返回完整可用的单步指令。'});

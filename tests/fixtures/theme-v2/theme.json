@@ -1,0 +1,36 @@
+{
+  "format": "starport-workshop-theme",
+  "schemaVersion": 2,
+  "name": "潮汐礁池",
+  "description": "浮光与海豹",
+  "base": "dark",
+  "colors": {
+    "canvas": "#091626", "rail": "#102c3c", "card": "#162c3c",
+    "text": "#eaf8ff", "muted": "#b6d6de", "accent": "#8ff1d2",
+    "code": "#101e2a", "codeText": "#d8fff4", "success": "#9beec5",
+    "warning": "#fedbad", "danger": "#f5a9ab"
+  },
+  "radius": "standard",
+  "shade": 0.75,
+  "wallpaper": { "kind": "none" },
+  "surfaces": {
+    "rail": { "opacity": 0.79, "blur": 8 },
+    "card": { "opacity": 0.6, "blur": 8 },
+    "composer": { "opacity": 0.84, "blur": 12 }
+  },
+  "scene": {
+    "home": { "layers": [
+      { "id": "home-water", "asset": "scene.svg", "still": "still.png", "fit": "cover", "x": 50, "y": 50, "opacity": 1, "blur": 0 }
+    ] },
+    "chat": { "layers": [
+      { "id": "chat-water", "asset": "scene.svg", "still": "still.png", "fit": "cover", "x": 50, "y": 50, "opacity": 0.82, "blur": 0 },
+      { "id": "chat-movie", "asset": "current.webm", "poster": "poster.webp", "fit": "contain", "x": 50, "y": 50, "opacity": 0.2, "blur": 0 }
+    ] }
+  },
+  "mascot": {
+    "anchor": "composer", "align": "right", "x": -20, "y": 0,
+    "size": { "width": 144, "maxRatio": 0.26 },
+    "states": { "idle": "mascot.svg", "working": "working.svg", "done": "mascot.svg", "error": "mascot.svg" },
+    "still": "mascot-still.png"
+  }
+}

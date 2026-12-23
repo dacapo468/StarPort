@@ -13,11 +13,12 @@ function packages(modules) {
   });
 }
 
-export function writeDependencyNotices(app) {
+export function writeDependencyNotices(app, { includeNpm = true } = {}) {
   const directories = [join(app, 'node_modules'), join(app, 'runtime', 'npm')];
   const inventory = [];
   const native = [];
-  for (const path of [directories[1], ...packages(directories[0])]) inspect(path);
+  if (includeNpm) inspect(directories[1]);
+  for (const path of packages(directories[0])) inspect(path);
 
   function inspect(path) {
     const entries = readdirSync(path);

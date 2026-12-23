@@ -52,6 +52,13 @@ function pipe(command,args,{cwd,max=256000}={}){
   },close(){fail();child.stdin.end();}};
 }
 
+// A separate helper only handles the owner of an active pairing popup.
+// No desktop automation runtime or installed DLLs are required for it.
+export function openBrowserWindow(){
+  allowedWindows();
+  return pipe(powershell,[...power,'-BrowserWindow'],{max:2048});
+}
+
 export function windowsDriver(root,packageManager,{openPipe=pipe}={}){
   let helper,jobHelper,driver,start,stopping,last,recovery;
   const startupTimeoutMs=24000; // Includes cold PowerShell launch and native bridge compilation.

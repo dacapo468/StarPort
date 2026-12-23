@@ -62,9 +62,9 @@ All third-party AI CLIs, desktop apps, SDKs, models, and subscription services (
 
 ## 7. Optional Windows computer control
 
-The optional Computer Use plugin dynamically loads [MaaFramework 6.0.0 for Windows x64](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0), distributed by its authors under the [GNU Lesser General Public License v3.0](https://github.com/MaaXYZ/MaaFramework/blob/v6.0.0/LICENSE.md). See the [corresponding upstream source](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0) and [LGPL and GPL license texts](src/computer-use/licenses/LGPL-3.0-only.txt). The plugin downloads unmodified runtime files directly from upstream on request and saves the license next to them. Third-party libraries included in that download retain their respective licenses.
+[QuietUse](apps/background-agent/README.md), a separate MCP server in this repository, can dynamically load [MaaFramework 6.0.0 for Windows x64](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0), distributed by its authors under the [GNU Lesser General Public License v3.0](https://github.com/MaaXYZ/MaaFramework/blob/v6.0.0/LICENSE.md). See the [corresponding upstream source](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0) and [LGPL and GPL license texts](src/computer-use/licenses/LGPL-3.0-only.txt). QuietUse downloads unmodified runtime files directly from upstream on request and saves the license next to them. Third-party libraries included in that download retain their respective licenses.
 
-You may use a modified, ABI-compatible 6.x build by setting `STARPORT_MAA_DIR` to its DLL directory before launching StarPort. StarPort imposes no restrictions on modifying the library or reverse engineering the combined work to debug such modifications.
+You may use a modified, ABI-compatible 6.x build by setting `STARPORT_MAA_DIR` to its DLL directory before launching QuietUse. StarPort imposes no restrictions on modifying the library or reverse engineering the combined work to debug such modifications.
 
 ## 8. Optional dictation downloads
 

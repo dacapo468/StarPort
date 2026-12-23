@@ -50,7 +50,6 @@ export function mobileDesktop({ store, runner }) {
     const chat = store.chat(chatId);
     if (!visible(chat)) throw Error('这个对话不在电脑允许手机访问的工作目录内');
     const run = runner.state(chatId);
-    const localOnly = !!runner.active.get(chatId)?.turnMcp;
     if (op === 'read') {
       const rows = store.mobileMessages(chatId, before);
       const active = runner.active.get(chatId)?.message;
@@ -62,7 +61,7 @@ export function mobileDesktop({ store, runner }) {
           error: redact(item.details?.error || '').slice(0, 1600) };
       });
       return { chat: summary(chat, !!run), messages: latest, hasOlder: rows.length > latest.length,
-        run: !before && run ? { id: run.id, approvals: localOnly ? [] : run.approvals.map(promptView) } : null };
+        run: !before && run ? { id: run.id, approvals: run.approvals.map(promptView) } : null };
     }
 
     if (op === 'send') {
@@ -83,7 +82,6 @@ export function mobileDesktop({ store, runner }) {
     }
 
     if (op === 'answer') {
-      if(localOnly)throw Error('此轮审批仅限本机');
       const prompt = run.approvals.find(item => String(item.id) === requestId);
       if (!prompt) throw Error('这个批准请求已结束');
       if (prompt.kind !== 'question' && (decision === 'skip' || answers !== undefined)) throw Error('批准选项无效');
@@ -93,7 +91,7 @@ export function mobileDesktop({ store, runner }) {
           if (!question.multiSelect && Array.isArray(normalized[question.id])) normalized[question.id] = normalized[question.id].join('、');
         }
       }
-      await runner.answer(chatId, requestId, { decision, runId, ...answers ? { answers: normalized } : {} },null,{source:'remote'});
+      await runner.answer(chatId, requestId, { decision, runId, ...answers ? { answers: normalized } : {} });
       return { answered: true };
     }
     throw Error('手机请求无效');

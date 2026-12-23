@@ -66,11 +66,11 @@ test('history scan goes through a separate model desk for every import source an
   };
   assert.equal((await scan()).created, sources.length);
   const memory = hub.store.memory;
-  assert.equal(memory.list({ view: 'confirmed' }).total, 0);
-  const candidates = memory.list({ view: 'candidate' }).items;
-  assert.equal(candidates.length, sources.length);
+  assert.equal(memory.list({ view: 'candidate' }).total, 0);
+  const saved = memory.list({ view: 'confirmed' }).items;
+  assert.equal(saved.length, sources.length);
   for (const { provider, chatId, evidence } of imports) {
-    const row = candidates.find(item => item.source_chat === chatId);
+    const row = saved.find(item => item.source_chat === chatId);
     assert.equal(row.source_provider, provider);
     assert.equal(row.project_id, project.id);
     assert.equal(row.evidence, evidence);

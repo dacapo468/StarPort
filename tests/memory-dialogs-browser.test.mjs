@@ -149,8 +149,9 @@ test('opt-in extraction on import and a second scan use the same checkpoint', br
   await click('#history-auto-scan');
   await wait("!$('.history-memory .scan-settings button').disabled");
   await tap('#history-dialog .dialog-footer .primary-button');
-  await wait("$('.scan-progress').innerText.includes('新增候选 1')");
-  assert.equal(hub.store.memory.list({view:'candidate'}).total, 1);
+  await wait("$('.scan-progress').innerText.includes('新增 1')");
+  assert.equal(hub.store.memory.list({view:'candidate'}).total, 0);
+  assert.equal(hub.store.memory.list({view:'confirmed'}).total, 1);
   await evaluate("(() => { const review=$('.scan-progress select'); review.selectedIndex=1; review.dispatchEvent(new Event('change')); })()");
   await wait("$('#memory-dialog').open && !!$('#memory-dialog .memory-source blockquote')");
   assert.equal(await evaluate("$('#memory-dialog .memory-source blockquote').textContent"), evidence);
@@ -430,7 +431,7 @@ test('memory and phone close buttons stay clickable above scrolling content in a
 });
 
 test('project and long-term memory editors isolate searches, candidates and profile changes', browserOptions, async t => {
-  const {evaluate,click,wait,hub,project}=await openWorkbench(t);
+  const {evaluate,click,wait,hub,project,screenshot}=await openWorkbench(t);
   const add=(title,project_id,confirmed=true)=>hub.store.memory.create({title,content:title+' details',kind:'preference',project_id},{confirmed});
   const other=hub.store.workbench.create({name:'Other fixture'});
   add('Long-term fixture',null);
@@ -439,11 +440,8 @@ test('project and long-term memory editors isolate searches, candidates and prof
   await evaluate('StarportMemory.refresh()');
   assert.equal(await evaluate("$('#sidebar-memory-dot').hidden"),true);
   await evaluate('StarportMemory.project('+JSON.stringify(project.id)+')');
-  await wait("!$('#project-manual-review').disabled");
-  assert.equal(await evaluate("$('#project-manual-review').checked"),false);
-  await click('#project-manual-review');
-  await wait("!$('#project-manual-review').disabled");
-  assert.equal(hub.store.workbench.get(project.id).manual_review,true);
+  await wait("$('#memory-tab-candidate').textContent.includes('1')&&!$('#memory-tab-candidate').hidden");
+  assert.equal(await evaluate("!!$('#project-manual-review')"),false);
   const input=(selector,value)=>evaluate(`(() => {const field=$(${JSON.stringify(selector)});field.value=${JSON.stringify(value)};field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const save=()=>click('#memory-editor [type=submit]');
   await click('.memory-toolbar button');
@@ -463,9 +461,10 @@ test('project and long-term memory editors isolate searches, candidates and prof
   await wait("$('#memory-tab-candidate').getAttribute('aria-selected')==='true'");
   await wait("$('.memory-row h3')?.textContent==='Review this item'");
   await click('.memory-row .memory-confirm');
-  await wait("!$('.memory-row')");
-  await click('#memory-tab-confirmed');
-  await wait("document.querySelectorAll('.memory-row').length===2");
+  // Nothing is left to review, so the list returns to the saved memories and the tab goes away.
+  await wait("document.querySelectorAll('.memory-row').length===2&&$('#memory-tab-candidate').hidden");
+  assert.equal(await evaluate("$('#memory-tab-confirmed').getAttribute('aria-selected')"),'true');
+  await screenshot('project-memory');
   await input('#memory-search','Edited project memory');
   await wait("document.querySelectorAll('.memory-row').length===1");
   await click('.memory-row .memory-actions button:last-child');
@@ -479,21 +478,19 @@ test('project and long-term memory editors isolate searches, candidates and prof
 });
 
 test('candidate review reasons fit every theme and approval checks the displayed original', browserOptions, async t => {
-  const {evaluate,click,wait,viewport,screenshot,hub,project,chat}=await openWorkbench(t,{projectName:'实验记录'});
+  const {evaluate,click,wait,viewport,screenshot,hub,chat}=await openWorkbench(t,{projectName:'实验记录'});
   const {store}=hub, {memory}=store;
-  store.workbench.update(project.id,{manual_review:true});
-  const user=store.message(chat.id,'user','codex','每周核对测量记录，更新后保留一份摘要。');
-  const fields={kind:'preference',title:'测量记录',project_id:project.id};
+  const user=store.message(chat.id,'user','codex','我习惯每周核对测量记录，更新后保留一份摘要。');
+  const fields={kind:'preference',title:'测量记录'};
   const original=memory.create({...fields,content:'每月核对测量记录。'},{confirmed:true,origin:'assistant'});
-  const proposed={...fields,evidence:user.content,content:'每周核对测量记录，保留摘要。'};
+  const proposed={...fields,scope:'global',evidence:user.content,content:'每周核对测量记录，保留摘要。'};
   const update=memory.applyProposal(chat,{...proposed,supersedes:original.id},[user]).row;
-  store.workbench.update(project.id,{manual_review:false});
-  const collision=memory.applyProposal(chat,{...proposed,content:'每周核对另一份测量记录。'},[user]).row;
+  const collision=memory.applyProposal(chat,{...proposed,content:'每周核对另一份测量记录。'},[user],{history:true}).row;
   const selector=id=>`[data-memory-id="${id}"]`;
   const originalSelector=selector(update.id)+' .memory-update';
   const reasonSelector=selector(collision.id)+' .memory-review-reason';
   const approve=selector(update.id)+' .memory-confirm';
-  await evaluate(`StarportMemory.project(${JSON.stringify(project.id)},'candidate')`);
+  await evaluate("StarportMemory.open('candidate')");
   for (const [theme,width,height,name] of [
     ['sea',1280,800,'sea'],['port',1280,800,'port'],['deep-space',1280,800,'deep-space'],
     ['light',1280,800,'light'],['light',430,850,'narrow'],
@@ -501,7 +498,7 @@ test('candidate review reasons fit every theme and approval checks the displayed
     await viewport(width,height);
     await evaluate(`StarportTheme.set('${theme}'); applyLanguage('zh'); document.fonts.ready.then(() => true)`);
     await wait(`document.querySelector(${JSON.stringify(reasonSelector)})?.textContent.includes('提交时与一条已有记忆同名（现名《测量记录》）')`);
-    await wait(`document.querySelector(${JSON.stringify(selector(update.id)+' .memory-review-reason')})?.textContent.includes('提交时项目开着手动审核')`);
+    await wait(`document.querySelector(${JSON.stringify(selector(update.id)+' .memory-review-reason')})?.textContent.includes('全局记忆需要你确认')`);
     await wait(`document.querySelector(${JSON.stringify(originalSelector)})?.textContent.includes('每月核对')`);
     assert.equal(await evaluate(`(() => {
       const panel=$('#memory-panel').getBoundingClientRect();

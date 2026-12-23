@@ -58,7 +58,7 @@ test('migrated styles are loaded in order and use automatic asset versioning', (
   assert.doesNotMatch(index, /\?v=/);
   for (const [before, after] of [
     ['tokens', 'style'], ['star-sea', 'workbench-surfaces'], ['spaceport', 'workbench-surfaces'],
-    ['deep-space', 'workbench-surfaces'], ['workbench-surfaces', 'primitives'], ['workflows', 'collab-editor'],
+    ['deep-space', 'workbench-surfaces'], ['workbench-surfaces', 'primitives'], ['primitives', 'theme-studio'], ['workflows', 'collab-editor'],
   ]) {
     const previous = stylesheets.indexOf('/' + before + '.css');
     assert.ok(previous >= 0 && previous < stylesheets.indexOf('/' + after + '.css'), before + ' before ' + after);
@@ -134,8 +134,8 @@ test('light defines every workbench theme token', () => {
     'star-sea', 'spaceport', 'deep-space',
   ].map(file => read('public/' + file + '.css'))].join('\n'));
   const shared = new Set([
-    '--theme-swatch-sea', '--theme-swatch-port', '--theme-swatch-deep-space', '--theme-swatch-light', '--icon-check', '--shadow-theme-swatch',
-    '--settings-card-selected', '--settings-card-edge', '--settings-card-shadow', '--settings-tab-shadow',
+    '--theme-swatch-sea', '--theme-swatch-port', '--theme-swatch-deep-space', '--theme-swatch-light', '--theme-card-rail', '--theme-card-ink', '--theme-card-accent',
+    '--settings-tab-shadow',
     '--radius-xs', '--radius-sm', '--radius-md', '--radius-lg', '--radius-pill',
     '--ease', '--mono', '--starport-caption',
     // These tokens apply to every theme, including the independent PDF reader modes.
@@ -148,6 +148,8 @@ test('light defines every workbench theme token', () => {
     // Saved dark themes own these source layers; the resolved wallpaper tokens are covered.
     '--sea-wallpaper-base', '--sea-wallpaper-overlay', '--port-wallpaper-base',
     '--port-wallpaper-overlay', '--port-wallpaper-narrow-overlay', '--deep-space-wallpaper-overlay',
+    // Light drafts use the same progress colors over every active workbench theme.
+    '--ink-theme-progress-light', '--surface-theme-progress-light',
     // Port has a legacy settings frame.
     '--hud', '--hud-line',
   ]);

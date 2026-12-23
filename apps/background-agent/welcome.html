@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuietUse</title>
+<style>
+:root{color-scheme:light;--ink:#153731;--muted:#466659;--sea:#086a53;--line:#ccdcd4;--tint:#e2f2ea;--amber:#a54d23;--paper:#fbfcfa;
+ font:16px/1.62 "Segoe UI Variable","Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body,h1,h2,p,pre,ol{margin:0}
+body{width:min(970px,91vw);margin-inline:auto;padding-bottom:36px}
+body>header,.brand,nav,.chooser,.controls,.copyrow,.fields{display:flex;align-items:center;gap:12px}
+body>header,nav,.copyrow{justify-content:space-between}
+body>header{padding:22px 0;border-bottom:1px solid var(--line)}
+.brand{font-size:16px;font-weight:650;line-height:1.2}.brand small{font-size:12px;color:var(--muted);font-weight:450}
+button,select{font:inherit;font-size:14px;font-weight:600;cursor:pointer;min-height:39px;color:var(--sea);padding:7px 15px;border:1px solid var(--line);border-radius:9px;background:#fff}
+button:enabled:hover,select:hover{border-color:var(--sea);background:var(--tint)}
+button:disabled{opacity:.6;cursor:default}
+button.primary{background:var(--sea);color:white;padding:11px 23px;border:1px solid var(--sea);font-size:16px;line-height:1.45}
+button.primary:enabled:hover{background:#075643}
+:focus-visible{outline:3px solid #166eb9;outline-offset:3px}
+#lang{border:0;background:transparent}
+.intro{display:grid;grid-template-columns:1.15fr 1fr;align-items:center;gap:24px;padding:36px 0 32px}
+h1{font-size:clamp(32px,4.1vw,47px);font-weight:650;line-height:1.22;letter-spacing:-.02em;max-width:15em}
+.intro p{margin-top:14px;max-width:30em}.intro svg{width:100%;max-height:188px}
+p,small{color:var(--muted)}p{font-size:15px}
+nav{justify-content:flex-start;border-bottom:1px solid var(--line);gap:32px;margin-bottom:20px}
+nav button{border:0;border-bottom:3px solid transparent;line-height:1.5;border-radius:0;color:var(--muted);padding:9px 0;font-size:16px;background:none}
+nav button[aria-pressed=true]{color:var(--sea);border-color:var(--sea)}
+nav button:enabled:hover{background:none;color:var(--sea)}
+section{display:grid;grid-template-columns:1fr 315px;gap:44px}
+h2{font-weight:660;font-size:19px;line-height:1.4;margin:0 0 9px}
+aside{background:var(--tint);padding:22px 24px;border-radius:16px;align-self:start}
+aside button{width:100%;margin:19px 0 10px}
+ol{list-style:none;padding:0;counter-reset:step}
+li{margin:0 0 15px;padding-left:36px;position:relative;font-size:15px}
+li::before{counter-increment:step;content:counter(step);position:absolute;left:0;top:0;text-align:center;width:25px;height:25px;line-height:25px;
+ color:var(--sea);font-weight:650;background:#e6f2e9;border-radius:50%;font-variant-numeric:tabular-nums;font-size:13px}
+.copyrow{margin-top:8px;background:white;border:1px solid var(--line);border-radius:10px;padding:6px 7px 6px 14px;min-width:0}
+.copyrow button{min-height:32px;padding:5px 11px;flex:none;font-weight:560}
+code,pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;font:14px/1.55 "Cascadia Mono",Consolas,monospace;min-width:0}
+select{max-width:100%;margin-top:4px}label{display:grid;font-size:14px;color:var(--muted)}
+#install>div,#setup>div{min-width:0}
+.fields{flex-wrap:wrap;align-items:flex-end;justify-content:space-between}.fields label:first-child{flex:1}
+#config{margin:14px 0 8px;padding:16px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.controls{justify-content:space-between;margin-top:16px;gap:14px}
+#status{color:var(--amber);margin:12px 0;min-height:22px}footer{display:flex;justify-content:space-between;gap:12px;padding:15px 0;border-top:1px solid var(--line)}
+small{font-size:13px;display:block}summary{font-weight:600;font-size:14px;cursor:pointer}
+details{margin:10px 0}details p{margin:7px 0;font-size:14px}b{font-weight:650}
+[hidden]{display:none!important}
+@media(max-width:860px){section{grid-template-columns:1fr 255px;gap:20px}.intro{gap:18px}.brand small{display:none}.fields{display:grid}aside{padding:16px}}
+@media(max-width:690px){section,.intro{grid-template-columns:minmax(0,1fr)}.intro{padding:24px 0}.intro svg{display:none}nav{gap:18px}.brand{gap:7px;font-size:14px}.brand svg{flex:none}#lang{padding:6px}
+footer,.copyrow,.controls{flex-wrap:wrap}.copyrow button{margin-left:auto}nav button{font-size:15px}li{padding-left:31px}body>header{padding:14px 0}h1{font-size:32px}}
+</style>
+<header>
+  <div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#086a53"/><path d="M6 22Q10 29 15 17T25 14T31 11" stroke="#bbeecb" stroke-width="2.4" stroke-linecap="round" fill="none"/><path d="m10 7 3 11 6-6zM26 29l-3-11-6 6z" fill="#fff"/></svg>QuietUse <small id="build"></small></div>
+  <button id="lang" type="button">English</button>
+</header>
+<main>
+ <div class="intro">
+  <div><h1 data-en="Keep typing while another tab draws.">你照常打字，<br>让后台画线。</h1>
+    <p data-en="Try six actions in a local tab while you use another. No model, account or desktop driver required.">打开两个本机练习标签。你在前台操作，程序在后台完成六步。无需模型、账号或桌面驱动。</p>
+  </div>
+  <svg viewBox="0 0 394 188" aria-hidden="true" fill="none">
+    <defs><pattern id="dots" x="0" y="0" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="1.05" fill="#aacfc1"/></pattern></defs>
+    <rect x="104" y="7" width="275" height="136" rx="12" fill="#e6f3ec" stroke="#b8d4c7"/>
+    <path d="M104 34H379" stroke="#c3dacc"/><path d="M119 21h39" stroke="#93b9a8" stroke-width="5" stroke-linecap="round"/>
+    <rect x="130" y="42" width="233" height="90" fill="url(#dots)"/>
+    <path d="M141 86C173 0 202 169 236 86S294 169 333 73" stroke="#087359" stroke-width="3.8" stroke-linecap="round"/>
+    <path d="m330 70 22 7-9 5-6 11Z" stroke="#fff" stroke-width="2" fill="#086a53"/>
+    <rect x="18" y="65" width="191" height="113" rx="11" fill="white" stroke="#aacabd"/>
+    <g stroke-linecap="round" stroke-width="6"><path d="M36 84h31m14 0h12" stroke="#b3cec2"/><path d="M37 114h48m14 0h41m12 0h29M37 137h22m14 0h24" stroke="#254940"/></g>
+    <path d="M110 124v26" stroke="#a54d23" stroke-width="2.2"/>
+    <path d="m159 137 7 23 5-9 10-5Z" stroke="#fff" stroke-width="2" fill="#a54d23"/>
+  </svg>
+ </div>
+ <nav aria-label="Guide">
+  <button id="introTab" aria-pressed="true" aria-controls="install" data-en="Install and try">安装与练习</button>
+  <button id="configTab" aria-pressed="false" aria-controls="setup" data-en="Connect an MCP client">接入 MCP 客户端</button>
+ </nav>
+ <section id="install">
+  <div>
+   <ol>
+    <li><b data-en="Open the extensions page in a new tab.">在新标签页打开扩展管理。</b>
+     <div class="copyrow"><code id="address"></code><button data-copy="address" data-en="Copy address">复制地址</button></div>
+    </li>
+    <li><b data-en="Enable Developer mode, then choose Load unpacked.">打开「开发人员模式」，点「加载解压缩的扩展」。</b>
+     <p data-en="Paste this folder into the folder picker and confirm.">将以下路径粘贴到文件夹选择框，按回车后确认。</p>
+     <div class="copyrow"><code id="directory"></code><button data-copy="directory" data-en="Copy path">复制路径</button></div>
+    </li>
+    <li><b data-en="Pin QuietUse, then return here.">固定「QuietUse」扩展，回到这里。</b>
+     <p><span data-en="Check the extension version">检查扩展版本</span> <span id="ext"></span><span data-en=". Only enable the copy from this folder.">，只启用当前目录中的这一份。</span></p>
+    </li>
+   </ol>
+  </div>
+  <aside>
+    <h2 data-en="Try it in this browser">在当前浏览器试一次</h2>
+    <p data-en="This opens a local Windows panel. Copy its code into the extension on the practice tab. Allow tab switching, then approve the six steps on the panel.">打开本机授权面板。把面板中的配对码粘贴到练习页的扩展里，勾选允许切换标签，回面板确认六步练习。</p>
+    <button class="primary" id="begin" disabled data-en="Open practice tab">打开练习页</button>
+    <small id="edgeHelp" hidden data-en="If an Edge warning closes the popup, review the warning first. Check the panel before pairing again.">若 Edge 的开发人员模式提醒使弹窗关闭，先查看提醒，再核对面板是否已连接。已连接就不用重新配对。</small>
+    <small data-en="Already installed? Go straight to practice. The code lasts two minutes.">装过扩展可以直接练习。点击后才会生成两分钟有效的配对码。</small>
+    <details><summary data-en="Why a debugger prompt?">为什么有调试提示？</summary>
+     <p data-en="The extension uses the browser debugger to deliver input to a paired tab. This trial needs no shared screen or window control. Disconnect to stop.">扩展通过浏览器调试接口向指定标签发出操作。练习无需共享画面或管理窗口，随时可以断开。</p></details>
+  </aside>
+ </section>
+ <section id="setup" hidden>
+  <div>
+   <div class="fields">
+    <label><span data-en="Tools">工具范围</span>
+     <select id="mode">
+      <option value="forms" data-en="Forms only">精简表单</option>
+      <option value="general" data-en="Full set">常规模式</option>
+      <option value="controls" data-en="Controls only">仅控件</option>
+      <option value="ocr" data-en="Local OCR">本机识字</option>
+     </select>
+    </label>
+    <label><span data-en="Format">配置格式</span>
+     <select id="format"><option value="json">MCP JSON</option><option value="toml">Codex TOML</option></select>
+    </label>
+   </div>
+   <pre id="config" tabindex="0"></pre>
+   <div class="controls"><p id="explain"></p><button class="primary" id="copyConfig" data-copy="config" data-en="Copy" disabled>复制配置</button></div>
+  </div>
+  <aside>
+   <h2 data-en="Keep your existing settings">保留原有配置</h2>
+   <p data-en="Merge this server entry into your client, then reconnect it. The local panel opens after the MCP handshake. Pair a tab and confirm the site.">将这个服务条目合并到客户端配置并重连。握手成功后会打开本机面板，届时再配对标签并核对站点。</p>
+   <details><summary data-en="Permission limits">授权范围</summary>
+    <p data-en="The whole client connection shares the grant. Avoid sensitive tabs. Page text and pictures can reach a model provider. Even a click can submit a form.">授权属于整个客户端连接。只选可信页面，文字或画面可能传给模型服务。单击也可能提交表单。</p></details>
+   <small data-en="No settings are changed. Copy again after moving the folder.">不会自动写入设置。移动目录后请重新生成配置。</small>
+  </aside>
+ </section>
+ <p id="status" role="status"></p>
+</main>
+<footer><small id="local"></small><small data-en="Local guide expires after 15 minutes. Close its terminal to stop.">仅本机可见，15 分钟后过期。关闭命令窗口即可退出。</small></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let info,en=location.hash.includes('en')||(!location.hash.includes('zh')&&!navigator.language.startsWith('zh'));
+const tr=(zh,english)=>en?english:zh;
+const edge=navigator.userAgent.includes('Edg/'),chromium=edge||navigator.userAgent.includes('Chrome/');
+const messages={
+ forms:['只查看控件、填空和单击，不传截图。','Inspect controls, fill blanks and click. No screenshots.'],
+ general:['可用按键、滚动、私有粘贴和拖动。画面与窗口需另行授权。','Keys, scrolling, private paste and drag. Sharing or managing a window requires extra consent.'],
+ controls:['不采集图像，仅按控件操作。','Use controls without capturing images.'],
+ ocr:['识别图中文字，只给客户端返回文字和位置。','Local recognition returns text and positions, not images.']
+};
+function setMode(){
+ $('explain').textContent=tr(...messages[$('mode').value]);
+ $('config').textContent=info?.configs[$('mode').value][$('format').value]||'';
+}
+function view(config){
+ $('introTab').setAttribute('aria-pressed',String(!config));
+ $('configTab').setAttribute('aria-pressed',String(config));
+ $('setup').hidden=!config;$('install').hidden=config;
+ $('status').textContent='';
+ history.replaceState(null,'','#'+(config?'mcp-':'')+(en?'en':'zh'));
+ if(!info?.ok)$('status').textContent=tr('正在检查本机文件…','Checking the local files…');
+ else if(!config&&!chromium)$('status').textContent=tr('请复制本页地址，用 Edge 或 Chrome 打开。','Open this address in Edge or Chrome.');
+}
+function render(){
+ document.documentElement.lang=en?'en':'zh-CN';
+ for(const el of document.querySelectorAll('[data-en]')){
+   el.dataset.zh??=el.innerHTML;
+   if(en)el.textContent=el.dataset.en;
+   else el.innerHTML=el.dataset.zh;
+ }
+ $('lang').textContent=en?'中文':'English';
+ $('edgeHelp').hidden=!edge;
+ $('address').textContent=edge?'edge://extensions':'chrome://extensions';
+ $('local').textContent=tr('所有复制按钮都会写入系统剪贴板。','Copy buttons write to the system clipboard.');
+ if(info){
+  $('build').textContent=info.version;
+  $('directory').textContent=info.extensionPath;
+  $('ext').textContent=info.extensionVersion;
+  $('copyConfig').disabled=!info.ok;
+  $('begin').disabled=!chromium||!info.ok;
+ }
+ setMode();view(location.hash.includes('mcp'));
+}
+$('introTab').onclick=()=>view(false);$('configTab').onclick=()=>view(true);
+$('mode').onchange=$('format').onchange=setMode;
+$('lang').onclick=()=>{en=!en;render()};
+for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{
+ const el=$(b.dataset.copy);
+ if(!el.textContent)return;
+ try{
+  await navigator.clipboard.writeText(el.textContent);
+  $('status').textContent=tr('已复制到系统剪贴板。','Copied to the system clipboard.');
+  b.textContent=tr('已复制','Copied');clearTimeout(b.reset);
+  b.reset=setTimeout(()=>{b.textContent=tr(b.dataset.zh,b.dataset.en)},1700);
+ }catch{
+  const range=document.createRange();range.selectNodeContents(el);
+  window.getSelection().removeAllRanges();window.getSelection().addRange(range);
+  $('status').textContent=tr('已选中，请按 Ctrl+C 复制。','Selection ready. Press Ctrl+C to copy.');
+ }
+};
+$('begin').onclick=async()=>{
+ $('begin').disabled=true;
+ try{
+  const r=await fetch('prepare',{method:'POST',headers:{'X-Local-Demo':'1'}});
+  if(!r.ok)throw Error();
+  const {location:path}=await r.json();
+  if(!/^\/[a-f0-9]{40}\/[a-f0-9]{28}\/$/.test(path))throw Error();
+  location.assign(path+(en?'#en':'#zh'));
+ }catch{
+  $('status').textContent=tr('请先关闭旧练习面板。若向导已到期，请重新打开 Start.cmd。','Close the old practice panel. If the guide expired, reopen Start.cmd.');
+  $('begin').disabled=false;
+ }
+};
+render();
+fetch('info').then(r=>r.json()).then(data=>{
+ info=data;render();
+ if(!data.ok)$('status').textContent=tr('本机检查未通过，请完整解压后重新运行。','Check failed. Extract the full folder and restart.');
+}).catch(()=>{$('status').textContent=tr('向导已关闭，请重新打开 Start.cmd。','Reopen Start.cmd to start a new guide.')});
+</script>
+</html>

@@ -40,8 +40,9 @@ INSTALLED_REQUIRED = {
     'public/world/companion-portraits/gallery.json', 'src/portrait-gallery.mjs',
     'src/workshop/catalog.json', 'src/workshop/keys.json', 'src/workshop/manager.mjs',
     'public/theme.js', 'public/theme-engine.js', 'public/theme-studio.js', 'public/theme-studio.css', 'public/theme-wallpaper.js',
-    'src/themes/engine.mjs', 'src/themes/images.mjs', 'src/themes/pack.mjs', 'src/themes/store.mjs',
+    'src/themes/backdrops.mjs', 'src/themes/engine.mjs', 'src/themes/images.mjs', 'src/themes/pack.mjs', 'src/themes/store.mjs',
     'src/themes/turn.mjs', 'src/themes/video.mjs', 'src/workshop/catalog-version.mjs',
+    'src/headless-browser.mjs', 'src/themes/preview.mjs', 'src/themes/preview-render.mjs',
     'public/theme-command.js', 'public/download-status.js', 'src/net-proxy.mjs', 'src/voice/archives.mjs',
     'public/workshop.js', 'public/world/assets/manifest.json', 'public/world/art-packages.js',
     'public/voice-input.js', 'public/voice-input.css', 'public/voice-settings.js', 'public/voice-mix.js',
@@ -164,13 +165,9 @@ def scan(directory, private_markers=(), installed=False, inno_installed=False):
         for name in sorted(present):
             if (name.startswith('src/plugins/') and name not in required) or name.startswith((
                 'src/citation-check/', 'src/focus-timer/', 'src/latex/', 'src/edge-bridge/', 'src/voice-input/',
-                'public/latex/', 'public/latex-dock.', 'public/latex-keybinds.', 'extensions/edge/',
+                'public/latex/', 'public/latex-dock.', 'public/latex-keybinds.', 'extensions/edge/', 'src/computer-use/',
                 'public/vendor/pdfjs/', 'public/vendor/codemirror', 'public/vendor/latex-vendor.',
-            )) or name in ('src/edge.mjs', 'src/videos.mjs') or (
-                name.startswith('src/computer-use/') and name not in (
-                    'src/computer-use/antigravity-profile.mjs', 'src/computer-use/capabilities.mjs'
-                )
-            ):
+            )) or name in ('src/edge.mjs', 'src/videos.mjs'):
                 findings.append(f'{name}: optional plugin found in the slim application')
     if findings:
         raise SystemExit('\n'.join(findings))

@@ -1,0 +1,11 @@
+{
+  "name": "wba-local-scenarios",
+  "private": true,
+  "scripts": {
+    "start": "node preview.mjs"
+  },
+  "dependencies": {
+    "quill": "2.0.3",
+    "tabulator-tables": "6.3.1"
+  }
+}

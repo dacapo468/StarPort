@@ -28,7 +28,8 @@ const errorCodes=new Set([
   'maa_load_failed','maa_version','minimized_unsupported','window_guard_failed','restore_unconfirmed','control_disabled',
   'invalid_control','invalid_coordinates','invalid_parameters','invalid_write','nonempty_document','owned_window',
   'office_view_changed','office_unavailable','selection_unverified','web_changed','web_view_changed','web_permission',
-  'web_disconnected','web_busy','web_scroll_unverified',
+  'web_disconnected','web_busy','web_scroll_unverified','clipboard_empty',
+  'browser_close_guard','browser_in_use','browser_unavailable','browser_tab_count','browser_restore_first','browser_unverified','web_image_unavailable','web_image_limit',
   'process_closed','process_error','process_timeout','snapshot_expired','snapshot_failed','window_changed','write_unverified',
 ]);
 
@@ -59,39 +60,19 @@ export function redactedMcpTool(event){
   if(status==='denied')row.output='MCP_TOOL_DENIED';
   return row;
 }
-export const computerNames=new Set(['computer_inspect','computer_click','computer_write_text','computer_scroll','computer_drag','computer_press_key']);
-const nativeComputerName=/(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{16}(?:[0-9a-f]{4})?))(?:__|[_:./ -]+)(computer_(?:inspect|click|write_text|scroll|drag|press_key))\b/i;
-const exactComputerName=/^mcp__(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{16}(?:[0-9a-f]{4})?))__(computer_(?:inspect|click|write_text|scroll|drag|press_key))$/;
-const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const computerNames=new Set(['computer_inspect','computer_click','computer_write_text','computer_scroll','computer_drag','computer_press_key','computer_copy','computer_paste','computer_browser']);
+// Recognizers for what a tool log shows. They only hide typed text and page content
+// from saved replies, and must never be used to authorize a tool call.
+const actionPattern='('+[...computerNames].join('|')+')';
+const serverPattern='(starport_redacted_(?:computer_use_[0-9a-f]+|[0-9a-f]{16}(?:[0-9a-f]{4})?))';
+const nativeComputerName=new RegExp(serverPattern+'(?:__|[_:./ -]+)'+actionPattern+'\\b','i');
+const titledComputerName=new RegExp('^MCP Tool '+actionPattern+'$');
+const wrappedComputerName=new RegExp('(?:^|_)'+actionPattern+'$');
 
 export function deferredToolName({rawInput}={}){return toolArguments(rawInput)?.toolName;}
 
 export function isDeferredTool({title,_meta}={}){
   return title==='DeferExecuteTool'||_meta?.['codebuddy.ai/toolName']==='DeferExecuteTool';
-}
-
-export function exactComputerToolIdentity(event,provider){
-  const input=toolArguments(event.rawInput??event.args);
-  const qualified=(name,args)=>{
-    const matched=typeof name==='string'?exactComputerName.exec(name):null;
-    return matched&&record(args)?{server:matched[1],name:matched[2],input:args}:null;
-  };
-  if(provider==='claude')return qualified(event.name,input);
-  if(provider==='qwen')return qualified(event._meta?.toolName,input);
-  if(provider==='copilot'){
-    const match=/^(starport_redacted_[a-f0-9]{16})-(computer_(?:inspect|click|write_text|scroll|drag|press_key))$/.exec(event.title||'');
-    return match?{server:match[1],name:match[2]}:null;
-  }
-  if(provider==='grok'&&input?.variant==='UseTool'&&event._meta?.['x.ai/tool']?.name==='use_tool'){
-    return qualified('mcp__'+input.tool_name,input.tool_input);
-  }
-  if(provider==='qoder'&&event._meta?.qoder?.toolName==='mcp_call'&&record(input))
-    return qualified(input.toolName,input);
-  if(provider==='codebuddy')return isDeferredTool(event)?qualified(input?.toolName,input?.params):null;
-  if(provider==='antigravity'&&isRedactedMcpServer(input?.ServerName)&&computerNames.has(input.ToolName)&&record(input.Arguments))
-    return {server:input.ServerName,name:input.ToolName,input:input.Arguments};
-  if(provider==='acp')return qualified(event.title,input);
-  return null;
 }
 
 export function computerToolIdentity({name,server,rawInput,args,title,_meta}={}){
@@ -101,18 +82,14 @@ export function computerToolIdentity({name,server,rawInput,args,title,_meta}={})
     name??input?.toolName??input?.ToolName??_meta?.['codebuddy.ai/toolName']??_meta?.toolName??title;
   const qualified=typeof candidate==='string'?nativeComputerName.exec(candidate):null;
   if(qualified)return {server:qualified[1],name:qualified[2],input:input?.params??input?.Arguments??input};
-  const fromTitle=typeof title==='string'&&/^MCP Tool (computer_(?:inspect|click|write_text|scroll|drag|press_key))$/.exec(title)?.[1];
+  const fromTitle=typeof title==='string'&&titledComputerName.exec(title)?.[1];
   const wrapped=typeof inputServer==='string'&&typeof candidate==='string'?
-    /(?:^|_)(computer_(?:inspect|click|write_text|scroll|drag|press_key))$/.exec(candidate)?.[1]:null;
+    wrappedComputerName.exec(candidate)?.[1]:null;
   const action=computerNames.has(candidate)?candidate:fromTitle||wrapped;
   if(action)return {server:input?.ServerName??input?.serverName??server??REDACTED_MCP_PREFIX,name:action,input:input?.Arguments??input?.params??input};
   if(isRedactedMcpServer(server)||typeof candidate==='string'&&candidate.includes(REDACTED_MCP_PREFIX))
     return {server:isRedactedMcpServer(server)?server:REDACTED_MCP_PREFIX,name:isRedactedMcpServer(server)&&identifier.test(name??'')?name:'MCP'};
   return null;
-}
-
-export function isAuthorizedComputerTool(identity,turnMcp,child=false){
-  return !!(identity&&turnMcp?.computer&&!child&&identity.server===turnMcp.name&&computerNames.has(identity.name));
 }
 
 export function computerResultSummary(value,depth=0){
@@ -130,6 +107,12 @@ export function computerResultSummary(value,depth=0){
     if(summary)return summary;
   }
   return undefined;
+}
+
+// A resumed conversation can still ask for the computer tools StarPort used to mount.
+// Bare names also match a CLI's own computer tools, which must stay approvable.
+export function isRetiredComputerTool(identity){
+  return !!identity&&isRedactedMcpServer(identity.server)&&(identity.server!==REDACTED_MCP_PREFIX||identity.name==='MCP');
 }
 
 export function redactNativeTool(event,known){

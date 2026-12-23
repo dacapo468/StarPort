@@ -291,6 +291,17 @@ test('prompt preview stays opt-in and reversible, preserves mentions and never s
       })()`);
       await click(dialog + ' button[type=submit]');
     };
+    const createCompanion = async (name, model) => {
+      await click('#room-provider-popover .gear-add');
+      await wait('!!$("#agent-desk-dialog[open]")');
+      await js(`(() => {
+        const input = document.querySelector('#agent-desk-dialog[open] input[maxlength="40"]');
+        input.value = ${JSON.stringify(name)};
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+      await click('#agent-desk-dialog[open] button[type=submit]');
+      await saveModel('#agent-desk-dialog[open]', model);
+    };
     const assertRecovered = async (model, mode = 'collab') => {
       await wait('$("#enhance-dialog").open');
       assert.match(await js('$("#enhance-model").textContent'), new RegExp(model));
@@ -333,26 +344,15 @@ test('prompt preview stays opt-in and reversible, preserves mentions and never s
 
     await resetMain();
     await beginSwitch();
-    await click('#room-provider-popover .gear-add:not(.gear-extra-tool)');
-    await wait('!!$("#agent-desk-dialog[open]")');
-    await js(`(() => {
-      const name = document.querySelector('#agent-desk-dialog[open] input[maxlength="40"]');
-      name.value = 'Recovery companion';
-      name.dispatchEvent(new Event('input',{bubbles:true}));
-    })()`);
-    await click('#agent-desk-dialog[open] button[type=submit]');
-    await saveModel('#agent-desk-dialog[open]', 'recovery-new');
+    await createCompanion('Recovery companion', 'recovery-new');
     await assertRecovered('recovery-new');
 
     await resetMain();
     await draft('@林 先讨论。');
     await js('StarportMentionPicker.bind(' + JSON.stringify({ id: person.id, name }) + ',0)');
     await beginSwitch();
-    await click('#room-provider-popover .gear-extra-tool[data-provider=ollama]');
-    await wait('!!$("#agent-desk-dialog[open]")');
-    await click('#agent-desk-dialog[open] button[type=submit]');
-    await saveModel('#agent-desk-dialog[open]', 'recovery-ollama');
-    await assertRecovered('recovery-ollama', 'dispatch');
+    await createCompanion('Mention companion', 'recovery-mention');
+    await assertRecovered('recovery-mention', 'dispatch');
     assert.deepEqual(await js('StarportMentionPicker.refs($("#prompt").value)'),
       [{ companionId: person.id, start: 0, end: 2 }]);
     assert.equal(requests.length, before);

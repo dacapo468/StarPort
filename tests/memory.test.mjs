@@ -85,6 +85,21 @@ for(const provider of ['codex','claude','antigravity','deepseek'])test(provider+
   }finally{await runner.close();s.close();}
 });
 
+test('a continuing session receives changed memory rules once',async()=>{
+  const s=new Store(':memory:'),prompts=[];
+  const runner=new Runner(s,registry,()=>{},{codex:async({prompt,emit})=>{prompts.push(prompt);emit({type:'session',id:'native'});emit({type:'replace',text:'好'});}});
+  try{
+    const chat=s.newChat({provider:'codex',options:{codex:{model:'fixture-model'}},workspace:process.cwd()});
+    const ask=async text=>{await runner.start(chat.id,text);await until(()=>!runner.active.has(chat.id));return prompts.at(-1);};
+    assert.match(await ask('第一问'),/星港候选记忆约定/);
+    assert.doesNotMatch(await ask('第二问'),/星港候选记忆约定/);
+    // The last turn was answered under an earlier version, which recorded no rule number.
+    s.db.exec("UPDATE messages SET details=json_remove(details,'$.memory.rules') WHERE role='assistant'");
+    assert.match(await ask('第三问'),/星港候选记忆约定.*scope=global/);
+    assert.doesNotMatch(await ask('第四问'),/星港候选记忆约定/);
+  }finally{await runner.close();s.close();}
+});
+
 test('confirming candidates keeps Antigravity native sessions without compaction, slims resumed preamble, and upgrades legacy fingerprints',async()=>{
   const s=new Store(':memory:'),calls=[];let compacted=0;
   const runner=new Runner(s,registry,()=>{},{

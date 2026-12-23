@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, sha256 } from '../../src/workshop/archive.mjs';
-import { canonical, verifyItem, verifyManifest } from '../../src/workshop/format.mjs';
 import { signed } from './signing.mjs';
 import { packageBytes } from './pack.mjs';
 import { isOptionalFile } from './official-plugins.mjs';
@@ -45,25 +44,8 @@ export function legacyRecipes(packages, roots, signer) {
     for (const pack of packages) {
       const { item, manifest, files, legacy = {} } = pack;
       if (item.id === 'voice-input') continue; // No speech plugin shipped with 0.3.x.
-      if (release.version < '0.3.4' && item.id === 'computer-use') continue;
       if (release.version < '0.3.3' && item.type === 'portrait' && item.entry.includes('/gallery/')) continue;
       const patches = {}, inputs = {}, carried = new Map();
-      // The original Cua package is retired. Preserve the existing signed offline
-      // migration for removal or update, never insert new Maa modules in an old installer.
-      if (item.id === 'computer-use' && files.has('src/computer-use/maa-runtime.mjs')) {
-        const prior = JSON.parse(readFileSync(new URL('../../src/workshop/legacy.json', import.meta.url)));
-        const id = prior.versions[release.version].find(key => prior.plans[key].item.id === item.id);
-        const previous = prior.plans[id];
-        check(previous && Object.hasOwn(previous.manifest.files, 'src/computer-use/driver.mjs') &&
-          id === sha256(JSON.stringify(previous)).slice(0, 24), 'Missing original Computer Use migration.');
-        verifyItem(previous.item, JSON.parse(readFileSync(new URL('../../src/workshop/keys.json', import.meta.url))));
-        verifyManifest(previous.manifest, previous.item);
-        check(previous.item.manifestSha256 === sha256(canonical(previous.manifest) + '\n'),
-          'Invalid legacy Computer Use manifest.');
-        plans[id] = previous;
-        active.push(id);
-        continue;
-      }
       for (const [path, bytes] of files) {
         const name = legacy[path] || path;
         const filename = join(root, name);

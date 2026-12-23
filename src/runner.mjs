@@ -1,5 +1,3 @@
-import {createRequire} from 'node:module';
-import {installedRelease} from './install-layout.mjs';
 import { queuedMessageReceipt } from './message-queue.mjs';
 import { withTx } from './intimacy.mjs';
 import { AntigravitySubagents, mergeSubagent, settleSubagents } from './subagents.mjs';
@@ -14,18 +12,15 @@ import { ProviderPreferences, intersectCompanionPermissions } from './provider-p
 import { runCodex } from './adapters/codex.mjs';
 import { runCli } from './adapters/cli.mjs';
 import { runDeepseek, findDeepseekModel } from './adapters/deepseek.mjs';
-import {deepseekComputerOptions,probeDeepseekComputer} from './adapters/deepseek-computer.mjs';
-import { ollamaComputerSelection,runOllama } from './adapters/ollama.mjs';
+import { runOllama } from './adapters/ollama.mjs';
 import { runClaude } from './adapters/claude.mjs';
-import { computerAcpSelection,probeComputerAcp,runAcp } from './adapters/acp.mjs';
+import { runAcp } from './adapters/acp.mjs';
 import { runAntigravity } from './adapters/antigravity.mjs';
 import { runZCode } from './adapters/zcode.mjs';
 import { isAcpProviderId, isCustomAcpProviderId } from './provider-ids.mjs';
 import { customAcpEntry, requireRegisteredProvider } from './custom-acp.mjs';
 import { mergeActivity, settleActivity } from './activity.mjs';
-import {computerApproval,computerAuthorizationError,computerCapability,computerGoal,computerMode,computerModelId,computerSupport,COMPUTER_COMPATIBILITY_RULES,COMPUTER_PARTNER_UNSUPPORTED} from './computer-use/capabilities.mjs';
 import { isRedactedMcpServer, redactedMcpTool } from './redacted-mcp.mjs';
-import { TurnMcp } from './turn-mcp.mjs';
 import { LivePatch } from './live-patch.mjs';
 import { computeChatPromptCache } from './prompt-cache.mjs';
 import { ActivityHistory, recoverActivity } from './activity-history.mjs';
@@ -33,11 +28,15 @@ import { redact } from './process.mjs';
 import { selectedEffort, validateEffort } from './effort.mjs';
 import { contextBinding, emptyContext, sessionFingerprint, legacySessionFingerprint, effectiveContext } from './context.mjs';
 import { validateInput, validateReply } from './interactions.mjs';
-import { contextToolHost,contextCommandBridge,usesContextBridge,contextToolInstructions,callInstructions,HISTORY_READ_TOOLS,MEMORY_READ_TOOLS,MEMORY_PROPOSE_TOOLS,CALL_TOOLS,COLLABORATION_TOOLS,KNOWLEDGE_TOOLS } from './context-tools.mjs';
+import { contextToolHost,contextCommandBridge,usesContextBridge,contextToolInstructions,callInstructions,helperCommand,HISTORY_READ_TOOLS,MEMORY_READ_TOOLS,MEMORY_PROPOSE_TOOLS,CALL_TOOLS,COLLABORATION_TOOLS,KNOWLEDGE_TOOLS,GUIDE_TOOL } from './context-tools.mjs';
 import { insideFolder } from './knowledge.mjs';
-import { describeTheme, requireThemeReference, themeRequest, themeText, finishTheme } from './themes/turn.mjs';
+import { describeTheme, requireThemeReference, themeRequest, themeText, themeStreamPreview, finishTheme, themeFailure, themeOptions, themeReplyLimit, imageCompanions, themeModelVision } from './themes/turn.mjs';
+import { inboxMode, themeReadOnly } from './themes/inbox.mjs';
+import { themePreviewSession, themePreviewTool } from './themes/preview.mjs';
+import { seedBase } from './themes/ingest.mjs';
+import { engine as themeEngine } from './themes/engine.mjs';
 import { PromptParts } from './prompt-parts.mjs';
-import { isMemoryEvidence, MODEL_MEMORY_BOUNDARY, stripMemoryProposals } from './memory.mjs';
+import { MEMORY_RULES, isMemoryEvidence, MODEL_MEMORY_BOUNDARY, stripMemoryProposals } from './memory.mjs';
 
 const nativeCliAdapters={codex:runCodex,claude:runClaude,deepseek:runDeepseek,ollama:runOllama,zcode:runZCode,antigravity:runAntigravity};
 
@@ -81,35 +80,10 @@ function requireSelectedSeats(snapshot) {
   }
 }
 
-const require=createRequire(import.meta.url);
-const computerSdkVersion=installedRelease()?.claudeSdk??require('../package.json').dependencies['@anthropic-ai/claude-agent-sdk'];
-const computerCheckMessage={
-  customProtocol:'自定义 CLI 未完成 ACP v1 握手，请检查启动命令和参数。',
-  customMode:'自定义 ACP 未确认可写的询问模式，请检查权限设置。',
-  customModel:'自定义 ACP 未确认当前模型，请选择模型后重新检测。',
-  customConfig:'自定义 ACP 未确认所选模型、思考档或权限，请检查设置。',
-  customScope:'自定义 ACP 在连接检查期间创建了子任务或请求了工具，无法使用电脑操作。',
-  protocol:'ACP 协议或 HTTP MCP 能力不匹配，请更新适配器。',
-  resume:'CLI 未声明原生会话恢复能力。',
-  image:'CLI 未声明图片传输能力。',
-  session:'CLI 未返回有效的探测会话。',
-  mount:'未确认 CLI 已发现回环工具。',
-  isolation:'CLI 待行为验收：原生隔离回报缺失或冲突。',
-  config:'CLI 未报告已隔离的会话配置、模型或权限模式。',
-  unavailable:'兼容性检测未完成，请检查登录状态后重试。',
-  timeout:'兼容性检测超时，请稍后重试。',
-};
-// Only an in-process check can attach this reference. Chat options or API
-// fields supplied by a client cannot masquerade as a successful check.
-const customComputerCheck=Symbol('custom ACP computer check');
-const customObservation=selected=>selected.visual||selected.imageCheck==='passed'?'image':'controls';
-const claudeChecksSetting='computerUse.claudeSdkChecks';
-
 export class Runner {
   promptCacheMemo = new Map();
-  computerCapability=computerCapability;
 
-  constructor(store,registry,broadcast,implementations={},attachments=null,history=null) {this.store=store;this.registry=registry;this.broadcast=broadcast;this.active=new Map();this.dispatching=new Set();this.implementations=implementations;this.attachments=attachments;this.subagentReader=new AntigravitySubagents();this.activityHistory=history?new ActivityHistory(history):null;this.turnMcp=new TurnMcp();this.preferences=new ProviderPreferences(store,()=>this.turnMcp.selectionChanged());this.prompts=new PromptParts();}
+  constructor(store,registry,broadcast,implementations={},attachments=null,history=null) {this.store=store;this.registry=registry;this.broadcast=broadcast;this.active=new Map();this.dispatching=new Set();this.implementations=implementations;this.attachments=attachments;this.subagentReader=new AntigravitySubagents();this.activityHistory=history?new ActivityHistory(history):null;this.preferences=new ProviderPreferences(store);this.prompts=new PromptParts();}
   checkAttachments(ids=[]){
     if(!this.attachments){if(Array.isArray(ids)&&!ids.length)return [];throw new Error('附件不可用');}
     return this.attachments.rows(ids);
@@ -119,7 +93,7 @@ export class Runner {
   state(chatId,chat,queue) {
     const run=this.active.get(chatId);
     if(!run)return null;
-    const inputReady=this.inputReady(run),inputMode=run.turnMcp?.computer?null:run.control?.inputMode||null;
+    const inputReady=this.inputReady(run),inputMode=run.control?.inputMode||null;
     let steerableQueueIds=[];
     if(inputReady&&inputMode==='steer'){
       const rows=queue??this.store.queue.list(chatId);
@@ -130,7 +104,7 @@ export class Runner {
     }
     return {id:run.id,...(run.dispatchCardId?{dispatchCardId:run.dispatchCardId}:{}),provider:run.provider,companionId:run.steerCompanionId,model:run.options?.model||'',effort:run.options?.effort||'',...(run.options?.fastMode?{fastMode:true}:{}),...(run.provider==='deepseek'?{service:run.options?.provider||''}:{}),started:run.started,lastEventAt:run.lastEventAt||run.started,stalled:!!run.stalled,phase:run.phase||'answering',approvals:[...run.approvals.values()],goal:run.goal,inputMode,takesAttachments:true,inputReady,steerableQueueIds};
   }
-  inputReady(run){return !run.turnMcp?.computer&&!run.finalizing&&!run.controller.signal.aborted&&typeof run.control?.steer==='function'&&run.control.canSend?.()!==false;}
+  inputReady(run){return !run.finalizing&&!run.controller.signal.aborted&&typeof run.control?.steer==='function'&&run.control.canSend?.()!==false;}
   // Conversations whose model has stopped to ask the user a question and is waiting for the answer.
   asking(){return this.foreground().filter(([,run])=>[...run.approvals.values()].some(request=>request.kind==='question')).map(([chatId])=>chatId);}
   awaitingApproval(){
@@ -256,7 +230,10 @@ export class Runner {
     const cursorMessage=session?this.store.messageById(chatId,session.cursor):null;
     const requestId=cursorMessage?.details?.userMessageId||session?.cursor;
     const request=requestId?this.store.messageById(chatId,requestId):null;
-    const suffix=nativeSessionSuffix(chat.provider,cursorMessage?.details?.computerOperation)+(chat.options?.desk?'':knowledgeSuffix(chat.provider,chat.provider==='codex'?this.store.knowledge.writeTargets(chat):[])+callSuffix(this.companionCalls?.grant(chat,{requestText:request?.role==='user'?request.content:''})||null));
+    const requestText=request?.role==='user'?request.content:'';
+    const brief=cursorMessage?.details?.themeTurn?describeTheme(requestText):null;
+    const grant=this.companionCalls?.grant(chat,{requestText,themeBrief:brief})||null;
+    const suffix=nativeSessionSuffix(chat.provider,cursorMessage?.details?.computerOperation)+(chat.options?.desk?'':knowledgeSuffix(chat.provider,chat.provider==='codex'?this.store.knowledge.writeTargets(chat):[])+callSuffix(grant));
     const priorEpoch=cursorMessage?.details?.memory?.epoch??this.store.lastAssistant(chatId)?.details?.memory?.epoch;
     const current=value=>this.compatibleFingerprint(value,runtime,chat,options,suffix,priorEpoch);
     const message=active?.message||(current(session?.fingerprint)?cursorMessage:null);
@@ -296,7 +273,7 @@ export class Runner {
       receipt.delivery!=='not-delivered'||receipt.recoverable===false||user?.role!=='user'||user.provider!=='codex'||
       this.store.messages(chatId).at(-1)?.id!==messageId)
       throw Object.assign(new Error('这条连接恢复操作已失效，请查看最新消息。'),{status:409});
-    return this.start(chatId,user.content,attachmentIds(user),{disableContextTools:!!receipt.disableContextTools,companionId:receipt.companionId??user.details?.companionId??null,workId:receipt.workId??user.details?.workId??('chat:'+user.id),nativeRecovery:{messageId,action,userId:user.id,receipt}});
+    return this.start(chatId,user.content,attachmentIds(user),{disableContextTools:!!receipt.disableContextTools,companionId:receipt.companionId??user.details?.companionId??null,workId:receipt.workId??user.details?.workId??('chat:'+user.id),themeCommand:!!user.details?.themeTurn,...user.details?.themeTurn,nativeRecovery:{messageId,action,userId:user.id,receipt}});
   }
   replyCompanion(chat,metadata={},bound=this.store.setting?.('world.chatCompanions',null)?.[chat.id]){
     if(metadata.desk||chat.options?.desk)return null;
@@ -425,7 +402,7 @@ export class Runner {
       result={id:run.run,user:run.user,assistant:run.message};
     }else{
       result=await this.start(chatId,text,ids,{editId:messageId,editHistory:prior,themeCommand:true,
-        runRef:edit.runRef,...companionTarget});
+        runRef:edit.runRef,...companionTarget,viewport:data.viewport,baseMessageId:data.baseMessageId});
     }
     const {messages,page}=await this.messagePage(chatId);
     return {...result,...this.snapshot(chatId,messages),page};
@@ -439,318 +416,6 @@ export class Runner {
       return {...chat,...this.workflows.companionTarget(chat,companion,gear)};
     }
     return chat;
-  }
-  computerBinding(chat,companionId,partner,runtimeId=this.registry.identity?.(chat.provider),modelId,options,compatibility){
-    const capability=this.computerCapability(chat.provider);
-    return {provider:chat.provider,companionId:companionId??null,runtimeId,modelId,mode:options&&computerMode(chat.provider,options,capability),
-      approval:options&&computerApproval(chat.provider,options,capability),approveInspect:capability?.approveInspect,
-      compatibility,name:partner?.name||capability?.label,
-      observation:options?.computerObservation,observationNotice:capability?.observationNotice,
-      toolPolicy:options&&(capability?.bindingPolicy?.(options)??options.computerToolPolicy),modelDigest:options?.computerModelDigest,
-      modelRouter:capability?.routedModel?.test(modelId||'')||capability?.routedDefault&&!!options?.computerNativeModel?capability.label:undefined};
-  }
-  computerSelectionKey(chatId,metadata={},canonical=true){
-    try{
-      const source=this.store.chat(chatId);
-      if(!source||source.options?.desk)return null;
-      const chat=this.directChatTarget(source,metadata);
-      const capability=this.computerCapability(chat.provider);
-      if(!capability)return null;
-      const {options,companionId}=this.turnOptions(chat,metadata);
-      const catalog=canonical&&capability.catalog?this.registry.knownModels?.(chat.provider,undefined,chat.workspace):undefined;
-      return JSON.stringify([chat.provider,companionId,canonical?computerModelId(chat.provider,options.model,catalog):options.model,
-        computerMode(chat.provider,options,capability),options.mode??null,
-        capability.selectModel||capability.acp?.hostActions?options.permissionMode:null,options.allowAll??null,options.sandbox??null,options.provider??null,
-        ...(capability.acp?.hostActions?[this.registry.identity(chat.provider)]:[])]);
-    }catch{return null;}
-  }
-  async computerModel(chat,options){
-    const {provider,workspace}=chat;
-    const catalog=this.computerCapability(provider)?.catalog?await this.registry.models(provider,workspace):undefined;
-    return computerModelId(provider,options.model,catalog);
-  }
-  // The approval belongs to one waiting tool call and cannot issue a reusable grant.
-  // The detail (control name, write preview) stays in memory for the local card only.
-  computerApprovalDetail(chatId,id,runId){
-    const run=this.active.get(chatId);
-    return run&&run.id===runId?run.computerApprovalDetails?.get(String(id))??null:null;
-  }
-  requestComputerApproval(run,emit,params,signal,timeoutMs=35000,detail){
-    if(signal.aborted||run.controller.signal.aborted||this.active.get(run.chatId)!==run)return false;
-    const id='computer-'+randomUUID(),turnSignal=run.controller.signal;
-    run.computerApprovals??=new Map();
-    run.computerApprovalDetails??=new Map();
-    if(detail)run.computerApprovalDetails.set(id,detail);
-    return new Promise(resolve=>{
-      const cancel=()=>finish('decline');
-      const expiresAt=Date.now()+timeoutMs;
-      const timeout=setTimeout(cancel,timeoutMs).unref();
-      const finish=decision=>{
-        run.computerApprovalDetails.delete(id);
-        if(!run.computerApprovals.delete(id))return;
-        clearTimeout(timeout);
-        signal.removeEventListener('abort',cancel);
-        turnSignal.removeEventListener('abort',cancel);
-        resolve(decision==='accept'&&Date.now()<expiresAt&&!signal.aborted&&!turnSignal.aborted);
-        emit({type:'approval-resolved',id});
-      };
-      run.computerApprovals.set(id,finish);
-      signal.addEventListener('abort',cancel,{once:true});
-      turnSignal.addEventListener('abort',cancel,{once:true});
-      emit({type:'approval',request:{id,provider:run.provider,kind:'permission',method:'computer/gateway',params:{...params,expiresAt,availableDecisions:['accept','decline']}}});
-    });
-  }
-  async computerTarget(chatId,metadata){
-    const source=this.store.chat(chatId);
-    if(!source||source.options?.desk)return {supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
-    const chat=this.directChatTarget(source,metadata);
-    const capability=this.computerCapability(chat.provider);
-    if(!capability)return {supported:false,reason:COMPUTER_PARTNER_UNSUPPORTED};
-    if(metadata?.customImageCheck!=null&&!capability.acp?.hostActions)
-      return {supported:false,reason:'检测状态已变更，请重新检测自定义 ACP。'};
-    const {options,companionId,partner}=this.turnOptions(chat,metadata);
-    // Rendering the composer must not spawn an arbitrary user-supplied CLI.
-    const probe=capability.acp?.hostActions?{runtimeId:this.registry.identity(chat.provider)}:
-      capability.path==='app-server'?{}:await this.registry.probe(chat.provider);
-    const selection=await this.computerOptions(chat.provider,probe,options,companionId,{retry:metadata?.retryComputerCheck===true,
-      background:true,imageCheckId:metadata?.customImageCheck});
-    if(selection.failure)return selection.failure;
-    const effective=selection.options;
-    const support=this.computerRuntimeSupport(chat.provider,probe,effective,companionId,{schedule:true,retry:metadata?.retryComputerCheck===true});
-    if(!support.supported)return support;
-    const modelId=await this.computerModel(chat,effective);
-    if(probe.runtimeId&&this.registry.identity(chat.provider)!==probe.runtimeId)
-      return {supported:false,reason:'CLI 已更新，请重新检测后授权。'};
-    const binding=this.computerBinding(chat,companionId,partner,probe.runtimeId||undefined,modelId,effective,support.compatibility);
-    if(capability.acp?.hostActions){
-      const cli=customAcpEntry(this.store,chat.provider)?.name||capability.label;
-      binding.name=partner?.name||cli;
-      binding.observationNotice='获准查看的内容会发送给所选 CLI，可能保留在它的原生会话中。请只使用你信任的 CLI。';
-      if(!options.model||/^(auto|default|.+_latest)$/i.test(modelId))binding.modelRouter=cli;
-    }
-    return {...support,binding};
-  }
-  #computerChecks=new Map();
-  #computerAcpSelections=new Map();
-  #dshWindowSessions=new WeakMap();
-  #activeClaudeChecks=new Set();
-  async computerOptions(provider,probe,options,companionId,settings){
-    const capability=this.computerCapability(provider);
-    if(capability?.path==='dsh')return this.computerDshOptions(provider,probe,options,settings);
-    if(capability?.path!=='direct')return this.computerAcpOptions(provider,probe,options,companionId,settings);
-    if(!computerSupport({...probe,provider,options,companionId,capability}).supported)return {options};
-    try{
-      const {digest,observation}=await ollamaComputerSelection(this.registry.resolve(provider),options.model?.trim());
-      return {options:{...options,computerModelDigest:digest,computerObservation:observation}};
-    }catch(error){return {failure:{supported:false,reason:error.code==='computer_authorization_changed'?error.message:'无法检查本机 Ollama 模型。'}};}
-  }
-  async computerDshOptions(provider,probe,options,{retry=false,background=false}={}){
-    const support=computerSupport({...probe,provider,options});
-    if(!support.checking)return {failure:support};
-    const runtime=this.registry.resolve(provider);
-    const matches=()=>runtime&&probe.runtimeId&&this.registry.identity(provider,runtime)===probe.runtimeId&&
-      this.registry.identity(provider)===probe.runtimeId;
-    const changed={failure:{supported:false,reason:'CLI 已更新，请重新检测后授权。'}};
-    if(this.closing||!matches())return changed;
-    const key=JSON.stringify([provider,probe.runtimeId,options.provider,options.model]);
-    let entry=this.#computerChecks.get(key);
-    if(!entry||entry.expires<=Date.now()||retry&&entry.result!==undefined){
-      if(this.#computerChecks.size>=32&&!entry){
-        const old=[...this.#computerChecks].find(([,item])=>item.result);
-        if(!old)return {failure:{supported:false,reason:'CLI 状态检查繁忙，请稍后重试。'}};
-        this.#computerChecks.delete(old[0]);
-      }
-      entry={controller:new AbortController()};
-      this.#computerChecks.set(key,entry);
-      entry.cleanup=probeDeepseekComputer(runtime,options,entry.controller.signal).catch(()=>null).then(identity=>{
-        if(this.closing||this.#computerChecks.get(key)!==entry)return;
-        entry.result=identity??'unavailable';
-        entry.expires=Date.now()+(identity?300000:30000);
-        this.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed'});
-      });
-    }
-    if(entry.result===undefined&&background)return {failure:support};
-    await entry.cleanup;
-    if(!matches()||this.#computerChecks.get(key)!==entry)return changed;
-    if(!entry.result||entry.result==='unavailable')return {failure:{supported:false,retryable:true,reason:'未确认 DeepSeek Harness 的会话工具能力，请检查连接后重新检测。'}};
-    return {options:deepseekComputerOptions(options,entry.result)};
-  }
-  async customComputerOptions(provider,probe,options,capability,support,{retry,background,imageCheckId}){
-    if(support.compatibility!=='pending')return {failure:support};
-    const runtimeId=probe.runtimeId;
-    const key=JSON.stringify([provider,runtimeId,options.model||'',options.effort||'',options.permissionMode||'']);
-    let entry=this.#computerChecks.get(key);
-    const unavailable={failure:{supported:false,retryable:true,reason:'CLI 已更新，请重新检测后授权。'}};
-    if(this.closing||!runtimeId||this.registry.identity(provider)!==runtimeId)return unavailable;
-    // Sending a test image consumes one model prompt. Tie this explicit action to
-    // the last non-billable check, and replace its ID before starting any I/O.
-    if(imageCheckId!=null&&(entry?.id!==imageCheckId||!entry.result?.canTestImage||entry.result.imageCheck))
-      return {failure:{supported:false,retryable:true,reason:'检测状态已变更，请重新检测自定义 ACP。'}};
-    if(retry&&(!entry||entry.result)){
-      const runtime=this.registry.resolve(provider);
-      if(!runtime||this.registry.identity(provider,runtime)!==runtimeId)return unavailable;
-      if(!entry&&this.#computerChecks.size>=32){
-        const oldest=[...this.#computerChecks].find(([,item])=>item.result);
-        if(!oldest)return {failure:{supported:false,retryable:true,reason:'CLI 状态检查繁忙，请稍后重试。'}};
-        this.#computerChecks.delete(oldest[0]);
-      }
-      const imageIdentity=imageCheckId?entry.result.identity:undefined;
-      const controller=new AbortController();
-      const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(imageIdentity?70000:23000)]);
-      entry={controller,runtimeId,key,id:randomUUID(),imageProbe:!!imageIdentity};
-      this.#computerChecks.set(key,entry);
-      entry.cleanup=computerAcpSelection(provider,runtime,null,capability,options,signal,imageIdentity)
-        .catch(()=>({problem:'unavailable'})).then(result=>{
-          if(this.closing||this.#computerChecks.get(key)!==entry)return;
-          if(this.registry.identity(provider)!==runtimeId)this.#computerChecks.delete(key);
-          else entry.result=signal.aborted?{problem:'timeout'}:result;
-          this.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed'});
-        });
-    }
-    if(!entry)return {failure:support};
-    if(!entry.result&&background)return {failure:{supported:false,checking:true,reason:entry.imageProbe?
-      '正在用测试图检测识图能力…':'正在检测 CLI 电脑操作兼容性…'}};
-    await entry.cleanup;
-    if(this.#computerChecks.get(key)!==entry||this.registry.identity(provider)!==runtimeId)return unavailable;
-    const selected=entry.result;
-    if(!selected?.identity){
-      const problem=selected?.problem;
-      const reason=problem==='login'?'CLI 未登录，请在终端完成登录。':
-        computerCheckMessage[problem==='protocol'?'customProtocol':problem]||computerCheckMessage.unavailable;
-      return {failure:{supported:false,retryable:true,reason}};
-    }
-    return {options:{...options,model:selected.model,computerNativeMode:selected.mode,computerNativeModel:options.model?undefined:selected.model,
-      computerToolPolicy:selected.identity,computerObservation:customObservation(selected),[customComputerCheck]:entry}};
-  }
-  async computerAcpOptions(provider,probe,options,companionId,{retry=false,background=false,imageCheckId}={}){
-    const capability=this.computerCapability(provider);
-    if(!capability?.resolveAcpDefaults)return {options};
-    const support=computerSupport({...probe,provider,options,companionId,capability});
-    if(capability.acp.hostActions)return this.customComputerOptions(provider,probe,options,capability,support,{retry,background,imageCheckId});
-    if(!support.supported&&!support.probeRequired&&!support.checkLogin)return {options};
-    const key=this.computerKey(provider,probe,options);
-    const runtime=this.registry.resolve(provider);
-    const matches=()=>key&&runtime&&this.registry.identity(provider)===probe.runtimeId;
-    if(!matches())return {failure:{supported:false,reason:'CLI 已更新，请重新检测后授权。'}};
-    const now=Date.now();
-    for(const [id,entry] of this.#computerAcpSelections)if(entry.until<=now)this.#computerAcpSelections.delete(id);
-    let entry=this.#computerAcpSelections.get(key);
-    if(!entry||retry&&entry.until!==Infinity){
-      if(this.#computerAcpSelections.size>=32)return {failure:{supported:false,reason:'CLI 状态检查繁忙，请稍后重试。'}};
-      entry={until:Infinity};
-      entry.result=computerAcpSelection(provider,runtime,probe.version,capability,options)
-        .catch(()=>({problem:'unavailable'}))
-        .finally(()=>{entry.until=Date.now()+30000;});
-      this.#computerAcpSelections.set(key,entry);
-    }
-    const selected=await entry.result;
-    if(!matches())return {failure:{supported:false,reason:'CLI 已更新，请重新检测后授权。'}};
-    if(selected.problem){
-      const blocked=selected.problem==='login'?computerSupport({...probe,provider,options,companionId,capability,loggedIn:false}):null;
-      return {failure:blocked||{supported:false,reason:computerCheckMessage[selected.problem]}};
-    }
-    if(support.checkLogin)return {options};
-    const policy=capability.acp?.toolPolicy;
-    const toolPolicy=policy?.select?.(options)||options.allowAll||selected.toolPolicy;
-    if(policy&&!policy.values.includes(toolPolicy))return {failure:{supported:false,reason:computerCheckMessage.config}};
-    if((!options.permissionMode&&!selected.mode)||(!options.model&&!selected.model))
-      return {failure:{supported:false,reason:computerCheckMessage.config}};
-    if(!selected.visual&&!capability.controlsOnly)
-      return {failure:{supported:false,reason:computerCheckMessage.image}};
-    return {options:{...options,model:options.model||selected.model,permissionMode:options.permissionMode||selected.mode,
-      computerNativeModel:options.model?undefined:selected.model,computerNativeMode:options.permissionMode?undefined:selected.mode,
-      computerToolPolicy:toolPolicy,computerObservation:selected.visual?'image':'controls'}};
-  }
-  computerKey(provider,probe,options){
-    const profile=this.computerCapability(provider);
-    const fingerprint=probe.runtimeId;
-    if(!fingerprint)return null;
-    return JSON.stringify([provider,fingerprint,probe.version,COMPUTER_COMPATIBILITY_RULES,
-      profile.path==='sdk'?computerSdkVersion:null,
-      profile.acp?.launchArgs,profile.acp?.launchArgsBeforeCommand,profile.acp?.launchEnv,profile.acp?.isolationEvidence,
-      !!profile.acp?.createAgent,!!profile.acp?.serverToolArgs,profile.compactName,
-      profile.acp?.toolPolicy,profile.path==='acp'?[options.sandbox??null,options.model??null,options.effort??null,
-        options.allowAll??null,computerMode(provider,options,profile)]:null]);
-  }
-  computerRuntimeSupport(provider,probe,options,companionId,{schedule=false,retry=false}={}){
-    const capability=this.computerCapability(provider);
-    const support=computerSupport({...probe,provider,companionId,options,capability});
-    if(capability?.acp?.hostActions){
-      const entry=options[customComputerCheck],selected=entry?.result;
-      if(support.compatibility!=='pending'||!selected?.identity||entry.runtimeId!==probe.runtimeId||
-        this.#computerChecks.get(entry.key)!==entry||selected.model!==options.model||selected.mode!==options.computerNativeMode||
-        selected.identity!==options.computerToolPolicy||options.computerObservation!==customObservation(selected))return support;
-      return {supported:true,compatibility:'host',imageCheck:selected.imageCheck,
-        imageCheckId:selected.canTestImage&&!selected.imageCheck?entry.id:undefined};
-    }
-    const checkSdk=support.supported&&capability.path==='sdk';
-    if(!support.probeRequired&&!checkSdk)return support;
-    const key=this.computerKey(provider,probe,options);
-    if(!key||this.registry.identity?.(provider)!==probe.runtimeId)
-      return {supported:false,reason:'CLI 已更新，请重新检测后授权。'};
-    if(checkSdk){
-      const checks=this.store.setting(claudeChecksSetting,{});
-      const state=checks[key];
-      if(state==='abnormal')return {supported:false,reason:'Claude 本机检查产生了模型用量。请更新适配器。'};
-      if(state==='unblocked')return {supported:false,reason:'Claude 未拦截本机检查标记。请更新适配器。'};
-      if(this.#activeClaudeChecks.has(key))return {supported:false,checking:true,reason:'正在检查 Claude 本机钩子…'};
-      if(state==='pending'||state==='unknown'){
-        if(!retry)return {supported:false,retryable:true,reason:'Claude 本机检查结果未知，可重新检测。'};
-        const next={...checks};
-        delete next[key];
-        this.store.setSetting(claudeChecksSetting,next);
-        this.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed'});
-      }
-      return {...support,checkKey:key};
-    }
-    let check=this.#computerChecks.get(key);
-    if(check?.expires<=Date.now()){this.#computerChecks.delete(key);check=undefined;}
-    if(check?.result==='discovered')return {supported:true,compatibility:'compatible'};
-    if(check?.result)return {supported:false,reason:computerCheckMessage[check.result],
-      ...check.result==='isolation'?{compatibility:'pending'}:{}};
-    if(!check&&schedule)this.scheduleComputerAcp(provider,probe,options,key);
-    return {supported:false,checking:true,reason:support.reason};
-  }
-  scheduleComputerAcp(provider,probe,options,key){
-    const runtime=this.registry.resolve(provider);
-    const matches=()=>runtime&&this.registry.identity(provider)===probe.runtimeId&&
-      this.registry.identity(provider,runtime)===probe.runtimeId;
-    if(!matches()||this.#computerChecks.size>=32&&[...this.#computerChecks.values()].every(entry=>!entry.result))return;
-    if(this.#computerChecks.size>=32){
-      const [completed]=[...this.#computerChecks].find(([,entry])=>entry.result);
-      this.#computerChecks.delete(completed);
-    }
-    const controller=new AbortController();
-    const check={expires:Infinity,controller};
-    this.#computerChecks.set(key,check);
-    const deadline=AbortSignal.timeout(23000);
-    const signal=AbortSignal.any([controller.signal,deadline]);
-    const settle=result=>{
-      if(this.closing||this.#computerChecks.get(key)!==check||check.result)return;
-      if(!matches())this.#computerChecks.delete(key);
-      else Object.assign(check,{result,expires:Date.now()+(result==='discovered'?3600000:30000)});
-      this.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed'});
-    };
-    const timeout=()=>settle('timeout');
-    signal.addEventListener('abort',timeout,{once:true});
-    check.cleanup=probeComputerAcp(provider,runtime,probe.version,{sandbox:options.sandbox,signal,capability:this.computerCapability(provider)})
-      .then(settle,()=>settle('unavailable')).finally(()=>signal.removeEventListener('abort',timeout));
-  }
-  claudeComputerCheck(key){
-    return {
-      begin:()=>{
-        const checks=this.store.setting(claudeChecksSetting,{});
-        if(checks[key]&&checks[key]!=='passed')throw computerAuthorizationError('Claude 本机检查尚未通过');
-        this.store.setSetting(claudeChecksSetting,{...checks,[key]:'pending'});
-        this.#activeClaudeChecks.add(key);
-        return true;
-      },
-      finish:state=>{
-        this.store.setSetting(claudeChecksSetting,{...this.store.setting(claudeChecksSetting,{}),[key]:state});
-        this.#activeClaudeChecks.delete(key);
-        this.broadcast('plugin-event',{pluginId:'computer-use',type:'computer-use-changed'});
-      },
-    };
   }
   async start(chatId,text,attachmentIds=[],metadata={}) {
     if(this.closing)throw Object.assign(new Error('星港正在关闭'),{status:503});
@@ -770,23 +435,14 @@ export class Runner {
     let runtime, snapshot, providerVersion=definition.name;
     const {options,desk,partner,boundId,companionId:steerCompanionId}=this.turnOptions(chat,metadata);
     assertDirectTarget(metadata.expectedTarget,chat.provider,options,partner?.id,metadata.gearId);
-    const brief=metadata.themeCommand&&!desk&&!metadata.desk&&!metadata.replyTo&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.background&&!metadata.bare&&!metadata.nativeRecovery?describeTheme(text):null;
+    const brief=metadata.themeCommand&&!desk&&!metadata.desk&&!metadata.replyTo&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.background&&!metadata.bare?describeTheme(text):null;
     if(brief==='')requireThemeReference(brief,this.checkAttachments(attachmentIds));
-    const computerBinding=this.computerBinding(chat,steerCompanionId,partner);
-    const computerAuthorizationVersion=brief===null&&metadata.localDirect===true&&!computerGoal(chat.provider,options)?metadata.computerAuthorizationVersion:null;
-    const capturedMcp=Number.isSafeInteger(computerAuthorizationVersion)&&!desk&&!metadata.desk&&!chat.options?.desk&&
-      !metadata.queued&&!metadata.nativeRecovery&&!metadata.background&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.bare?
-      this.turnMcp.capture({chatId,binding:computerBinding,selectionKey:this.computerSelectionKey(chatId,metadata),computerAuthorizationVersion}).filter(entry=>entry.authorization):[];
-    if(computerAuthorizationVersion!=null&&!capturedMcp.length)
-      throw computerAuthorizationError('窗口或伙伴已变更');
-    const computerProfile=capturedMcp.length?this.computerCapability(chat.provider):undefined;
-    const computerAcp=computerProfile?.acp;
-    const omitComputerContext=computerAcp?.omitContextTools||computerProfile?.omitContextTools;
     // Reserve before any asynchronous provider work to reject concurrent sends.
     const ready=Promise.withResolvers();
     const run={id:randomUUID(),workId:metadata.workId||chat.options?.desk?.workId||null,chatId,provider:chat.provider,options,steerCompanionId:steerCompanionId??null,started:new Date().toISOString(),lastEventAt:Date.now(),stalled:false,approvals:new Map(),goal:null,background:!!metadata.background,ready:ready.promise,dispatchCardId:metadata.dispatchStep?.cardId,
       controller:new AbortController(),control:null,inputs:new Map(),guidanceRequests:new Map(),inputChain:Promise.resolve()};
     this.active.set(chatId,run);
+    let inbox, base, baseMessageId, previewSession, baseUnavailable=false;
     const releaseRun=()=>{if(this.active.get(chatId)===run)this.active.delete(chatId);};
     const requestedFastMode=options.fastMode;
     const prepareLaunch=async()=>{
@@ -831,44 +487,22 @@ export class Runner {
           throw new Error(providerVersion+' · app-server · 暂不支持自动审核'+(probe.error?'。'+probe.error:''));
         const deepseekModel=chat.provider==='deepseek'?(findDeepseekModel(catalog,options)||
           findDeepseekModel(this.registry.knownModels?.(chat.provider,executable,chat.workspace),options)):undefined;
-        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true,version:probe.version,deepseekModel};
+        return {runtime:executable,snapshot:candidate,fastMode,nativeNoPrompts:!!probe.nativeNoPrompts,nativeAcp:probe.nativeAcp===true,deepseekModel};
       }
       throw new Error(providerVersion+' · 启动 · 工具正在更新，请稍后重试');
     };
-    let nativeAcp=false,deepseekModel,runtimeVersion;
+    let nativeAcp=false,deepseekModel;
     const acceptRuntime=prepared=>{
       runtime=prepared.runtime;
       snapshot=prepared.snapshot;
-      nativeAcp=prepared.nativeAcp;runtimeVersion=prepared.version;
+      nativeAcp=prepared.nativeAcp;
       deepseekModel=prepared.deepseekModel;
       if(prepared.fastMode!==undefined)options.fastMode=prepared.fastMode;
       if(chat.provider==='claude')options.nativeNoPrompts=prepared.nativeNoPrompts;
     };
     const runtimeChanged=()=>snapshot&&this.registry.identity(chat.provider)!==snapshot.fingerprint;
-    const prepareAuthorizedLaunch=()=>prepareLaunch().catch(error=>{
-      if(capturedMcp.length&&!run.controller.signal.aborted)throw computerAuthorizationError('无法确认当前运行时');
-      throw error;
-    });
     try {
       if(!run.background)this.maintenance?.yieldToForeground();
-      if(computerProfile?.resolveAcpDefaults||computerProfile?.transport==='direct'){
-        const signal=run.controller.signal;
-        const stopped=Promise.withResolvers();
-        const abort=()=>stopped.reject(signal.reason);
-        signal.throwIfAborted();
-        signal.addEventListener('abort',abort,{once:true});
-        try{
-          const optionsReady=(async()=>{
-            const probe=await this.registry.probe(chat.provider);
-            signal.throwIfAborted();
-            return this.computerOptions(chat.provider,probe,options,steerCompanionId);
-          })();
-          const selection=await Promise.race([optionsReady,stopped.promise]);
-          signal.throwIfAborted();
-          if(selection.failure)throw computerAuthorizationError(selection.failure.reason);
-          Object.assign(options,selection.options);
-        }finally{signal.removeEventListener('abort',abort);}
-      }
       const deskInfo=chat.options?.desk;
       // Maintenance desks may still follow the main conversation's existing model settings.
       const maintenanceTurn=!metadata.publicDeskSend&&!metadata.queued&&(deskInfo?.compact||deskInfo?.maintain||deskInfo?.memoryScan);
@@ -880,16 +514,15 @@ export class Runner {
       if(!isAbsolute(chat.workspace)||!existsSync(chat.workspace)||!statSync(chat.workspace).isDirectory())throw new Error('工作目录不存在，请在对话的工作文件夹面板中选择有效目录');
       const gear=this.directGear(chat,metadata,options,partner)||matchingGear(partner,chat.provider,options,metadata.queued?.details?.companion||metadata);
       const replyAuthor=partner?{id:partner.id,name:partner.name,avatar:partner.avatar,avatarImage:partner.avatarImage,...(gear?{gearName:gear.name}:{})}:undefined;
-      acceptRuntime(await prepareAuthorizedLaunch());
+      acceptRuntime(await prepareLaunch());
       const attached=this.attachments?await this.attachments.resolve(attachmentIds):[];
       run.controller.signal.throwIfAborted();
-      if(runtimeChanged())acceptRuntime(await prepareAuthorizedLaunch());
+      if(runtimeChanged())acceptRuntime(await prepareLaunch());
       const rememberPreferences = !desk && !partner && !boundId && !metadata.queued;
       if(rememberPreferences && !metadata.editId)this.preferences.remember(chat.provider,options,{updateFastMode:false});
-      const creation=brief!==null?await themeRequest(brief,attached,()=>this.registry.models(chat.provider,chat.workspace),options.model,chat.provider==='deepseek'?options.provider:undefined):null;
-      const modelAttachments=creation?.attached??attached;
-      const attachmentContext=this.attachments?.context(modelAttachments)||'';
-      let rawThemeReply='', rawThemeFinal;
+      const themeTurn=brief!==null?themeOptions(metadata):null;
+      let rawThemeReply='', rawThemeFinal, themeOverflow=false;
+      let themePreview=themeTurn?themeStreamPreview():null;
       // Desk turns are Starport's own machinery. The active turn grants the companion memory reading
       // and/or proposals; history tools stay off. Memory is scoped to, and evidence comes from,
       // the conversation the desk works for, never the assembled desk prompt.
@@ -899,9 +532,65 @@ export class Runner {
       const sourceUser=sourceUserId?this.store.messageById(sourceChatId,sourceUserId):null;
       const requestText=sourceUser?.role==='user'?sourceUser.content:
         !sourceUserId&&!chat.options?.desk?text:'';
-      const availableGrant=omitComputerContext||(metadata.disableCompanionCalls&&!metadata.dispatchStep)||(metadata.bare&&!chat.options?.desk?.collabRunId)||metadata.disableContextTools||metadata.seat==='blind'||metadata.systemTurn||metadata.background?null:
-        this.companionCalls?.grant(chat,{companionId:replyAuthor?.id??null,options,requestText,userMessageId:sourceUser?.id})||null;
+      const availableGrant=(metadata.disableCompanionCalls&&!metadata.dispatchStep)||(metadata.bare&&!chat.options?.desk?.collabRunId)||metadata.disableContextTools||metadata.seat==='blind'||metadata.systemTurn||metadata.background?null:
+        this.companionCalls?.grant(chat,{companionId:replyAuthor?.id??null,options,requestText,themeBrief:brief,userMessageId:sourceUser?.id})||null;
       const grant=metadata.disableCompanionCalls?null:availableGrant;
+      if(themeTurn&&this.themes){
+        const proposals=this.themes.proposals;
+        try{inbox=await proposals.createInbox(chat.workspace,run.id,inboxMode(chat.provider,options));}catch{}
+        const rows=metadata.editHistory??this.store.messages(chatId);
+        const explicit=themeTurn.baseMessageId;
+        const valid=row=>{
+          const p=row.details?.themeProposal;
+          return row.chat_id===chatId&&row.role==='assistant'&&row.status==='complete'&&p?.assistantMessageId===row.id&&
+            p.runId===row.details.runId&&rows.some(user=>user.id===p.userMessageId&&user.role==='user')&&themeEngine.validate(p.theme);
+        };
+        const candidates=explicit?rows.filter(row=>row.id===explicit&&valid(row)):rows.filter(valid).reverse();
+        for(const row of candidates){
+          const proposal=row.details.themeProposal;
+          if(!await this.themes.proposalAvailable(proposal)){baseUnavailable=true;continue;}
+          if(!themeEngine.mediaRefs(proposal.theme).length){base={theme:proposal.theme,sources:{},assets:[]};baseMessageId=row.id;break;}
+          if(!inbox){baseUnavailable=true;break;}
+          try{
+            base=await seedBase(this.themes,inbox,proposal,run.controller.signal);
+            baseMessageId=row.id;
+            break;
+          }catch(error){
+            baseUnavailable=true;
+            if(error.seedWrite){
+              // A partial seed must never become an unbound collection of draft files.
+              await proposals.closeInbox(run.id,inbox);
+              inbox=null;
+              break;
+            }
+            run.controller.signal.throwIfAborted();
+          }
+        }
+        run.controller.signal.throwIfAborted();
+        if(explicit&&!base)throw Object.assign(Error('指定的主题基版已失效或无法读取，请重新选择'),{status:422});
+      }
+      const catalogs=new Map();
+      const recommendations=themeTurn?imageCompanions(this.workflows?.companions?.()||[],replyAuthor?.id,provider=>{
+        if(!catalogs.has(provider)){
+          try{catalogs.set(provider,this.registry.knownModels?.(provider,undefined,chat.workspace));}
+          catch{catalogs.set(provider,null);}
+        }
+        return catalogs.get(provider);
+      }):[];
+      const canPreview=themeTurn&&this.themes&&!metadata.disableContextTools&&!themeReadOnly(options)&&
+        (['codex','claude','ollama'].includes(chat.provider)||usesContextBridge(chat.provider));
+      const previewCommand=canPreview&&['codex','deepseek','antigravity'].includes(chat.provider);
+      const channel=chat.provider==='deepseek'?options.provider:undefined;
+      let creationCatalog;
+      const themeModels=()=>creationCatalog??=Promise.resolve().then(()=>this.registry.models(chat.provider,chat.workspace));
+      const creation=themeTurn?await themeRequest(brief,attached,themeModels,options.model,channel,{
+        inbox,viewport:themeTurn.viewport,base,baseUnavailable:baseUnavailable&&!base,enabledCalls:!!grant,recommendations,
+        preview:!canPreview?'unavailable':previewCommand?
+          'Preview with '+themePreviewTool+' where available, or run '+helperCommand()+' '+themePreviewTool+' --draft-file "path-to-draft.json". The file contains only the JSON, without Markdown fences. Open any returned screenshot paths with your image reader.':
+          'Use the '+themePreviewTool+' tool and pass the draft JSON as a string.'
+      }):null;
+      const modelAttachments=creation?.attached??attached;
+      const attachmentContext=this.attachments?.context(modelAttachments)||'';
       if(grant?.collabRoot)text+='\n\n'+callInstructions(chat.provider,grant.callees,{collab:true});
       // Knowledge folders this turn may save into, when the user asks for it (knowledge.mjs).
       if(metadata.requireCompanionTools&&!grant)throw new Error('指挥席没有当前可委派的席位，请检查席位绑定和委派连线。');
@@ -916,9 +605,11 @@ export class Runner {
         ...allowContext&&metadata.historyRead===true?HISTORY_READ_TOOLS:[],
         ...allowContext&&metadata.memory?.read?MEMORY_READ_TOOLS:[],
         ...allowContext&&metadata.memory?.propose?MEMORY_PROPOSE_TOOLS:[],
+        // Someone the user mentions is talking with them directly; dispatched desks stay on their task.
+        ...allowContext&&metadata.userCompanionTurn===true&&this.starportGuide?[GUIDE_TOOL]:[],
         ...grant?CALL_TOOLS:[],...grant?.canRunCollaboration?COLLABORATION_TOOLS:[],...knowledgeTargets.length?KNOWLEDGE_TOOLS:[]
       ]):null;
-      const noContextTools=omitComputerContext||metadata.disableContextTools||(deskTools?deskTools.size===0:!allowContext);
+      const noContextTools=metadata.disableContextTools||(deskTools?deskTools.size===0:!allowContext);
       const memoryProjectId=memoryChat?.project_id||null;
       const memoryUserIds=metadata.memory?.userMessageIds?new Set(metadata.memory.userMessageIds):null;
       const parentUsers=()=>memoryChat?this.store.messages(memoryChat.id).filter(isMemoryEvidence):[];
@@ -930,14 +621,9 @@ export class Runner {
       const oneOffDesk=!!chat.options?.desk&&!chat.options.desk.persistent&&!chat.options.desk.reusable;
       // An attended mention reuses the conversation's session. The bridge below still enforces
       // the current turn's grant, including when a resumed client retains its old tool menu.
-      // DSH replays prior tool images on resume, even after the extension is
-      // gone. Scope its native history to this exact grant. Other turns receive
-      // the ordinary StarPort handoff, which contains no tool images.
-      const windowGrant=computerProfile?.path==='dsh'?capturedMcp[0].authorization:null;
-      const deskSuffix=nativeSessionSuffix(chat.provider,!!windowGrant)+(deskTools?':'+[...deskTools].sort().join(','):knowledgeSuffix(chat.provider,knowledgeTargets))+callSuffix(availableGrant),binding=contextBinding(chat,options);
+      const deskSuffix=nativeSessionSuffix(chat.provider)+(deskTools?':'+[...deskTools].filter(name=>name!==GUIDE_TOOL).sort().join(','):knowledgeSuffix(chat.provider,knowledgeTargets))+callSuffix(availableGrant),binding=contextBinding(chat,options);
       const fingerprint=sessionFingerprint(runtime,chat,options)+deskSuffix;
-      let session=metadata.editId||computerAcp?.freshSession?null:this.store.session(chatId,chat.provider);
-      if(session&&windowGrant&&this.#dshWindowSessions.get(windowGrant)!==session.native_id)session=null;
+      let session=metadata.editId?null:this.store.session(chatId,chat.provider);
       const allMessages=metadata.editHistory??this.store.messages(chatId);
       if(creation&&session&&allMessages.some(row=>row.details?.sessionId===session.native_id&&row.details?.computerOperation))session=null;
       const priorEpoch=session?(allMessages.findLast(row=>row.role==='assistant'&&row.details?.sessionId===session.native_id&&row.details?.memory)?.details.memory.epoch??null):null;
@@ -960,7 +646,7 @@ export class Runner {
         (desk?metadata.userCompanionTurn===true&&!!deskCompanionId:!metadata.companionId||!!companionId);
       const worldConversation=directConversation&&chat.world_visible!==0;
       const reference=runRef?{runRef:runRef.ref,runContext:runRef.context}:{};
-      const userDetails={...attachmentDetails,...reference,...metadata.mobileSubmission?{mobileSubmission:metadata.mobileSubmission}:{},
+      const userDetails={...attachmentDetails,...reference,...(themeTurn?{themeTurn}:{}),...metadata.mobileSubmission?{mobileSubmission:metadata.mobileSubmission}:{},
         ...(replyTo?{replyTo}:{}),...(metadata.dispatchStep?{dispatchStep:metadata.dispatchStep}:{})};
       const queued=metadata.queued;
       if(queued)Object.assign(userDetails,{
@@ -985,6 +671,7 @@ export class Runner {
         const rows=pendingUser&&metadata.editId?metadata.editHistory:this.store.messages(chatId);
         return pendingUser?[...rows,user]:rows;
       };
+      const guide=this.starportGuide&&!noContextTools&&(!deskTools||deskTools.has(GUIDE_TOOL))?args=>this.starportGuide(memoryChat.id,args):null;
       // A conversation's own model may propose an exam; only the user can start it.
       const proposeExam=!metadata.desk&&this.proposeExam?args=>this.proposeExam(chatId,args):null;
       const captureEnabled=canPropose&&this.store.memory.config().capture;
@@ -1000,7 +687,7 @@ export class Runner {
         memoryChanges=resumed&&readMemory?this.store.memory.sessionChanges(sessionTurns,{projectId:memoryProjectId}):{text:'',notified:[]};
         recall=readMemory?this.store.memory.recall(text,{projectId:memoryProjectId,recentMessages:messages,compact:resumed}):{items:[],index:[],epoch:this.store.memory.epoch,text:'',omitted:0};
         const capturePrompt=metadata.bare?'':proposeBlocked?`本轮禁止提出候选记忆，请勿调用 starport_memory_propose 或输出 starport-memory 代码块。${MODEL_MEMORY_BOUNDARY}\n`
-          :!canPropose?'':!resumed||priorMemory.capture===false&&captureEnabled?this.store.memory.instructions()
+          :!canPropose?'':!resumed||captureEnabled&&(priorMemory.capture===false||priorMemory.rules!==MEMORY_RULES)?this.store.memory.instructions()
           :priorMemory.capture!==false&&!captureEnabled?'星港候选记忆更新：候选记忆提炼已关闭，请勿调用 starport_memory_propose 或输出 starport-memory 代码块。\n':'';
         const instructionPrompt=metadata.bare?'':this.store.instructions.sessionPrompt(chat.project_id||null,priorMemory,instructionState);
         // Bare turns leave any previously delivered nickname in native history.
@@ -1008,7 +695,7 @@ export class Runner {
         priorKnowledge=resumed?sessionTurns.at(-1)?.details?.knowledge||{}:null;
         const knowledgePrompt=this.store.knowledge.sessionPrompt(knowledge.folders,priorKnowledge,{save:knowledgeSave});
         const pluginPrompt=metadata.bare||chat.provider==='ollama'?'':await this.prompts.text({chat,resumed,desk:!!metadata.desk});
-        toolInstructions=noContextTools?'':contextToolInstructions(chat.provider,deskTools,{parentChatId:memoryChat?.id,exam:!!proposeExam,callees:grant?.collabRoot?null:grant?.callees,collaboration:grant?.canRunCollaboration,mode:grant?.mode,knowledge:knowledgeSave,compact:resumed,proposeBlocked});
+        toolInstructions=noContextTools?'':contextToolInstructions(chat.provider,deskTools,{parentChatId:memoryChat?.id,exam:!!proposeExam,callees:grant?.collabRoot?null:grant?.callees,collaboration:grant?.canRunCollaboration,mode:grant?.mode,knowledge:knowledgeSave,guide:!!guide,compact:resumed,proposeBlocked});
         preamble=(creation?creation.prompt+'\n\n':'')+capturePrompt+evidencePrompt+instructionPrompt+knowledgePrompt+pluginPrompt+memoryChanges.text+recall.text+toolInstructions;
       };
       const inputCap=INPUT_BYTE_LIMITS[chat.provider];
@@ -1070,8 +757,8 @@ export class Runner {
         return {tokens,kept,omitted,trimmed:!!context.trimmed,quotes:quotes.length,episodes:episodes.length,watermark,
           ...(legacy?{legacySummaryTokens:estimateTokens(legacy.text)}:{})};
       };
-      const makeAssistant=()=>this.store.message(chatId,'assistant',chat.provider,'','running',{runId:run.id,workId:run.workId,companionId,worldConversation,worldCompanionId,liveRevision:0,activity:[],tools:[],subagents:[],notices:contextNotices(),
-        ...(user?.id&&!metadata.nativeRecovery?{userMessageId:user.id}:{}),
+      const makeAssistant=()=>this.store.message(chatId,'assistant',chat.provider,'','running',{runId:run.id,...(creation?{themeTurn:true}:{}),workId:run.workId,companionId,worldConversation,worldCompanionId,liveRevision:0,activity:[],tools:[],subagents:[],notices:contextNotices(),
+        ...(user?.id&&(!metadata.nativeRecovery||creation)?{userMessageId:user.id}:{}),
         ...(metadata.dispatchStep?{dispatchStep:metadata.dispatchStep}:{}),
         ...(replyAuthor?{replyAuthor}:{}),
         ...(options.model?{model:options.model}:{}),
@@ -1086,6 +773,17 @@ export class Runner {
       const folderOwnerId=(chat.options?.desk?.exam||chat.options?.desk?.memoryScan||swarmIsolated)?null:(metadata.desk?chat.options?.desk?.parentChatId||chat.id:chat.id);
       const chatMountedDirs=swarmIsolated?(swarmRoot?[swarmRoot]:[]):(folderOwnerId?(this.store.chatFolders?.(folderOwnerId)||[]):[]);
       const roomDirs=chatMountedDirs.filter(dir=>isAbsolute(dir)&&existsSync(dir)&&statSync(dir).isDirectory()&&normDirKey(dir)!==normDirKey(chat.workspace)&&!insideFolder(dir,chat.workspace));
+      if(inbox?.mode==='additional')roomDirs.push(inbox.path);
+      if(canPreview&&!noContextTools){
+        const vision=themeModelVision(await themeModels().catch(()=>null),options.model,channel,chat.provider);
+        const mcpImage=vision&&(chat.provider==='claude'||chat.provider==='antigravity'&&nativeAcp||!previewCommand&&usesContextBridge(chat.provider));
+        const mode=mcpImage?'mcp':vision&&inbox&&previewCommand?'files':'text';
+        previewSession=themePreviewSession({proposals:this.themes.proposals,turnSignal:run.controller.signal,mode,
+          filesFallback:!!(mcpImage&&previewCommand&&inbox),options:{
+          inbox,viewport:themeTurn.viewport,base,baseMessageId,brief,isCurrent:()=>!run.finalizing&&!run.ended,readMedia:id=>this.themes.readMedia(id)}});
+        const folder=await previewSession.prepareFiles();
+        if(folder&&inbox.mode==='additional')roomDirs.push(folder);
+      }
       // Claude's host tools include a terminal that can write to the project.
       const knowledgeRuntime=()=>swarmReadOnly&&runtime.externalTools
         ?{...runtime,externalTools:undefined}
@@ -1105,14 +803,14 @@ export class Runner {
         // added while it ran; at a desk, the conversation message it works on.
         knowledge:knowledgeSave?{targets:knowledgeTargets,workspace:chat.workspace,requestText:()=>metadata.desk?parentUsers().at(-1)?.content||''
           :[user.content,...this.store.messages(chatId).filter(row=>row.role==='user'&&(row.details?.guidance?.runId===run.id||row.details?.nativeQuestionReply?.runId===run.id)).map(row=>row.content)].join('\n')}:null,
-        localControl:metadata.desk?null:this.localControl,signal:run.controller.signal,isActive:()=>!run.finalizing&&!run.ended,onEvent:event=>emit(event),
+        localControl:metadata.desk?null:this.localControl,guide,themePreview:previewSession,signal:run.controller.signal,isActive:()=>!run.finalizing&&!run.ended,onEvent:event=>emit(event),
         onBrowse:items=>{for(const item of items)if(!assistant.details.memory.browsed.some(old=>old.id===item.id))assistant.details.memory.browsed.push({id:item.id,title:item.title,kind:item.kind});},
         onMemories:(items,reason)=>{for(const item of items){if(!assistant.details.memory.ids.includes(item.id))assistant.details.memory.ids.push(item.id);assistant.details.memory.reads.push({id:item.id,revision:item.revision,reason});}},
         onSaved:recordSavedMemory,
         onCandidate:id=>{if(!assistant.details.memory.candidates.includes(id))assistant.details.memory.candidates.push(id);},
         onSources:sources=>{for(const source of sources)if(!assistant.details.memory.sources.some(old=>old.citation===source.citation)&&assistant.details.memory.sources.length<80)assistant.details.memory.sources.push(source);}});
-      if(contextTools&&usesContextBridge(chat.provider))run.contextBridge=await contextCommandBridge(contextTools,{
-        mcp:chat.provider==='antigravity'?nativeAcp:chat.provider!=='deepseek'});
+      if(contextTools&&(usesContextBridge(chat.provider)||previewSession&&chat.provider==='codex'))run.contextBridge=await contextCommandBridge(contextTools,{
+        mcp:chat.provider==='antigravity'?nativeAcp:!['deepseek','codex'].includes(chat.provider)});
       if(metadata.editId){
         await this.maintenance?.running.get(chatId)?.done;
         if(runtimeChanged())throw Object.assign(new Error('连接设置已变化，请重试'),{status:409});
@@ -1149,18 +847,19 @@ export class Runner {
         metadata.receipt?.({id:run.id,user,assistant:reply},{companionId});
         return reply;
       });
-      if(gear&&companionId&&!desk&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.nativeRecovery)this.broadcast('workflows',{reason:'directGear'});
+      if(gear&&companionId&&!desk&&!metadata.dispatchStep&&!metadata.systemTurn&&!metadata.nativeRecovery)
+        this.notify('Refresh active gear',()=>this.broadcast('workflows',{reason:'directGear'}));
       pendingUser=false;
       if(metadata.nativeRecovery)assistant.details.nativeRecovery={messageId:metadata.nativeRecovery.messageId,action:metadata.nativeRecovery.action};
       assistant.details.context={...session?this.context(chatId,{includePromptCache:false}):emptyContext(chat.provider),binding,fingerprint};
       if(knowledge.folders.length||priorKnowledge?.fingerprint)
         assistant.details.knowledge={fingerprint:this.store.knowledge.fingerprint(knowledge.folders,knowledgeSave),folders:knowledge.folders.map(({scope,name,path})=>({scope,name,path}))};
-      const memoryDetails=()=>({epoch:recall.epoch,ids:recall.items.map(row=>row.id),omitted:recall.omitted,candidates:[],saved:[],sources:[],browsed:(recall.index||[]).map(({id,title,kind})=>({id,title,kind})),reads:[],notifiedChanges:memoryChanges.notified,capture:captureEnabled,projectId:memoryProjectId,instructionProjectId:instructionState.instructionProjectId,preferencesRevision:instructionState.preferencesRevision,projectRevision:instructionState.projectRevision,instructionsFingerprint:metadata.bare?'':instructionState.fingerprint,globalActive:metadata.bare?false:instructionState.globalActive,projectActive:metadata.bare?false:instructionState.projectActive,customUserName:deliveredUserName});
+      const memoryDetails=()=>({epoch:recall.epoch,ids:recall.items.map(row=>row.id),omitted:recall.omitted,candidates:[],saved:[],sources:[],browsed:(recall.index||[]).map(({id,title,kind})=>({id,title,kind})),reads:[],notifiedChanges:memoryChanges.notified,capture:captureEnabled,rules:MEMORY_RULES,projectId:memoryProjectId,instructionProjectId:instructionState.instructionProjectId,preferencesRevision:instructionState.preferencesRevision,projectRevision:instructionState.projectRevision,instructionsFingerprint:metadata.bare?'':instructionState.fingerprint,globalActive:metadata.bare?false:instructionState.globalActive,projectActive:metadata.bare?false:instructionState.projectActive,customUserName:deliveredUserName});
       assistant.details.memory=memoryDetails();
       run.message=assistant;run.patch=new LivePatch(assistant);run.promptCacheSessionId=session?.native_id;
       if(chat.title==='新对话')this.store.updateChat(chatId,{title:text.replace(/\s+/g,' ').slice(0,36)});
-      this.broadcast('message',this.packet(chatId));
-      this.broadcast('refresh',{chatId,...metadata.editId?{truncated:true}:{}});
+      this.notify('Publish started reply',()=>this.broadcast('message',this.packet(chatId)));
+      this.notify('Refresh started conversation',()=>this.broadcast('refresh',{chatId,...metadata.editId?{truncated:true}:{}}));
       let nativeId=session?.native_id,unsavedSession=false;
       const freshPrompt=chat.provider==='deepseek'&&session?async()=>{
         // The adapter calls this only after a failed restore, before sending model input.
@@ -1197,44 +896,13 @@ export class Runner {
         if(urgent)return saveNow();
         if(!saveTimer){saveTimer=setTimeout(saveNow,1000);saveTimer.unref?.();}
       };
-      // A model can quote an argument before calling the tool. Keep its text and
-      // activity in memory until the write arguments for this turn are known.
-      const computerReply=capturedMcp.length?{content:'',writes:new Set(),activity:[],subagents:[],notices:[],diagnostics:[]}:null;
-      const computerWritePattern=()=>computerReply?.writes.size?new RegExp([...computerReply.writes]
-        .sort((a,b)=>b.length-a.length).map(value=>RegExp.escape(value)).join('|'),'gu'):null;
-      const withoutComputerWrites=(value,pattern)=>pattern?value.replace(pattern,'[电脑操作文字已隐藏]'):value;
-      const publishComputerReply=()=>{
-        if(!computerReply)return;
-        const pattern=computerWritePattern();
-        const clean=value=>{
-          if(!pattern)return value;
-          if(typeof value==='string')return withoutComputerWrites(value,pattern);
-          if(Array.isArray(value))return value.map(clean);
-          if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,clean(item)]));
-          return value;
-        };
-        const cleanRow=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,
-          ['id','kind','status','nativeType','server','phase','scope','parentId','turnId','source'].includes(key)?value:clean(value)]));
-        assistant.content=clean(computerReply.content);
-        if(computerReply.finalAnswer!==undefined)assistant.details.finalAnswer=clean(computerReply.finalAnswer);
-        if(creation){
-          // Use only redacted text. If writes were captured, discard the protocol
-          // too, since JSON escapes can encode write text that the raw filter misses.
-          rawThemeReply=pattern?'':assistant.content;
-          rawThemeFinal=computerReply.finalAnswer===undefined?undefined:pattern?'':assistant.details.finalAnswer;
-          assistant.content=themeText(rawThemeReply);
-          if(rawThemeFinal!==undefined)assistant.details.finalAnswer=themeText(rawThemeFinal);
-        }
-        assistant.details.activity=creation&&pattern?[]:computerReply.activity.map(cleanRow);
-        assistant.details.subagents=computerReply.subagents.map(cleanRow);
-        assistant.details.notices.push(...computerReply.notices.map(clean));
-        if(computerReply.diagnostics.length)assistant.details.diagnostics=computerReply.diagnostics.map(cleanRow);
-        computerReply.content='';computerReply.finalAnswer=undefined;
-        computerReply.activity.length=0;computerReply.subagents.length=0;
-        computerReply.notices.length=0;computerReply.diagnostics.length=0;
-      };
       const emit=e=>{
         if(run.ended||this.active.get(chatId)!==run)return;
+        if(previewSession&&e.type==='tool'&&([e.name,e.title].some(name=>typeof name==='string'&&name.includes(themePreviewTool))||
+          (e.name==='MCP'&&typeof e.output==='string'&&e.output.includes('"mimeType":"image/jpeg"')&&e.output.includes('/9j/'))||
+          assistant.details.tools.some(tool=>tool.id===e.id&&tool.name===themePreviewTool))){
+          e={type:'tool',id:e.id,name:themePreviewTool,status:e.status};
+        }
         if(chat.provider==='codex'&&['rate-limits','account-changed'].includes(e.type)){
           this.registry.observeCodexUsage?.(runtime,e,snapshot?.fingerprint);return;
         }
@@ -1246,17 +914,27 @@ export class Runner {
         assistant.details.liveRevision++;
         run.lastEventAt=Math.max(run.lastEventAt,e.type==='subagent'?(e.updatedAt??Date.now()):Date.now());
         run.stalled=Date.now()-run.lastEventAt>3*60*1000;
-        if(!computerReply&&creation&&['delta','replace','final-answer'].includes(e.type)){
-          if(e.type==='delta')rawThemeReply+=e.text||'';
-          if(e.type==='replace')rawThemeReply=e.text||'';
-          if(e.type==='final-answer')rawThemeFinal=e.text||'';
-          assistant.content=themeText(rawThemeReply);
-          if(rawThemeFinal!==undefined)assistant.details.finalAnswer=themeText(rawThemeFinal);
+        if(creation&&['delta','replace','final-answer'].includes(e.type)){
+          const bounded=value=>{
+            if(value.length<=themeReplyLimit)return value;
+            themeOverflow=true;
+            return value.slice(0,themeReplyLimit);
+          };
+          const piece=String(e.text||'');
+          if(e.type==='delta'){
+            const chunk=piece.slice(0,themeReplyLimit-rawThemeReply.length);
+            if(chunk.length<piece.length)themeOverflow=true;
+            rawThemeReply+=chunk;
+            assistant.content=themePreview(chunk);
+          }else if(e.type==='replace'){
+            rawThemeReply=bounded(piece);
+            themePreview=themeStreamPreview();
+            assistant.content=themePreview(rawThemeReply);
+          }else{
+            rawThemeFinal=bounded(piece);
+            assistant.details.finalAnswer=themeText(rawThemeFinal);
+          }
           run.patch.replaced();
-        }else if(computerReply&&['delta','replace','final-answer'].includes(e.type)){
-          if(e.type==='delta')computerReply.content+=e.text||'';
-          if(e.type==='replace')computerReply.content=e.text||'';
-          if(e.type==='final-answer')computerReply.finalAnswer=e.text||'';
         }else{
           if(e.type==='delta')assistant.content+=e.text||'';
           if(e.type==='replace'){assistant.content=e.text||'';run.patch.replaced();}
@@ -1274,8 +952,6 @@ export class Runner {
           if(e.context?.status==='compacting')assistant.details.compacted=true;
         }
         if(e.type==='tool'){
-          if(run.turnMcp?.confirmIdentity&&!isRedactedMcpServer(e.server))
-            e={type:'tool',id:e.id,status:e.status,scope:e.scope};
           const previous=assistant.details.tools.find(t=>t.id===e.id);
           if(isRedactedMcpServer(e.server)||isRedactedMcpServer(previous?.server)){
             e=redactedMcpTool({...e,server:isRedactedMcpServer(e.server)?e.server:previous.server});
@@ -1286,18 +962,13 @@ export class Runner {
           if(old?.status==='denied'&&event.status==='error')event.status='denied';
           old?Object.assign(old,event):assistant.details.tools.push(event);
           mergeActivity(assistant.details.activity,e);
-          if(computerReply)mergeActivity(computerReply.activity,e);
           run.patch.touch('tools',event.id);run.patch.touch('activity',e.id);
         }
         if(e.type==='activity'&&!(creation&&e.item?.kind==='text')){
-          if(computerReply){
-            if(e.item?.kind!=='thinking')mergeActivity(computerReply.activity,e);
-          }else{
-            mergeActivity(assistant.details.activity,e);run.patch.touch('activity',e.item?.id);
-          }
+          mergeActivity(assistant.details.activity,e);run.patch.touch('activity',e.item?.id);
         }
-        if(e.type==='subagent')mergeSubagent(computerReply?.subagents??assistant.details.subagents,e);
-        if(e.type==='notice')(computerReply?.notices??assistant.details.notices).push(redact(e.text).slice(0,5000));
+        if(e.type==='subagent')mergeSubagent(assistant.details.subagents,e);
+        if(e.type==='notice')assistant.details.notices.push(redact(e.text).slice(0,5000));
         if(e.type==='connection-retry'){
           if(e.active)assistant.details.connectionRetry=true;
           else delete assistant.details.connectionRetry;
@@ -1305,10 +976,7 @@ export class Runner {
         if(e.type==='diagnostic'){
           const {type,...entry}=JSON.parse(redact(JSON.stringify(e)));
           const diagnostics={...entry,at:new Date().toISOString()};
-          if(computerReply){
-            computerReply.diagnostics.push(diagnostics);
-            if(computerReply.diagnostics.length>40)computerReply.diagnostics.shift();
-          }else assistant.details.diagnostics=[...(assistant.details.diagnostics||[]),diagnostics].slice(-40);
+          assistant.details.diagnostics=[...(assistant.details.diagnostics||[]),diagnostics].slice(-40);
         }
         if(e.type==='goal'){run.goal=e.goal;assistant.details.goal=e.goal;}
         if(e.type==='phase'&&['answering','background'].includes(e.phase))run.phase=e.phase;
@@ -1331,7 +999,7 @@ export class Runner {
       };
       let polling=null,watching=true;
       const pollSubagents=()=>{
-        if(run.turnMcp?.computer||chat.provider!=='antigravity'||!nativeId||polling||!watching)return polling;
+        if(chat.provider!=='antigravity'||!nativeId||polling||!watching)return polling;
         polling=this.subagentReader.snapshot(nativeId,{since:Date.parse(run.started)}).then(rows=>{
           for(const row of rows){
             const old=assistant.details.subagents.find(item=>item.id===row.id);
@@ -1363,7 +1031,6 @@ export class Runner {
       // The last check is before invoking the adapter. After that point it may have sent
       // work to the vendor, so a runtime change never replays the request.
       run.done=Promise.resolve().then(async()=>{
-        let authorizedModel,claudeCompatibilityCheck;
         run.controller.signal.throwIfAborted();
         if(runtimeChanged()){
           try{
@@ -1371,49 +1038,23 @@ export class Runner {
             if(sessionFingerprint(prepared.runtime,chat,options)+deskSuffix!==fingerprint)
               throw new Error('连接配置和会话不再匹配，请检查连接设置后重试');
             acceptRuntime(prepared);
-          }catch(error){if(capturedMcp.length)throw computerAuthorizationError('运行时已变更');error.beforeLaunch=true;throw error;}
+          }catch(error){error.beforeLaunch=true;throw error;}
         }
         run.controller.signal.throwIfAborted();
-        if(capturedMcp.length){
-          const support=this.computerRuntimeSupport(chat.provider,{nativeAcp,version:runtimeVersion,
-            runtimeId:snapshot?.fingerprint??this.registry.identity?.(chat.provider)},options,steerCompanionId);
-          if(!support.supported)throw computerAuthorizationError(support.reason);
-          const modelId=await this.computerModel(chat,options).catch(()=>{throw computerAuthorizationError('无法确认当前模型');});
-          authorizedModel=modelId;
-          if(runtimeChanged())throw computerAuthorizationError('运行时已变更');
-          run.controller.signal.throwIfAborted();
-          const binding=this.computerBinding(chat,steerCompanionId,partner,snapshot?.fingerprint,modelId,options,support.compatibility);
-          if(support.checkKey)claudeCompatibilityCheck=this.claudeComputerCheck(support.checkKey);
-          run.turnMcp=await this.turnMcp.open({chatId,binding,capability:this.computerCapability(chat.provider),runId:run.id,signal:run.controller.signal,
-            runtimeCurrent:computerAcp?.hostActions?()=>this.registry.identity(chat.provider)===binding.runtimeId:undefined,
-            requireNativeIdentity:true,recordWriteText:text=>{
-              computerReply.writes.add(text);
-              computerReply.writes.add(text.replace(/\r\n?/g,'\n'));
-            },requestApproval:(params,signal,timeoutMs,detail)=>this.requestComputerApproval(run,emit,params,signal,timeoutMs,detail),stop:()=>this.stop(chatId)},capturedMcp)
-            .catch(()=>{throw computerAuthorizationError('无法启动轮次工具');});
-          if(!run.turnMcp||runtimeChanged()){
-            run.turnMcp?.close('revoke');
-            throw computerAuthorizationError('窗口、模型、权限模式或运行时已变更');
-          }
-          if(run.turnMcp.computer)assistant.details.computerOperation=true;
-        }
-        const launchedPrompt=run.turnMcp?.instructions?run.turnMcp.instructions+'\n\n'+prompt:prompt;
-        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),runtimeVersion,nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt:launchedPrompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,turnMcp:run.turnMcp,capability:run.turnMcp?.computer?this.computerCapability(chat.provider):undefined,authorizedModel,claudeCompatibilityCheck,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(modelAttachments)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
+        return implementation({provider:chat.provider,runtime:knowledgeRuntime(),nativeAcp,antigravitySettingsFile:this.workflows?.antigravitySettingsFile,knowledgeDirs,roomDirs,options,session:session?.native_id,threadName:'StarPort · '+this.store.chat(chatId).title.replace(/\s+/g,' ').trim().slice(0,200),ephemeral:oneOffDesk,freshPrompt,fitHandoff,initialContext:assistant.details.context,prompt,toolInstructions,contextTools,contextMcp:run.contextBridge?.mcp,requireCompanionTools:!!metadata.requireCompanionTools,contextEnv:noContextTools?{STARPORT_CONTEXT_URL:'',STARPORT_CONTEXT_TOKEN:''}:run.contextBridge?.env||{},images:this.attachments?.images(modelAttachments)||[],goalObjective:text.trim(),cwd:chat.workspace,unattended:!!metadata.desk,
         deepseekModel,signal:run.controller.signal,emit,setControl:control=>{run.control=control;if(run.controller.signal.aborted)Promise.resolve(control.stop?.()).catch(()=>{});this.broadcast('message',this.packet(chatId));}});
       })
         .then(async()=>{
           run.finalizing=true;
-          publishComputerReply();
-          assistant.status=run.controller.signal.aborted?'interrupted':'complete';
+          assistant.status=run.controller.signal.aborted?'interrupted':creation?'running':'complete';
           if(completedReply(assistant)){
             if(chat.provider==='ollama'&&snapshot)await this.registry.snapshot(chat.provider,undefined,{allowUnreachable:true}).catch(()=>{});
             this.registry.record(chat.provider,true,'',snapshot?.fingerprint);
           }
         }).catch(error=>{
-          if(!run.finalizing)publishComputerReply();
           run.finalizing=true;
           assistant.status=error.canceled||run.controller.signal.aborted?'interrupted':'error';
-          assistant.details.error=redact((snapshot&&assistant.status==='error'?providerVersion+' · '+(nativeId?'执行':'启动或会话初始化')+' · ':'')+withoutComputerWrites(String(error.message),computerWritePattern())).slice(0,8000);
+          assistant.details.error=redact((snapshot&&assistant.status==='error'?providerVersion+' · '+(nativeId?'执行':'启动或会话初始化')+' · ':'')+error.message).slice(0,8000);
           // Explicitly paused native goals retain their identity and accumulated budget.
           if(assistant.status==='interrupted' && nativeId && chat.provider==='codex' && assistant.details.goal?.status==='paused')
             this.store.saveSession(chatId,chat.provider,nativeId,assistant.id,fingerprint);
@@ -1429,8 +1070,8 @@ export class Runner {
           else if(!error.beforeLaunch) this.store.clearSession(chatId,chat.provider);
           if(assistant.status==='error'&&!assistant.details.nativeConflict&&!error.beforeLaunch)this.registry.record(chat.provider,false,assistant.details.error,snapshot?.fingerprint);
         }).finally(async()=>{
-          run.turnMcp?.close(assistant.status==='complete'?undefined:'revoke');
-          computerReply?.writes.clear();
+          let releaseStage, themePayload;
+          try{
           await run.inputChain.catch(()=>{});
           // The native input can finish before its queued draft is erased or held.
           if(run.queueSteers)await Promise.all(run.queueSteers);
@@ -1440,13 +1081,55 @@ export class Runner {
           run.ended=true;clearTimeout(pushTimer);clearTimeout(saveTimer);assistant.details.liveRevision++;
           // Calls this turn handed out and never collected would keep working for nobody.
           try{await contextTools?.close();}catch{}
+          await previewSession?.close().catch(()=>{});
+          if(creation)await run.contextBridge?.close().catch(()=>{});
           if(run.controller.signal.aborted){
             assistant.status='interrupted';
             if(chat.provider==='deepseek')this.store.clearSession(chatId,chat.provider);
           }
-      if(creation)finishTheme(assistant,user.id,run.id,rawThemeReply,rawThemeFinal);
-      assistant.details.endedAt=Date.now();
-      settleActivity(assistant.details,assistant.status);run.approvals.clear();
+          if(creation){
+            assistant.details.themeTurn=true;
+            const candidate=finishTheme(assistant,user.id,run.id,rawThemeReply,rawThemeFinal,{defer:true,overflow:themeOverflow});
+            const current=()=>this.active.get(chatId)===run&&this.store.messageById(chatId,assistant.id);
+            try{
+              if(candidate){
+                const signal=run.controller.signal;
+                signal.throwIfAborted();
+                if(!current())throw Error('主题回合已失效');
+                const proposal=candidate.proposal;
+                if(this.themes){
+                  if(themeEngine.mediaRefs(proposal.theme).length){
+                    const {name,base,colors}=proposal.theme;
+                    assistant.details.themeProgress={name,base,colors};
+                    assistant.details.liveRevision++;
+                    pushNow();
+                  }
+                  themePayload=await this.themes.proposals.ingest(candidate,{inbox,viewport:themeTurn.viewport,base,baseMessageId,signal,brief,isCurrent:current,
+                    readMedia:id=>this.themes.readMedia(id)});
+                  releaseStage=themePayload.release;
+                  signal.throwIfAborted();
+                  if(!current())throw Error('主题回合已失效');
+                }else if(themeEngine.mediaRefs(proposal.theme).length)throw Error('主题素材服务不可用');
+                else themePayload={proposal:{...proposal,baseMessageId:baseMessageId||null,viewport:themeTurn.viewport,assets:[],thumbnail:null},media:new Map(),originals:new Map()};
+              }
+            }catch(error){
+              themePayload=null;
+              if(!run.controller.signal.aborted)themeFailure(assistant,error);
+            }
+            await this.themes?.proposals.closeInbox(run.id,inbox);
+            delete assistant.details.themeProgress;
+            if(assistant.details.themeIssue||assistant.status==='error')assistant.details.themeRetry=brief.slice(0,4096);
+            inbox=null;
+            if(run.controller.signal.aborted){
+              assistant.status='interrupted';
+              if(chat.provider==='deepseek')this.store.clearSession(chatId,chat.provider);
+              themePayload=null;
+            }else if(assistant.status==='running')assistant.status='complete';
+            if(themePayload&&current())assistant.details.themeProposal=themePayload.proposal;
+            else themePayload=null;
+          }
+          assistant.details.endedAt=Date.now();
+          settleActivity(assistant.details,assistant.status);run.approvals.clear();
           settleSubagents(assistant.details.subagents,assistant.status,assistant.details.endedAt);
           if(!canPropose)stripMemoryProposals(assistant);
           else if(assistant.status==='complete'){
@@ -1462,26 +1145,33 @@ export class Runner {
             this.broadcast('message',{...this.live(chatId),message:input});
           }
           // An ephemeral session is gone once its process ends; a later turn starts afresh.
-          if(assistant.status==='complete'&&nativeId&&computerAcp?.freshSession)this.store.clearSession(chatId,chat.provider);
           if(assistant.status==='complete'&&nativeId&&!unsavedSession){
             if(run.cursor){const input=this.store.messageById(chatId,run.cursor);if(input){input.details.context=assistant.details.context;input.details.sessionId=nativeId;this.store.saveMessage(input);}}
             this.store.saveSession(chatId,chat.provider,nativeId,run.cursor||assistant.id,fingerprint);
-            if(windowGrant&&typeof windowGrant==='object')this.#dshWindowSessions.set(windowGrant,nativeId);
           }
           const hasReply=completedReply(assistant);
           let rosterChanged=false;
+          const saveAssistant=()=>{
+            if(!themePayload)return this.store.saveMessage(assistant);
+            return withTx(this.store.db,()=>{
+              if(this.active.get(chatId)!==run||!this.store.messageById(chatId,assistant.id))throw Error('主题回合已失效');
+              run.controller.signal.throwIfAborted();
+              this.store.saveMessage(assistant);
+              this.store.setThemeProposalMedia(assistant.id,themePayload.media.keys(),themePayload.originals.keys());
+            });
+          };
           const save=()=>{
             const activate=hasReply&&directConversation&&(chat.world_visible===0?this.store.activateWorkbenchCompanion:this.store.activateWorldCompanion);
             if(activate){
               try{
                 rosterChanged=withTx(this.store.db,()=>{
-                  this.store.saveMessage(assistant);
+                  saveAssistant();
                   return activate({provider:chat.provider,companionId:worldCompanionId});
                 });
                 return;
               }catch(error){console.warn('World companion activation:',redact(error.message));}
             }
-            this.store.saveMessage(assistant);
+            saveAssistant();
           };
           const roomCompletion=companionId&&!chat.options?.desk&&!metadata.desk&&!metadata.background&&!metadata.dispatchStep&&
             assistant.status==='complete';
@@ -1492,28 +1182,55 @@ export class Runner {
             assistant.details.bondSettlement=settlement;
             bondUpdate=this.intimacy.saveCompletion(save,[settlement],settlement.dedupeKey);
           }else save();
-          if(rosterChanged)this.broadcast('workflows',{reason:'workbench'});
-          await run.contextBridge?.close();
+          const afterCommit=this.notify.bind(this);
+          if(rosterChanged)afterCommit('Roster update',()=>this.broadcast('workflows',{reason:'workbench'}));
+          if(!creation)try{await run.contextBridge?.close();}catch(error){console.warn('Close context bridge:',redact(error.message));}
           releaseRun();
-          if(assistant.status!=='complete')this.store.queue.hold(chatId,assistant.status==='interrupted'?'当前任务已停止':'当前任务已失败');
-          // Send the saved, settled state directly. Completion must not wait for
-          // provider discovery, full history recovery or an optional refresh hint.
-          // The reply goes with its settled process log, which the page already shows.
-          const settled=this.live(chatId);
-          [settled.message]=this.decoratePromptCache(chatId,[assistant]);
-          settled.runId=run.id;
-          if(roomCompletion&&chat.world_visible!==0)settled.roomCompletion={chatId,runId:run.id,companionId,bondUpdate};
-          this.broadcast('message',settled);this.broadcast('refresh',{chatId});
+          if(assistant.status!=='complete')afterCommit('Hold queue',()=>this.store.queue.hold(chatId,assistant.status==='interrupted'?'当前任务已停止':'当前任务已失败'));
+          afterCommit('Publish settled reply',()=>{
+            const settled=this.live(chatId);
+            [settled.message]=this.decoratePromptCache(chatId,[assistant]);
+            settled.runId=run.id;
+            if(roomCompletion&&chat.world_visible!==0)settled.roomCompletion={chatId,runId:run.id,companionId,bondUpdate};
+            return this.broadcast('message',settled);
+          });
+          afterCommit('Refresh conversation',()=>this.broadcast('refresh',{chatId}));
           if(!metadata.desk&&!metadata.dispatchStep&&!metadata.background&&!metadata.systemTurn&&!this.closing)
-            try{this.onFinished?.({chatId,completionId:run.id,status:assistant.status,
-              text:assistant.status==='error'?assistant.details.error:assistant.details.finalAnswer||assistant.content});}catch{}
+            afterCommit('Completion notification',()=>this.onFinished?.({chatId,completionId:run.id,status:assistant.status,
+              text:assistant.status==='error'?assistant.details.error:assistant.details.finalAnswer||assistant.content}));
+          if(creation&&hasReply)afterCommit('Record provider success',()=>this.registry.record(chat.provider,true,'',snapshot?.fingerprint));
           if(assistant.status==='complete'&&!this.closing)this.dispatchQueue(chatId).catch(()=>{});
+          }catch(error){
+            delete assistant.details.themeProposal;
+            delete assistant.details.themeProgress;
+            if(creation)assistant.details.themeRetry=brief.slice(0,4096);
+            assistant.status=run.controller.signal.aborted?'interrupted':'error';
+            assistant.details.error='回复未能保存，请检查本机存储后重试。';
+            try{this.store.saveMessage(assistant);}catch{}
+            try{this.store.clearSession(chatId,chat.provider);}catch{}
+            try{this.store.queue.hold(chatId,assistant.details.error);}catch{}
+            console.warn('Turn completion:',redact(error.message));
+            releaseRun();
+            const settled=this.live(chatId);
+            this.broadcast('message',{...settled,runId:run.id,message:assistant});
+          }finally{
+            clearInterval(watchdog);clearInterval(subagentTimer);clearTimeout(pushTimer);clearTimeout(saveTimer);
+            releaseRun();
+            await run.contextBridge?.close().catch(()=>{});
+            await this.themes?.proposals.closeInbox(run.id,inbox);
+            await releaseStage?.().catch(()=>{});
+          }
         });
       const result={id:run.id,user,assistant};Object.defineProperty(result,'done',{value:run.done});
       return result;
     } catch(error) {
       try{await run.contextBridge?.close();}
-      finally{releaseRun();this.broadcast('message',this.packet(chatId));}
+      finally{
+        await previewSession?.close().catch(()=>{});
+        releaseRun();
+        await this.themes?.proposals.closeInbox(run.id,inbox);
+        this.broadcast('message',this.packet(chatId));
+      }
       throw error;
     }
     finally{ready.resolve();}
@@ -1529,7 +1246,12 @@ export class Runner {
         try{
           const source=await this.activityHistory.read(message.provider,message.details.sessionId),activity=recoverActivity(message,source);
           // Saved with its tool list in full, not the outline it was read with.
-          if(activity){this.store.attachTrace(message);message.details.activity=activity;message.details.activityRecovered=true;this.store.saveMessage(message);}
+          if(activity){
+            if(message.details.themeTurn||message.details.themeProposal)for(const item of activity){
+              if(typeof item.text==='string')item.text=themeText(item.text);
+            }
+            this.store.attachTrace(message);message.details.activity=activity;message.details.activityRecovered=true;this.store.saveMessage(message);
+          }
         }catch{}
       }
       if(message.provider!=='antigravity'||message.role!=='assistant'||!message.details.sessionId||message.details.subagents!==undefined)continue;
@@ -1668,9 +1390,10 @@ export class Runner {
         ...(provider==='deepseek'?{provider:options.provider}:{})};
     }
     const attachments=this.checkAttachments(data.attachments).map(row=>this.attachments.metadata(row));
-    if(!target.collab&&!target.workflow&&!data.replyTo&&!this.store.chat(chatId)?.options?.desk)
-      requireThemeReference(describeTheme(data.text),attachments);
-    const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.add(chatId,{text:data.text,clientId:data.clientId,replyTo:data.replyTo,...prepared,attachments,request:data}));
+    const brief=!target.collab&&!target.workflow&&!data.replyTo&&!this.store.chat(chatId)?.options?.desk?describeTheme(data.text):null;
+    requireThemeReference(brief,attachments);
+    const themeTurn=brief===null?null:themeOptions(data);
+    const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.add(chatId,{text:data.text,clientId:data.clientId,replyTo:data.replyTo,...prepared,attachments,request:data,themeTurn}));
     if(row.state!=='accepted'){
       this.broadcast('message',this.packet(chatId));
       if(!run&&!this.waiting(chatId)&&!this.closing)this.dispatchQueue(chatId).catch(()=>{});
@@ -1706,9 +1429,11 @@ export class Runner {
     const attachments=Object.hasOwn(data,'attachments')?this.checkAttachments(data.attachments).map(row=>this.attachments.metadata(row)):undefined;
     const text=data.text??existingRow?.content;
     const route=target??existingRow?.details;
-    if(describeTheme(text)===''&&!route?.collab&&!route?.workflow&&!existingRow?.details?.replyTo&&!this.store.chat(chatId)?.options?.desk)
-      requireThemeReference('',attachments??this.checkAttachments(existingRow?attachmentIds(existingRow):[]));
-    const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.edit(chatId,id,data.revision,text,prepared,attachments));
+    const brief=!route?.collab&&!route?.workflow&&!existingRow?.details?.replyTo&&!this.store.chat(chatId)?.options?.desk?describeTheme(text):null;
+    if(brief==='')requireThemeReference(brief,attachments??this.checkAttachments(existingRow?attachmentIds(existingRow):[]));
+    const themeTurn=brief===null?null:themeOptions({...existingRow?.details.themeTurn,...(data.viewport!=null?{viewport:data.viewport}:{}),
+      ...(Object.hasOwn(data,'baseMessageId')?{baseMessageId:data.baseMessageId}:{})});
+    const row=this.writeQueuedTarget(chatId,target,prepared=>this.store.queue.edit(chatId,id,data.revision,text,prepared,attachments,themeTurn));
     this.publishQueueAction(chatId,row);
     if(!this.waiting(chatId)&&!this.closing)this.dispatchQueue(chatId).catch(()=>{});return this.store.queue.snapshot(chatId);
   }
@@ -1730,6 +1455,10 @@ export class Runner {
     const provider=queued.provider,current=chat.options?.[provider],options=queued.details?.options;
     if(!options&&(current||provider===chat.provider))return current;
     return validateOptions(provider,{...(current||this.preferences.all()[provider]),...options});
+  }
+  notify(operation,action){
+    const report=error=>console.warn(operation+':',redact(error?.message||String(error)));
+    try{Promise.resolve(action()).catch(report);}catch(error){report(error);}
   }
   async dispatchQueue(chatId,id=null,revision=null,{notify=true}={}){
     if(this.closing||this.waiting(chatId)){if(id)throw Object.assign(new Error('请等待当前任务结束，或选择引导'),{status:409});return;}
@@ -1769,13 +1498,13 @@ export class Runner {
         companionSwitched=true;
       }
       const broadcastTarget=()=>{
-        if(chatSwitched||companionSwitched)this.broadcast('refresh',{chatId});
-        if(companionSwitched)this.workflows?.broadcast?.('chat-companion',chatId);
+        if(chatSwitched||companionSwitched)this.notify('Refresh queued target',()=>this.broadcast('refresh',{chatId}));
+        if(companionSwitched)this.notify('Refresh queued companion',()=>this.workflows?.broadcast?.('chat-companion',chatId));
       };
-      this.broadcast('message',this.packet(chatId));
+      this.notify('Publish queue dispatch',()=>this.broadcast('message',this.packet(chatId)));
       broadcastTarget();
       try{
-        const starting=this.start(chatId,row.content,attachmentIds(row),{queued:row,themeCommand:!chat.options?.desk,companionId:row.details.companion?.id??null,replyTo:row.details.replyTo,...(row.details.runRef!=null?{runRef:row.details.runRef}:{})});
+        const starting=this.start(chatId,row.content,attachmentIds(row),{queued:row,themeCommand:!chat.options?.desk,...row.details.themeTurn,companionId:row.details.companion?.id??null,replyTo:row.details.replyTo,...(row.details.runRef!=null?{runRef:row.details.runRef}:{})});
         launchRun=this.active.get(chatId);
         return await starting;
       }catch(error){
@@ -1803,9 +1532,9 @@ export class Runner {
           });
           this.store.queue.hold(chatId,stopped?'当前任务已停止':'上一条未发送成功');
         });
-        this.broadcast('message',this.packet(chatId));
+        this.notify('Publish held queue',()=>this.broadcast('message',this.packet(chatId)));
         if(remaining&&!stopped&&notify&&!id&&!this.closing)
-          try{this.onFinished?.({chatId,completionId:'queue:'+queued.id+':'+queued.revision,status:'error',text:redact(error.message)});}catch{}
+          this.notify('Notify queue start failure',()=>this.onFinished?.({chatId,completionId:'queue:'+queued.id+':'+queued.revision,status:'error',text:redact(error.message)}));
       }
       throw error;
     }finally{this.dispatching.delete(chatId);}
@@ -1815,14 +1544,14 @@ export class Runner {
     if(!snapshot&&mountId&&this.workflows?.collaborationStore?.mount(chatId,mountId)==null)
       throw Object.assign(new Error('协作架构已卸下，请重新添加后再发送。'),{status:409});
     requireSelectedSeats(snapshot);
-    this.broadcast('message',this.packet(chatId));
+    this.notify('Publish queue dispatch',()=>this.broadcast('message',this.packet(chatId)));
     return this.workflows.runCollab(chatId,{text:row.content,attachments:attachmentIds(row),mountId,collabId,queued:row});
   }
   async dispatchWorkflow(chatId,row){
     const mountId=row.details.workflow.mountId,mount=this.workflows?.mount(mountId);
     if(!mount||mount.chatId!==chatId)
       throw Object.assign(new Error('工作流已卸下，请重新添加后再发送。'),{status:409});
-    this.broadcast('message',this.packet(chatId));
+    this.notify('Publish queue dispatch',()=>this.broadcast('message',this.packet(chatId)));
     return this.workflows.runMount(mountId,{text:row.content,attachments:attachmentIds(row),queued:row});
   }
   queueSteerIssue(chat,run,queued){
@@ -1849,12 +1578,8 @@ export class Runner {
     if(['permissionMode','sandbox','mode','worktree'].some(key=>qOpts[key]!==rOpts[key]))return boundaryIssue;
     return null;
   }
-  requireLocalInput(run,source){
-    if(run?.turnMcp&&source!=='local')throw Object.assign(new Error('此轮审批和引导仅限本机'),{status:403});
-  }
-  async steerQueued(chatId,id,{revision,runId}={}, {source}={}){
+  async steerQueued(chatId,id,{revision,runId}={}){
     const run=this.active.get(chatId);
-    this.requireLocalInput(run,source);
     if(!run||run.id!==runId||run.control?.inputMode!=='steer'||!this.inputReady(run))throw Object.assign(new Error('当前任务暂不支持引导，消息仍在队列中'),{status:409});
     const queued=this.store.queue.editable(chatId,id,revision);
     const checkTarget=()=>{
@@ -1867,7 +1592,7 @@ export class Runner {
     const settled=Promise.withResolvers();
     (run.queueSteers??=new Set()).add(settled.promise);
     try{
-      const result=await this.guidance(chatId,{text:row.content,runId,clientId:row.id+'-'+revision,replyTo:row.details.replyTo,attachments:attachmentIds(row)},checkTarget,{source});
+      const result=await this.guidance(chatId,{text:row.content,runId,clientId:row.id+'-'+revision,replyTo:row.details.replyTo,attachments:attachmentIds(row)},checkTarget);
       if(['not-delivered','unconfirmed'].includes(result.delivery))throw new Error(result.user?.details?.error||'未确认送达');
       result.user.details.queuedMessage={...queuedMessageReceipt(row),revised:true};
       result.user.details.liveRevision=(result.user.details.liveRevision||0)+1;this.store.saveMessage(result.user);
@@ -1886,12 +1611,11 @@ export class Runner {
       throw error;
     }finally{run.queueSteers.delete(settled.promise);settled.resolve();}
   }
-  async answer(chatId,id,answer,fallbackRequest=null,{source}={}){
+  async answer(chatId,id,answer,fallbackRequest=null){
     const run=this.active.get(chatId);
-    this.requireLocalInput(run,source);
-    if((run?.turnMcp||answer.runId!=null)&&answer.runId!==run?.id)throw Object.assign(new Error('此批准请求已过期'),{status:409});
-    const request=run?.approvals.get(String(id)),computerAnswer=run?.computerApprovals?.get(String(id));
-    if(!request||!computerAnswer&&!run?.control?.answer)throw new Error('请求已失效');
+    if(answer.runId!=null&&answer.runId!==run?.id)throw Object.assign(new Error('此批准请求已过期'),{status:409});
+    const request=run?.approvals.get(String(id));
+    if(!request||!run?.control?.answer)throw new Error('请求已失效');
     if(answer.decision==='skip'&&request?.kind!=='question')throw new Error('无效的审批选项');
     const promise=run.inputChain.catch(()=>{}).then(async()=>{
       if(this.active.get(chatId)!==run||run.approvals.get(String(id))!==request||run.controller.signal.aborted){
@@ -1899,12 +1623,7 @@ export class Runner {
         throw new Error('请求已失效');
       }
       if(fallbackRequest&&fallbackRequest!==request)return false;
-      this.requireLocalInput(run,source);
-      if(computerAnswer){
-        if(!['accept','decline'].includes(answer.decision))throw new Error('无效的审批选项');
-        if(run.computerApprovals.get(String(id))!==computerAnswer)throw new Error('请求已失效');
-        computerAnswer(answer.decision);
-      }else await run.control.answer(id,answer);
+      await run.control.answer(id,answer);
       if(run.approvals.get(String(id))===request){
         run.approvals.delete(String(id));
         this.broadcast('message',this.packet(chatId));
@@ -1932,8 +1651,7 @@ export class Runner {
   }
   // Attachments join the running task as they would a new message: images go to tools that take
   // them natively, and each attachment's description (path, file text) follows the text.
-  async guidance(chatId,{text,runId,clientId,replyTo,attachments=[]}={},checkTarget,{source}={}){
-    this.requireLocalInput(this.active.get(chatId),source);
+  async guidance(chatId,{text,runId,clientId,replyTo,attachments=[]}={},checkTarget){
     validateInput(text);
     if(typeof clientId!=='string'||!/^[-\w]{1,100}$/.test(clientId)||typeof runId!=='string')throw new Error('补充消息标识无效');
     const rows=this.checkAttachments(attachments),ids=rows.map(row=>row.id).join();
@@ -1960,7 +1678,6 @@ export class Runner {
     const promise=run.inputChain.catch(()=>{}).then(async()=>{
       if(run.controller.signal.aborted||run.finalizing)throw Object.assign(new Error('当前任务已结束；输入已保留，请重新发送。'),{status:409});
       const attached=rows.length?await this.attachments.resolve(rows.map(row=>row.id)):[];
-      this.requireLocalInput(run,source);
       checkTarget?.();
       user??=recordInput();
       const result=await run.control.steer(attachmentContext?text+'\n\n'+attachmentContext:text,{id:user.id,images:attached.length?this.attachments.images(attached):[]});
@@ -1980,11 +1697,8 @@ export class Runner {
   async goal(chatId,action){const run=this.active.get(chatId);if(!run?.control?.goal)throw new Error('当前没有运行中的目标');await run.control.goal(action);}
   async close(){
     this.closing=true;
-    const checks=[...this.#computerChecks.values()];
-    this.#computerChecks.clear();
-    for(const check of checks)check.controller.abort();
     const runs=[...this.active];
     await Promise.allSettled(runs.map(([id])=>this.stop(id)));
-    await Promise.allSettled([...checks.map(check=>check.cleanup),...runs.map(async([,run])=>{await run.ready;await run.done;})]);
+    await Promise.allSettled(runs.map(async([,run])=>{await run.ready;await run.done;}));
   }
 }

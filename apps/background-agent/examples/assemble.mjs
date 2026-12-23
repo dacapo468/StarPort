@@ -13,7 +13,7 @@ export function assembleExamples(directory){
   if(!directory)throw Error('Pass a new output directory.');
   const root=resolve(directory);
   mkdirSync(root);
-  const service=assemble(join(root,'BackgroundAgent'));
+  const service=assemble(join(root,'QuietUse'));
   for(const [kind,names] of Object.entries(files)){
     const client=join(root,kind);
     mkdirSync(client);

@@ -26,8 +26,30 @@ function ensureMediaLightboxDialog() {
 
 const tr = (text, values) => globalThis.StarportI18n?.t(text, values) || globalThis.t?.(text, values) || String(text).replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match);
 
+// The saved name is only a label in the companion's gallery, so an image must not be refused
+// because of characters in its file name or an extension that does not match its content.
+async function readPortraitUpload(file) {
+  if (file.size > 24 * 1024 * 1024) throw new Error(tr('立绘图片超过 24 MB 上限'));
+  const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  const type = head.startsWith('\x89PNG') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpg'
+    : head.startsWith('GIF8') ? 'gif' : head.startsWith('RIFF') && head.endsWith('WEBP') ? 'webp' : '';
+  if (!type) throw new Error(tr('不是有效的 PNG / JPG / WEBP / GIF 图片文件'));
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error(tr('读取立绘图片失败')));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = data;
+  await image.decode().catch(() => { throw new Error(tr('读取立绘图片失败')); });
+  const label = file.name.replace(/\.[^.]*$/, '').replace(/[^\w.\-\u4e00-\u9fa5 ()]/g, '')
+    .replace(/\.{2,}/g, '.').replace(/^[. ]+|[. ]+$/g, '').slice(0, 100);
+  return { name: (label || tr('自定义立绘')) + '.' + type, data };
+}
+
 export function openLargePortraitPreviewModal({ src = '', title = '', companionName = '', subtitle = '', visitWorld,
-  gallery, readGallery, saveSelection, removePortrait, portrait } = {}) {
+  gallery, readGallery, saveSelection, uploadPortrait, deleteUpload, removePortrait, portrait } = {}) {
   if (!src && !gallery?.items.length && !portrait?.packageId) return;
   const dlg = ensureMediaLightboxDialog();
   disposeViewer?.();
@@ -278,7 +300,7 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       preview(gallery.items[next].id, true);
     }
 
-    async function save(selection, remove = false) {
+    async function save(selection, { remove = false, file, discard } = {}) {
       saving = true;
       removing = remove;
       status.textContent = '';
@@ -289,10 +311,14 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
           previewViewer?.reset();
           await removePortrait(item.packageId);
           gallery = readGallery() || gallery;
+        } else if (file) {
+          gallery = await uploadPortrait(await readPortraitUpload(file));
+        } else if (discard) {
+          gallery = await deleteUpload(discard) || gallery;
         } else {
           gallery = await saveSelection(selection, item);
         }
-        selected = gallery.current;
+        if (!discard || !gallery.items.some(item => item.id === selected)) selected = gallery.current;
         if (dlg.open && shell.isConnected) {
           drawThumbnails();
           updatePhoto(true);
@@ -319,7 +345,16 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
     const set = el('button', { type: 'button', class: 'primary-button small-action',
       onclick: () => save(selected) });
     const remove = el('button', { type: 'button', class: 'room-text-action',
-      onclick: () => save(selected, true) });
+      onclick: () => save(selected, { remove: true }) });
+    const uploadInput = el('input', { type: 'file', accept: 'image/png,image/webp,image/jpeg,image/gif', hidden: true });
+    uploadInput.onchange = () => {
+      const file = uploadInput.files[0];
+      uploadInput.value = '';
+      if (file && !saving) save(selected, { file });
+    };
+    const upload = el('button', { type: 'button', class: 'room-text-action companion-gallery-upload',
+      text: tr('上传立绘图片…'), onclick: () => uploadInput.click() });
+    upload.hidden = !local || !uploadPortrait;
     let removing = false;
     function updateActions() {
       restore.hidden = !local || (!gallery.explicit && gallery.current === gallery.recommended);
@@ -335,19 +370,22 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       remove.hidden = !local || !removePortrait || !item?.removable;
       remove.disabled = saving || busy;
       remove.textContent = tr(saving && removing ? '正在卸载…' : '移除本地文件');
+      upload.disabled = saving;
       if (!saving) removing = false;
       back.disabled = next.disabled = saving || gallery.items.length < 2;
       back.hidden = next.hidden = gallery.items.length < 2;
     }
 
     function drawThumbnails() {
-      thumbnails = room.portraitThumbnails(gallery.items, id => preview(id));
+      thumbnails = room.portraitThumbnails(gallery.items, id => preview(id),
+        local && deleteUpload ? item => { if (!saving) save(selected, { discard: item }); } : undefined);
       controls.replaceChildren(back, thumbnails.node, next);
     }
     translateGallery = () => {
       back.setAttribute('aria-label', tr('上一张立绘'));
       next.setAttribute('aria-label', tr('下一张立绘'));
       restore.textContent = tr('恢复默认');
+      upload.textContent = tr('上传立绘图片…');
       drawThumbnails();
       updatePhoto(true);
     };
@@ -369,7 +407,7 @@ export function openLargePortraitPreviewModal({ src = '', title = '', companionN
       updatePhoto();
     };
     window.addEventListener('starport-portrait-gallery-changed', syncGallery);
-    actions.append(status, restore, remove, set);
+    actions.append(status, restore, remove, upload, set, uploadInput);
     footer.append(caption, controls, previewStatus, actions);
     shell.append(footer);
     drawThumbnails();

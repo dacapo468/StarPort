@@ -129,8 +129,10 @@ test('a TeX fallback hints once only after a successful local open and takes the
   await writeFile(join(f.workspace, 'copy', 'main.tex'), f.source);
   await mkdir(join(f.workspace, 'folder.tex'));
   f.hub.store.message(f.chat.id, 'assistant', 'codex', [
-    '[section](paper/main.tex#L2)', '[ambiguous](main.tex)', '[folder](folder.tex)', '[missing](no-such.tex)'
+    '[section](paper/main.tex#L2)', '[folder](folder.tex)', '[missing](no-such.tex)'
   ].join(' · '));
+  // A separate reply: next to paper/main.tex the same name would not be ambiguous.
+  f.hub.store.message(f.chat.id, 'assistant', 'codex', '[ambiguous](main.tex)');
   const browser = await f.browser();
   const { call, evaluate, wait, viewport, screenshot } = browser;
   await viewport(1180, 800);
@@ -167,7 +169,9 @@ test('a TeX fallback hints once only after a successful local open and takes the
   assert.equal(f.launches[0].action, 'open-folder');
   assert.equal(await evaluate(flag), null);
   await click('missing');
-  await wait('document.querySelector("#toast")?.textContent.length > 0');
+  await wait('document.querySelector(".file-choice-dialog[open] h2")?.textContent === "File not found"');
+  await browser.escape();
+  await wait('!document.querySelector("dialog[open]")');
   assert.equal(await evaluate(flag), null);
   await click('section');
   await wait('!!document.querySelector(".file-latex-hint") && ' + flag + ' === "1"');

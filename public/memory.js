@@ -10,10 +10,8 @@ globalThis.StarportMemory=(()=>{
   const kinds={fact:'基本信息',preference:'偏好',goal:'长期目标',value:'价值观',knowledge:'共同知识'};
   const labels={confirmed:'已确认',candidate:'候选记忆',profile:'用户画像'};
   const reviewReasons={
-    manual_review:'提交时项目开着手动审核',global_scope:'全局记忆需要你确认',same_title:'同一范围内已有同名记忆',
-    history_scan:'从导入的历史对话中提炼，需核对原话',
-    pending_update:'提交时同一条记忆已有待审更新',stale_revision:'提交时原记忆版本已过期',missing_revision:'提交时没带可核验的原记忆版本',
-    user_edited:'提交时原记忆已有你的手动编辑',sync_conflict:'提交时存在同步冲突',legacy_project:'提交时旧项目缺少手动审核设置',backup:'从备份恢复'
+    global_scope:'全局记忆需要你确认',same_title:'同一范围内已有同名记忆',
+    history_scan:'从导入的历史对话中提炼，需核对原话',sync_conflict:'提交时存在同步冲突',backup:'从备份恢复'
   };
   let view='confirmed',search='',offset=0,snapshot=null,sequence=0,editor=null,searchTimer;
   const translated=(tag,source,attrs={})=>el(tag,{...attrs,text:t(source),'data-i18n':source});
@@ -39,7 +37,7 @@ globalThis.StarportMemory=(()=>{
     for(const [key,label]of Object.entries(activeLabels())){
       const button=el('button',{type:'button',role:'tab',id:'memory-tab-'+key,'data-memory-view':key,'aria-controls':'memory-panel',text:t(label)});
       button.onclick=()=>{view=key;offset=0;load(true).catch(error=>toast(error.message));};
-      button.onkeydown=event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const keys=Object.keys(activeLabels()),index=(keys.indexOf(key)+(event.key==='ArrowLeft'?keys.length-1:1))%keys.length;tabs.querySelector('[data-memory-view='+keys[index]+']').click();tabs.querySelector('[data-memory-view='+keys[index]+']').focus();};tabs.append(button);
+      button.onkeydown=event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const keys=Object.keys(activeLabels()).filter(name=>!tabs.querySelector('[data-memory-view='+name+']').hidden),index=(keys.indexOf(key)+(event.key==='ArrowLeft'?keys.length-1:1))%keys.length;tabs.querySelector('[data-memory-view='+keys[index]+']').click();tabs.querySelector('[data-memory-view='+keys[index]+']').focus();};tabs.append(button);
     }
     const input=el('input',{type:'search',id:'memory-search',placeholder:t('搜索记忆'),'aria-label':t('搜索记忆'),value:search});
     input.oninput=()=>{search=input.value;offset=0;clearTimeout(searchTimer);searchTimer=setTimeout(()=>load(true).catch(error=>toast(error.message)),200);};
@@ -66,20 +64,7 @@ globalThis.StarportMemory=(()=>{
   function projectControls(){
     const id=scope,version=paneVersion,path='/workbench/projects/'+encodeURIComponent(id);
     const current=()=>version===paneVersion;
-    const review=el('input',{id:'project-manual-review',type:'checkbox',role:'switch',disabled:true});
-    const help=translated('p','关闭时自动归并保存项目记忆。开启后，每条候选都需要你确认。',{class:'memory-explainer',id:'project-review-help'});
-    review.setAttribute('aria-describedby',help.id);
-    const toggle=el('label',{class:'project-review-label'},[review,translated('span','项目记忆需手动审核')]);
-    review.onchange=async()=>{
-      const checked=review.checked;review.disabled=true;
-      try{const saved=await api(path,'PATCH',{manual_review:checked});review.checked=!!saved.manual_review;}
-      catch(error){review.checked=!checked;toast(error.message);}
-      finally{review.disabled=false;}
-    };
-    api(path).then(data=>{
-      if(!current())return;
-      $('#memory-project-name').textContent=data.name;review.checked=!!data.manual_review;review.disabled=false;
-    }).catch(error=>{if(current())toast(error.message);});
+    api(path).then(data=>{if(current())$('#memory-project-name').textContent=data.name;}).catch(error=>{if(current())toast(error.message);});
     const limits=el('section',{class:'project-memory-limits',hidden:true});
     const limitsPath=path+'/companion-memory';
     let limitsRequest=0;
@@ -148,7 +133,7 @@ globalThis.StarportMemory=(()=>{
       }catch(error){status.textContent=notice(error.message);}
       finally{save.disabled=false;area.readOnly=false;}
     };
-    const controls=el('section',{class:'project-memory-controls'},[toggle,help,limits,rules,changes]);
+    const controls=el('section',{class:'project-memory-controls'},[limits,rules,changes]);
     dialog.append(controls);
     const legacy=el('details',{class:'legacy-project-claims',hidden:true},[translated('summary','认领旧目录资料')]);
     const deleted=el('details',{class:'legacy-deleted-copies',hidden:true});
@@ -231,7 +216,7 @@ globalThis.StarportMemory=(()=>{
   }
   function settings(){
     const details=el('details',{class:'memory-settings'});details.append(translated('summary','记忆设置'));
-    for(const [key,label]of [['enabled','跨助手共享已确认记忆'],['capture','允许从新对话和手动选择的历史对话提炼候选记忆'],['search','允许助手按需检索历史对话']]){
+    for(const [key,label]of [['enabled','跨助手共享已确认记忆'],['capture','允许从新对话和手动选择的历史对话提炼记忆'],['search','允许助手按需检索历史对话']]){
       const input=el('input',{type:'checkbox','data-memory-setting':key,checked:snapshot?.[key]??true});
       input.onchange=async()=>{input.disabled=true;try{await api('/memories/config','PATCH',{[key]:input.checked});await refresh();}catch(error){input.checked=!input.checked;toast(error.message);}finally{input.disabled=false;}};
       details.append(el('label',{},[input,translated('span',label)]));
@@ -239,13 +224,16 @@ globalThis.StarportMemory=(()=>{
     details.append(translated('p','记忆保存在本机。共享时，选中的已确认内容会随请求交给当前助手；修改从下一轮生效。'),translated('p','删除记忆不会删除原对话、附件、备份或原工具的历史。'));return details;
   }
   function counts(){
-    for(const button of dialog.querySelectorAll('[data-memory-view]')){const key=button.dataset.memoryView;button.textContent=t(activeLabels()[key])+' · '+(snapshot?.counts?.[key]||0);button.setAttribute('aria-selected',String(view===key));button.tabIndex=view===key?0:-1;}
+    for(const button of dialog.querySelectorAll('[data-memory-view]')){const key=button.dataset.memoryView;button.textContent=t(activeLabels()[key])+' · '+(snapshot?.counts?.[key]||0);button.setAttribute('aria-selected',String(view===key));button.tabIndex=view===key?0:-1;
+      // Project memories are saved directly. Only restored or conflicting records wait here.
+      if(scope&&key==='candidate')button.hidden=view!==key&&!snapshot?.counts?.candidate;}
     for(const input of dialog.querySelectorAll('[data-memory-setting]'))if(!input.disabled)input.checked=snapshot?.[input.dataset.memorySetting]??true;
   }
   async function load(resetScroll=false){
     const request=++sequence,params=new URLSearchParams({view,search,offset:String(offset),limit:'50'});
     const data=await api(endpoint()+'?'+params);
     if(request!==sequence)return;
+    if(scope&&view==='candidate'&&!data.counts?.candidate){view='confirmed';offset=0;return load(resetScroll);}
     snapshot=data;counts();
     if(!scope)updateBadge(data.counts?.candidate||0);
     if(!editor&&dialog.childElementCount){
@@ -319,7 +307,7 @@ globalThis.StarportMemory=(()=>{
   function render(){
     counts();const panel=$('#memory-panel');if(!panel||editor)return;
     panel.setAttribute('aria-labelledby','memory-tab-'+view);panel.replaceChildren();
-    const explanation=view==='candidate'?'这里的内容尚未共享。核对原话，可以先修改，再确认。':view==='profile'?'只包含你确认过的基本信息、偏好、长期目标和价值观。':scope?'同一项目内的对话共用这些记忆。':'已确认的长期记忆供所有助手按需使用。';
+    const explanation=view==='candidate'?'这里的内容尚未共享。核对原话，可以先修改，再确认。':view==='profile'?'只包含你确认过的基本信息、偏好、长期目标和价值观。':scope?'同一项目内的对话共用这些记忆。助手记下的内容直接保存，可以随时修改或删除。':'已确认的长期记忆供所有助手按需使用。';
     panel.append(el('p',{class:'memory-explainer',text:t(explanation)}));
     const items=snapshot?.items||[];
     if(items.length)for(const item of items)panel.append(row(item));

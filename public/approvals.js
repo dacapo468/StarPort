@@ -1,7 +1,7 @@
 (() => {
   const drafts=new Map();
   function remember(root){for(const card of root.querySelectorAll('form[data-approval-key]')){drafts.set(card.dataset.approvalKey,card.approvalDraft?.());if(drafts.size>64)drafts.delete(drafts.keys().next().value);}}
-  function render(request,{el,t,answer,onError,scope='',detail}){
+  function render(request,{el,t,answer,onError,scope=''}){
     const params=request.params||{},question=request.kind==='question';
     const key=scope+':'+request.id,card=el('form',{class:'approval sp-card native-approval native-'+(request.provider||'codex'),'data-approval-id':request.id,'data-approval-key':key});
     card.append(el('div',{class:'approval-heading'},[el('span',{'aria-hidden':'true',text:question?'?':'◇'}),el('h3',{text:params.title||t(question?'需要你补充信息':'需要你的批准')})]));
@@ -25,35 +25,9 @@
       }
       card.append(field);fields.push({q,choices,free});
     }else{
-      if(params.toolName)card.append(el('strong',{class:'approval-tool',text:request.method==='computer/gateway'?t(params.toolName):params.toolName}));
-      if(params.application)card.append(el('p',{class:'approval-path',text:params.application}));
-      if(params.compatibility==='host')card.append(el('p',{text:t('自定义 ACP · 仅批准这一步')}));
-      if(params.compatibility==='compatible')card.append(el('p',{text:t('兼容模式')}));
-      if(params.summary?.characters!=null)card.append(el('p',{text:t('写入字符数：{count}',{count:params.summary.characters})}));
-      if(request.method==='computer/gateway'&&params.summary?.key)card.append(el('p',{text:params.summary.key}));
-      if(request.method==='computer/gateway'&&params.summary?.value!=null)
-        card.append(el('p',{text:t('目标值 {value}',params.summary)}));
-      if(params.summary?.steps!=null){
-        const right=params.summary.steps>0;
-        const label=params.summary.axis==='x'?(right?'向右滚动 {count} 格':'向左滚动 {count} 格'):(right?'向上滚动 {count} 格':'向下滚动 {count} 格');
-        card.append(el('p',{text:t(label,{count:Math.abs(params.summary.steps)})}));
-        if(params.summary.x!=null)card.append(el('p',{text:t('滚动位置 ({x}, {y})',params.summary)}));
-      }else if(params.summary?.toX!=null&&params.summary?.toY!=null)
-        card.append(el('p',{text:t('从 ({x}, {y}) 拖到 ({toX}, {toY})，用时 {durationMs} 毫秒',params.summary)}));
-      else if(params.summary?.x!=null&&params.summary?.y!=null)
-        card.append(el('p',{text:t('点击坐标：{x}, {y}',params.summary)}));
-      // Control name and write preview come from a local-only route and are never part of the event.
-      if(params.localDetail&&typeof detail==='function'){
-        const box=el('div',{class:'approval-local-detail'});card.append(box);
-        Promise.resolve().then(detail).then(result=>{
-          const info=result?.detail;if(!info||!box.isConnected)return;
-          const control=info.control&&[info.control.type&&t(info.control.type),info.control.name].filter(Boolean).join(' · ');
-          if(control)box.append(el('p',{text:t('目标控件：{control}',{control})}));
-          if(typeof info.preview==='string'&&info.preview)box.append(el('p',{text:t('写入预览：')}),el('blockquote',{class:'approval-preview',text:info.preview}));
-        }).catch(()=>{});
-      }
+      if(params.toolName)card.append(el('strong',{class:'approval-tool',text:params.toolName}));
       const input=params.input??params.command??params.changes??params;
-      if(!params.application)card.append(el('pre',{text:typeof input==='string'?input:JSON.stringify(input,null,2)}));
+      card.append(el('pre',{text:typeof input==='string'?input:JSON.stringify(input,null,2)}));
       if(params.blockedPath||params.cwd)card.append(el('p',{class:'approval-path',text:params.blockedPath||params.cwd}));
     }
     const draft=drafts.get(key);

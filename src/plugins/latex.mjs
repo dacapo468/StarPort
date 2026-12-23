@@ -84,7 +84,7 @@ export class LatexEditor {
     if (chat.options?.desk) return { fallback: true };
     const link = this.links()[id] ?? null;
     const expected = JSON.stringify([chat.workspace, link]);
-    const target = await resolveFile(input.reference, chat.workspace);
+    const target = await resolveFile(input.reference, chat.workspace, chat, input.source);
     if (target.ambiguous) return target;
     if (target.directory || extname(target.path).toLowerCase() !== '.tex') return { fallback: true };
     const workspace = link?.workspace || chat.workspace;
@@ -146,15 +146,21 @@ export class LatexEditor {
     if (path === '/api/latex/watch' && method === 'GET') {
       const project = await this.project(chat), live = project && !project.missing ? project : null;
       this.touch(chat.id);
-      if (live && input.auto === '1' && sameWorkspace && (await this.builds.changedSince(live))) this.builds.request(live);
+      if (live && input.auto === '1' && sameWorkspace && (input.root == null || input.root === live.rootRel)) {
+        const after = this.builds.status(live).id;
+        if (await this.builds.changedSince(live) && JSON.stringify(this.links()[chat.id] ?? null) === JSON.stringify(chat[BINDING]))
+          this.builds.request(live, { after });
+      }
       return { data: { chatTitle: chat.title, workspace: chat.workspace, root: live?.rootRel || null,
         file: input.path && sameWorkspace ? await fileStamp(chat.workspace, input.path) : null,
         build: live ? this.builds.status(live) : null } };
     }
     if (path === '/api/latex/compile' && method === 'POST') {
       const project = await this.linked(chat);
+      if (JSON.stringify(this.links()[chat.id] ?? null) !== JSON.stringify(chat[BINDING]))
+        throw fail('TeX 项目已变化，请重新打开链接', 409);
       if (input.root && input.root !== project.rootRel) throw fail('主文件已换成 {path}'.replace('{path}', project.rootRel), 409);
-      return { data: this.builds.request(project, { force: input.force === true }) };
+      return { data: this.builds.request(project, { force: input.force === true, after: input.after ?? undefined }) };
     }
     if (path === '/api/latex/lua' && method === 'POST') {
       if (typeof input.allowed !== 'boolean') throw fail('选项无效');

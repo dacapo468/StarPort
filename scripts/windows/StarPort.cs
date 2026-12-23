@@ -491,6 +491,7 @@ internal sealed class DesktopWindow : Form
         // WinForms installs its own icon during CreateHandle, after OnHandleCreated.
         base.CreateHandle();
         UpdateWindowIcons(Handle, Native.WindowDpi(Handle));
+        Native.SetClassIcons(Handle, Native.WindowDpi(Handle));
     }
 
     protected override void DestroyHandle()
@@ -651,6 +652,8 @@ internal sealed class DesktopWindow : Form
         }
         if (ready || success == 0 || CurrentZoomKey() == null) return;
         ready = true;
+        // The taskbar may have given up on this window while WebView2 was starting.
+        UpdateWindowIcons(Handle, Native.WindowDpi(Handle));
         if (session == null && opener == null && options.ReadyFile != null) File.WriteAllText(options.ReadyFile, "ready");
         if (session != null) session.WindowReady(this);
     }
@@ -1485,6 +1488,8 @@ public static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr module, IntPtr name, uint type, int width, int height, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr handle, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")] static extern IntPtr SetClassLongPtr64(IntPtr handle, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetClassLongW")] static extern int SetClassLong32(IntPtr handle, int index, int value);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out int x, out int y);
     [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint message, ref AppBarData data);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
@@ -1545,12 +1550,32 @@ public static class Native
         try { return GetSystemMetricsForDpi(index, (uint)dpi); }
         catch (EntryPointNotFoundException) { return GetSystemMetrics(index); }
     }
-    internal static void SetWindowIcon(IntPtr handle, int dpi, bool small, ref IntPtr current)
+    static IntPtr LoadAppIcon(int dpi, bool small)
     {
         // csc /win32icon embeds the full ICO as the executable's icon group 32512.
         var module = Marshal.GetHINSTANCE(typeof(StarPort).Module);
-        var icon = LoadImage(module, new IntPtr(32512), 1 /* IMAGE_ICON */,
+        return LoadImage(module, new IntPtr(32512), 1 /* IMAGE_ICON */,
             IconMetric(small ? 49 : 11, dpi), IconMetric(small ? 50 : 12, dpi), 0);
+    }
+    static IntPtr classSmallIcon, classLargeIcon;
+    // The taskbar falls back to the class icon when a busy window does not answer WM_GETICON.
+    // Every window of the class shares these handles, so they live as long as the process.
+    internal static void SetClassIcons(IntPtr handle, int dpi)
+    {
+        if (classSmallIcon == IntPtr.Zero) classSmallIcon = LoadAppIcon(dpi, true);
+        if (classLargeIcon == IntPtr.Zero) classLargeIcon = LoadAppIcon(dpi, false);
+        SetClassIcon(handle, -34 /* GCLP_HICONSM */, classSmallIcon);
+        SetClassIcon(handle, -14 /* GCLP_HICON */, classLargeIcon);
+    }
+    static void SetClassIcon(IntPtr handle, int index, IntPtr icon)
+    {
+        if (icon == IntPtr.Zero) return;
+        if (IntPtr.Size == 8) SetClassLongPtr64(handle, index, icon);
+        else SetClassLong32(handle, index, icon.ToInt32());
+    }
+    internal static void SetWindowIcon(IntPtr handle, int dpi, bool small, ref IntPtr current)
+    {
+        var icon = LoadAppIcon(dpi, small);
         if (icon == IntPtr.Zero) return;
         SendMessage(handle, 0x0080 /* WM_SETICON */, new IntPtr(small ? 0 : 1), icon);
         ReleaseIcon(ref current);

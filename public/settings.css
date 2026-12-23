@@ -42,6 +42,7 @@
 .settings-panel > .settings-row:last-child, .settings-panel > .settings-row:has(+ .settings-note[hidden]) { border-bottom: 0; }
 .settings-row-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .settings-text { min-width: 0; }
+.settings-row.theme-gallery { padding-bottom: 0; border-bottom: 0; }
 #chat-wallpaper-setting[hidden] { display: none; }
 .settings-row > button { flex: none; white-space: nowrap; }
 .settings-text h3 { margin: 0 0 4px; font-size: 14px; font-weight: 500; color: var(--ink); }
@@ -68,31 +69,37 @@
 
 .first-theme-dialog { width: min(680px, calc(100% - 24px)); }
 .first-theme-dialog .dialog-body { padding: 16px; }
-.theme-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.theme-card {
-  display: grid; gap: 2px; padding: 7px 7px 11px; border: 1px solid var(--border-dialog-control); border-radius: 10px;
-  background: var(--field); color: var(--ink); text-align: left; transition: border-color .15s, background .15s;
+/* Built-in and saved themes share one card: a small StarPort window over the theme's own wallpaper. */
+.theme-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; }
+.theme-card { display: grid; min-width: 0; width: 100%; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--ink); text-align: left; }
+.theme-card b { overflow: hidden; padding: 0 2px; font-size: 12.5px; font-weight: 400; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.theme-card[aria-pressed=true] b { color: var(--ink-heading); font-weight: 600; }
+.theme-card:focus-visible { outline: none; }
+.theme-swatch {
+  position: relative; display: block; overflow: hidden; aspect-ratio: 16 / 10; border-radius: var(--radius-sm);
+  background: var(--theme-swatch-sea); outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .15s;
 }
-.theme-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.theme-card[aria-pressed=true] { background: var(--settings-card-selected); border-color: var(--settings-card-edge); box-shadow: var(--settings-card-shadow); }
-.theme-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.theme-card b { padding: 0 4px; font-size: 13px; font-weight: 500; }
-.theme-card small { padding: 0 4px; font-size: 11px; color: var(--muted); }
-.theme-swatch { position: relative; display: block; height: 76px; margin-bottom: 8px; border-radius: 6px; background: var(--theme-swatch-sea); }
 .theme-card[data-theme-choice=port] .theme-swatch { background: var(--theme-swatch-port); }
 .theme-card[data-theme-choice=deep-space] .theme-swatch { background: var(--theme-swatch-deep-space); }
 .theme-card[data-theme-choice=light] .theme-swatch { background: var(--theme-swatch-light); }
-.theme-card[aria-pressed=true] .theme-swatch::before,
-.theme-card[aria-pressed=true] .theme-swatch::after {
-  content: ''; position: absolute; top: 7px; right: 7px; width: 18px; height: 18px; border-radius: 50%;
+.theme-card:hover .theme-swatch { outline-color: color-mix(in srgb, var(--accent) 38%, transparent); }
+.theme-card:focus-visible .theme-swatch { outline-color: var(--border-focus); }
+.theme-card[aria-pressed=true] .theme-swatch { outline-color: var(--accent); }
+/* The sidebar with three rows, and the composer with its send button. */
+.theme-swatch::before, .theme-swatch::after { content: ''; position: absolute; z-index: 1; }
+.theme-swatch::before {
+  --row: linear-gradient(color-mix(in srgb, var(--theme-card-ink) 42%, transparent) 0 0);
+  inset: 0;
+  background: var(--row) 4% 15% / 11% 3px no-repeat, var(--row) 4% 25% / 13% 3px no-repeat, var(--row) 4% 35% / 9% 3px no-repeat,
+    linear-gradient(90deg, color-mix(in srgb, var(--theme-card-rail) 84%, transparent) 21%, transparent 21%);
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--border-control);
 }
-.theme-card[aria-pressed=true] .theme-swatch::before {
-  background: var(--accent);
-  box-shadow: var(--shadow-theme-swatch);
-}
-.theme-card[aria-pressed=true] .theme-swatch::after {
-  background: var(--accent-ink);
-  mask: var(--icon-check) center / 12px no-repeat;
+.theme-swatch::after {
+  inset: auto 7% 9% 29%; height: 17%; border-radius: 5px;
+  background: radial-gradient(circle at calc(100% - 9px) 50%, var(--theme-card-accent) 3.5px, transparent 4px),
+    color-mix(in srgb, var(--theme-card-rail) 82%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-card-ink) 16%, transparent);
 }
 
 .settings-segmented button { min-width: 76px; }
@@ -241,8 +248,7 @@ html[data-theme=deep-space] #settings-dialog .settings-model-mode[aria-pressed=t
 
 html[data-theme=port] {
   & .settings-tabs button { border-radius: 3px; }
-  & :is(.theme-card, .settings-segmented, .settings-note) { border-radius: 3px; }
-  & .theme-swatch, & .theme-card[aria-pressed=true] .theme-swatch::before { border-radius: 2px; }
+  & :is(.settings-segmented, .settings-note, .theme-swatch, .my-theme-new) { border-radius: 3px; }
   & .settings-segmented button { border-radius: 2px; font-family: var(--mono); font-variant-ligatures: none; }
   & .settings-switch { border-radius: 3px; }
   & .settings-switch span { border-radius: 2px; }
@@ -312,9 +318,7 @@ html[data-theme=deep-space] #runtime-update-pill {
   #settings-dialog .settings-panels { padding: 2px 18px 18px; }
   .settings-row { flex-wrap: wrap; gap: 12px 20px; }
   .runtime-actions { flex-wrap: wrap; }
-  .theme-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .theme-swatch { height: 54px; }
-  .theme-card small { display: none; }
+  .theme-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #settings-dialog .activity-preference { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'label' 'hint' 'levels'; }
   #settings-dialog .activity-levels { width: auto; }
   .settings-lead { flex-wrap: wrap; }

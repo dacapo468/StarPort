@@ -70,20 +70,23 @@ test('built-ins have stable identities, independent role definitions and restora
   assert.deepEqual(collaborations.map(({id,name,nameEn,engine,roles,license,builtin,customized})=>
     [id,name,nameEn,engine,roles.map(role=>[role.id,role.kind,role.required]),license,builtin,customized]),[
     ['builtin_erwin_levi','艾尔文和里维','Erwin & Levi','orchestrate',[['erwin','lead',true],['levi','worker',true]],'MIT',true,false],
-    ['builtin_all_hands','军师点头再动手','Scout, aim, fire!','orchestrate',[['commander','lead',true],['scout','worker',false],['builder','worker',true],['inspector','worker',false]],'MIT',true,false],
+    ['builtin_all_hands','军师点头再动手','Scout, aim, fire!','orchestrate',[['commander','lead',true],['scout','worker',false],['designer','worker',false],['builder','worker',true],['inspector','worker',false]],'MIT',true,false],
     ['builtin_swarm','伙伴们！出动！',"All hands! Let's roll!",'swarm',[['coordinator','lead',true],['worker_1','worker',true],['worker_2','worker',false],['worker_3','worker',false],['verifier','reviewer',false]],'MIT',true,false],
     ['builtin_council','让我们好好聊聊',"Let's talk it through",'council',[['panel_1','panelist',true],['panel_2','panelist',true],['panel_3','panelist',false],['panel_4','panelist',false],['host','synthesizer',true]],'MIT',true,false],
     ['builtin_review','你们互相检查一下',"Let's check it out",'review',[['author','author',false],['reviewer_1','reviewer',true],['reviewer_2','reviewer',false]],'MIT',true,false]
   ]);
   const hands=collaborations.find(template=>template.id==='builtin_all_hands');
-  assert.equal(hands.description,'总指挥统筹拆解，按需并行委派调研、执行与副脑（方案审计与漏洞排查）协同作战（跨厂商多角色编排）。');
-  assert.equal(hands.roles[0].prompt,'拆解任务和依赖，并行派发互不阻塞的任务。已安排「副脑 · 方案审计与漏洞排查」伙伴时：复杂任务或高风险改动在派发执行前先请副脑审计方案、吸收合理意见；在关键节点、疑难排查或交付前再续用同一副脑深挖漏洞、边界风险、回归问题与逻辑盲区，确认高风险问题闭环后再汇总交付。');
+  assert.equal(hands.description,'总指挥统筹拆解，按需并行委派调研、创作与设计、执行与副脑（方案审计与漏洞排查）协同作战（跨厂商多角色编排）。');
+  assert.equal(hands.roles[0].prompt,'拆解任务和依赖，并行派发互不阻塞的任务。已安排「副脑 · 方案审计与漏洞排查」伙伴时：复杂任务或高风险改动在派发执行前先请副脑审计方案、吸收合理意见；在关键节点、疑难排查或交付前再续用同一副脑深挖漏洞、边界风险、回归问题与逻辑盲区，确认高风险问题闭环后再汇总交付。已安排「创作与设计」伙伴时：涉及视觉、交互、叙事或玩法体验的任务，先请创作席出方案或样板，再交核心执行实现；交付前请创作席对照设计意图检查实际效果。创作席与核心执行共用工作区，派活时划清各自写入的目录，同一文件串行交接。');
+  const designer=hands.roles.find(role=>role.id==='designer');
+  assert.deepEqual([designer.name,designer.nameEn,designer.kind,designer.required,designer.accessHint],['创作与设计','Create & Design','worker',false,'workspace']);
+  assert.match(designer.prompt,/剧情叙事、世界观与角色/);
   assert.deepEqual(hands.roles.find(role=>role.id==='inspector'),{
     id:'inspector',name:'副脑 · 方案审计与漏洞排查',nameEn:'Second Brain · Audit & Flaw Check',kind:'worker',required:false,visibility:'conversation',accessHint:'readonly',
     prompt:'作为总指挥的批判性副脑，贯通事前方案审计与事后漏洞排查。执行前对照用户目标与约束审查拟定方案，指出逻辑漏洞、隐含假设、边界风险与遗漏依赖并给出改进建议；执行中与交付前深挖实现、推导与交付物中的隐蔽漏洞、逻辑断层、边界失效、回归风险及与用户约束的偏离，遇疑难卡点时协助定位根因。按严重度给出可复现证据或反例与针对性修补建议，复查时确认既有问题与事前风险点均已真正闭合且未引入新坑。'
   });
-  assert.deepEqual(hands.links,['scout','builder','inspector'].map(to=>({from:'commander',to,action:'delegate'})));
-  assert.equal(hands.policy.maxCalls,12);
+  assert.deepEqual(hands.links,['scout','designer','builder','inspector'].map(to=>({from:'commander',to,action:'delegate'})));
+  assert.equal(hands.policy.maxCalls,16);
   assert.equal(hands.result.synthesizer,'commander');
   assert.equal(hands.result.includeDissents,true);
   const path='/collaborations/builtin_erwin_levi';
@@ -1069,7 +1072,7 @@ test('HTTP migrates a single-mount chat and runs All hands and a custom collabor
   }
   const add=(collabId,assignments)=>request('POST',`/chats/${chat.id}/collabs`,{collabId,assignments},201);
   const hands=await add('builtin_all_hands',{auditor:seats.auditor});
-  assert.deepEqual(hands.assignments,{commander:null,scout:null,builder:null,inspector:null});
+  assert.deepEqual(hands.assignments,{commander:null,scout:null,designer:null,builder:null,inspector:null});
   const run=(id,text,status=202)=>request('POST',`/collab-mounts/${id}/run`,{text},status);
   assert.deepEqual(await run('missing','不存在',404),{error:'协作挂载不存在'});
   assert.match((await run(hands.id,'空位未填',409)).error,/位置空缺.*总指挥.*核心执行/);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {checkedView,play,practiceTools} from './LocalAgent.mjs';
-import {computerTools} from '../BackgroundAgent/src/computer-use/agent-gateway.mjs';
+import {computerTools} from '../QuietUse/src/computer-use/agent-gateway.mjs';
 
 const key="70bb3494ae567c24e129";
 const nonce=()=>({minimized:true,temporaryRestore:false,layout:{width:940,height:622},snapshot:'server-view',

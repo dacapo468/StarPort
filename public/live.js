@@ -458,6 +458,8 @@ globalThis.StarportLive=(()=>{
         globalThis.StarportUserProfile?.refresh();globalThis.StarportWorkflows?.receive({reason:'reconnect'});
         globalThis.StarportRuntime?.refresh();globalThis.StarportPluginSlots?.refresh();globalThis.StarportWorkshop?.refresh();
         void globalThis.StarportWorldPlayerSkins?.reloadWorkshopPlayerSkins?.();
+        // Pictures that became ready while disconnected are only announced once.
+        void globalThis.StarportAgentsRoom?.refreshWorldMeta?.();
       });
       stream.onerror=()=>{
         if(closed||source!==stream)return;

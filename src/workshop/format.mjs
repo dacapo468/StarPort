@@ -6,6 +6,11 @@ import { bounds, themeBounds, check, checkPath, failure, sha256, unpackZip } fro
 
 const types = new Set(['plugin', 'workflow', 'companion', 'player', 'portrait', 'world', 'theme']);
 export const optionalIds = new Set(['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
+// Signed catalogs and installed receipts keep these IDs, so they stay reserved and
+// verifiable. This client no longer lists, installs or starts them.
+export const retiredIds = new Map([
+  ['computer-use', '电脑操作已从星港下架，插件已停用，可以卸载。'],
+]);
 const core = new Set(['world', 'music', 'music-library', 'music-toolbar', 'prompt-snippets', 'constructor', 'prototype']);
 const hash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
@@ -138,7 +143,7 @@ export function verifyManifest(manifest, item) {
     checkPath(path);
     check(!/^(?:starport\.json|receipt\.json)$/i.test(path) && hash(manifest.files[path]), '工坊文件清单无效');
     if (manifest.type === 'theme') {
-      check(path === 'theme.json' || /\.(?:png|webp|mp4|webm|md|txt)$/.test(path), '主题包包含不支持的文件');
+      check(path === 'theme.json' || /\.(?:svg|png|webp|mp4|webm|md|txt)$/.test(path), '主题包包含不支持的文件');
     } else if (manifest.type !== 'plugin') {
       check(/\.(?:png|webp|jpe?g|json|md|txt|ogg|mp3|wav)$/i.test(path), '数据包不允许包含可执行代码');
       if (manifest.type === 'world') {

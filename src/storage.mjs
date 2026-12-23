@@ -85,6 +85,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat_id,created);
       CREATE INDEX IF NOT EXISTS messages_chat_order ON messages(chat_id);
       CREATE TABLE IF NOT EXISTS message_traces (message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS theme_proposal_media (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('media','original')), asset TEXT NOT NULL,
+        PRIMARY KEY(message_id, kind, asset));
+      CREATE INDEX IF NOT EXISTS theme_proposal_assets ON theme_proposal_media(kind, asset);
     `);
     // The same native history can be imported independently on the two surfaces.
     if (!this.db.prepare('PRAGMA table_info(history_imports)').all().find(row => row.name === 'chat_id').pk) {
@@ -657,6 +661,7 @@ export class Store {
       const remap=id=>ids.get(id)||id;
       for(const row of copied){
         const id=ids.get(row.id),details={...row.details};
+        delete details.themeProposal;
         for(const key of ['replyTo','runRef']){
           if(details[key]?.messageId)details[key]={...details[key],messageId:remap(details[key].messageId)};
         }
@@ -830,6 +835,31 @@ export class Store {
     const { details, trace } = splitTrace(row.details);
     this.db.prepare('UPDATE messages SET content=?,status=?,details=? WHERE id=?').run(row.content, row.status, JSON.stringify(details), row.id);
     if (trace && !row.deferredTrace) this.db.prepare('INSERT OR REPLACE INTO message_traces VALUES(?,?)').run(row.id, JSON.stringify(trace));
+  }
+  setThemeProposalMedia(messageId, media, originals) {
+    this.db.prepare('DELETE FROM theme_proposal_media WHERE message_id=?').run(messageId);
+    const insert = this.db.prepare('INSERT INTO theme_proposal_media VALUES(?,?,?)');
+    for (const asset of media) insert.run(messageId, 'media', asset);
+    for (const asset of originals) insert.run(messageId, 'original', asset);
+  }
+  themeSource(theme, messageId, media) {
+    const row = messageId ? this.db.prepare("SELECT id, details FROM messages WHERE id=? AND status='complete' AND json_type(details,'$.themeProposal.theme')='object'").get(messageId) :
+      this.db.prepare("SELECT id, details FROM messages WHERE status='complete' AND json_extract(details,'$.themeProposal.theme')=? ORDER BY rowid DESC LIMIT 1").get(JSON.stringify(theme));
+    if (!row) return null;
+    const ids = new Set(media);
+    const originals = new Set(this.db.prepare("SELECT asset FROM theme_proposal_media WHERE message_id=? AND kind='original'").all(row.id).map(({asset})=>asset));
+    const { assets, viewport } = JSON.parse(row.details).themeProposal;
+    const origins = {};
+    for(const {id,originalId} of assets || []){
+      if(ids.has(id)&&originals.has(originalId)){
+        const values=origins[id]??=[];
+        if(!values.includes(originalId))values.push(originalId);
+      }
+    }
+    return { origins, viewport };
+  }
+  themeProposalAssets(kind) {
+    return this.db.prepare('SELECT DISTINCT asset FROM theme_proposal_media WHERE kind=?').all(kind).map(row => row.asset);
   }
   guidanceReceipt(chatId,clientId){
     const row=this.db.prepare(MESSAGE+" WHERE m.chat_id=? AND json_extract(m.details,'$.guidance.clientId')=? ORDER BY m.rowid DESC LIMIT 1").get(chatId,clientId);

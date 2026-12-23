@@ -583,7 +583,7 @@ test('Edge verifies the companion welcome, chat gear inheritance and composer', 
   assert.ok(await evaluate('document.querySelector("#composer-provider").title.includes(' + q(longName) + ')'));
   assert.ok(await evaluate('(() => { const gear = ' + pill('.composer-provider-gear') + '; const name = ' + pill('.composer-provider-name') + '; return gear.scrollWidth > gear.clientWidth && name.scrollWidth <= name.clientWidth; })()'));
   await click('#composer-provider');
-  assert.equal(await count('.gear-tool'), 0);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#room-provider-popover > :not(.gear-person)")].map(node => node.className)'), ['gear-add']);
   assert.match(await evaluate('document.querySelector("#room-provider-popover").textContent'), /新建伙伴/);
   const newCompanionFocused = 'document.activeElement.matches("#room-provider-popover > .gear-add")';
   await key('End', 35);

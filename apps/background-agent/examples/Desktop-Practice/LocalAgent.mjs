@@ -5,12 +5,12 @@ import {randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {join,resolve} from 'node:path';
-import {Client} from '../BackgroundAgent/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
-import {StdioClientTransport} from '../BackgroundAgent/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
-import {localModel} from '../BackgroundAgent/apps/background-agent/practice.ollama.mjs';
+import {Client} from '../QuietUse/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import {StdioClientTransport} from '../QuietUse/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
+import {localModel} from '../QuietUse/apps/background-agent/practice.ollama.mjs';
 
 const base=import.meta.dirname;
-const app=resolve(base,'../BackgroundAgent/apps/background-agent');
+const app=resolve(base,'../QuietUse/apps/background-agent');
 const modelName='qwen3.5:4b';
 const moves=new Map([['computer_click','单击'],['computer_write_text','写入'],['computer_press_key','按键'],['computer_scroll','滚动'],['computer_drag','拖动']]);
 function ensure(ok){if(!ok)throw Error('practice condition mismatch');}
@@ -151,7 +151,7 @@ async function main(){
     client.onclose=cancel;
     await client.connect(transport,{signal});
     const available=(await client.listTools({},{signal})).tools;
-    ensure(available.length===6&&available.some(x=>x.name==='computer_inspect'));
+    ensure(available.filter(x=>x.name==='computer_inspect').length===1);
     console.log('练习窗会自动最小化。等待面板准备完成，首次使用请下载桌面运行库。');
     console.log('只授权“桌面后台练习 · Windows”。请保留默认保护，无需读取或改写原文。');
     reader=createInterface({input:process.stdin,output:process.stdout});

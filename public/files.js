@@ -55,7 +55,16 @@ globalThis.StarportFiles=(()=>{
   const pending=new Set();
   let cancelChoice=null;
   function closeMenu(restore=false){menuRevision++;if(menu)menu.hidden=true;if(restore&&anchor?.isConnected)anchor.focus();anchor=null;}
-  function chooseFile(result,signal){
+  // The reply a link sits in lets the server read the folders written next to it.
+  function withSource(node,context){
+    const host=context.chatId&&node.closest?.('[data-file-source],[data-desk-key],[data-message-id]');
+    if(!host)return context;
+    const {fileSource,deskKey,messageId}=host.dataset,at=fileSource||deskKey;
+    const source=at?{chatId:at.slice(0,at.indexOf(':')),messageId:at.slice(at.indexOf(':')+1)}:{chatId:context.chatId,messageId};
+    return {...context,source};
+  }
+  const filePayload=(reference,context)=>({reference,chatId:context.chatId||null,...context.source?{source:context.source}:{}});
+  function fileDialog({title,content,actions=[],focus,signal}){
     cancelChoice?.();
     return new Promise(resolve=>{
       const previous=document.activeElement,dialog=el('dialog',{class:'file-choice-dialog sp-dialog sp-dialog-standard','aria-labelledby':'file-choice-heading'});
@@ -63,24 +72,39 @@ globalThis.StarportFiles=(()=>{
       const abort=()=>finish(null);
       const finish=file=>{if(settled)return;settled=true;signal?.removeEventListener('abort',abort);cancelChoice=null;dialog.close();dialog.remove();if(previous?.isConnected)previous.focus();resolve(file);};
       cancelChoice=()=>finish(null);
-      const title=result.searchIncomplete?'请确认文件路径':'找到多个匹配文件';
       const close=el('button',{type:'button',class:'icon-button sp-close','aria-label':t('取消')});close.onclick=()=>finish(null);
       dialog.append(el('div',{class:'dialog-heading'},[el('h2',{id:'file-choice-heading',text:t(title)}),close]));
-      const body=el('div',{class:'dialog-body'});
-      body.append(el('p',{class:'muted',text:t(result.searchIncomplete?'部分目录未能检查，请根据完整路径选择文件。':'请选择要打开的文件，星港不会自动选择同名文件。')}));
-      body.append(el('p',{class:'file-choice-reference',text:result.reference}));
-      const list=el('div',{class:'file-choice-list'});
-      for(const file of result.candidates){
-        const button=el('button',{type:'button',class:'file-choice-item',text:file.relativePath||file.path,title:file.path});
-        button.onclick=()=>finish(file);list.append(button);
-      }
-      body.append(list);dialog.append(body);
+      dialog.append(el('div',{class:'dialog-body'},content(finish)));
       const cancel=el('button',{type:'button',class:'secondary-button',text:t('取消')});cancel.onclick=()=>finish(null);
-      dialog.append(el('div',{class:'dialog-footer'},[cancel]));
+      dialog.append(el('div',{class:'dialog-footer'},[cancel,...actions.map(({label,value})=>
+        el('button',{type:'button',class:'primary-button',text:t(label),onclick:()=>finish(value)}))]));
       dialog.addEventListener('cancel',event=>{event.preventDefault();finish(null);});dialog.addEventListener('close',()=>finish(null));
-      document.body.append(dialog);dialog.showModal();list.querySelector('button')?.focus();
+      document.body.append(dialog);dialog.showModal();dialog.querySelector(focus)?.focus();
       signal?.addEventListener('abort',abort,{once:true});
     });
+  }
+  function chooseFile(result,signal){
+    const many=result.candidates.length>1&&!result.searchIncomplete&&result.source!=='activity';
+    const note=result.source==='activity'?'这些文件来自伙伴这轮的操作记录，可能包含测试副本，请确认后再打开。'
+      :result.source==='reply'?'这条回复提到的位置里有同名文件，请选择要打开的那一份。'
+      :result.searchIncomplete?'部分目录未能检查，请根据完整路径选择文件。'
+      :'这些文件是在工作目录里按名称搜到的，请确认后再打开。';
+    return fileDialog({title:many?'找到多个匹配文件':'请确认文件路径',signal,focus:'.file-choice-item',content:finish=>[
+      el('p',{class:'muted',text:t(note)}),
+      el('p',{class:'file-choice-reference',text:result.reference}),
+      el('div',{class:'file-choice-list'},result.candidates.map(file=>
+        el('button',{type:'button',class:'file-choice-item',text:file.relativePath||file.path,title:file.path,onclick:()=>finish(file)})))
+    ]});
+  }
+  async function reportFailure(error,reference){
+    if(!error.folder){toast(networkFailure(error)?t('星港后台正在重启，请稍后重试'):error.message);return;}
+    const open=await fileDialog({title:'没找到这个文件',focus:'.primary-button',actions:[{label:'打开文件夹',value:true}],content:()=>[
+      el('p',{class:'file-choice-reference',text:referencePath(reference)}),
+      el('p',{class:'muted',text:t(error.searchIncomplete?'工作目录没能全部查完，文件可能在别处。':'文件可能已移动或删除。')}),
+      el('p',{text:t(error.folderSource==='reply'?'可以打开这条回复提到的文件夹看看：':'可以打开工作目录看看：')}),
+      el('p',{class:'file-choice-reference',text:error.folder})
+    ]});
+    if(open)await api('/folders/open','POST',{path:error.folder}).catch(failure=>toast(failure.message));
   }
   const networkFailure=error=>!error?.status&&/failed to fetch|networkerror|load failed/i.test(String(error?.message||''));
   // Starport's automatic update briefly stops the local server. A file action pressed in that
@@ -126,8 +150,9 @@ globalThis.StarportFiles=(()=>{
   async function perform(reference,context,action,offerLatex=false){
     const key=(context.chatId||'')+'\0'+reference;if(pending.has(key))return;
     pending.add(key);
+    let failure=null;
     try{
-      const payload={reference,chatId:context.chatId||null};
+      const payload=filePayload(reference,context);
       if(action==='open-tex-default'){
         const resolved=await callFileAction('resolve',payload);
         const file=resolved.ambiguous?await chooseFile(resolved):resolved;
@@ -141,18 +166,19 @@ globalThis.StarportFiles=(()=>{
       const result=await callFileAction(action,payload);
       if(result.ambiguous){const selected=await chooseFile(result);if(selected)await callFileAction(action,{reference:encodeURIComponent(selected.path),chatId:context.chatId||null});}
     }
-    catch(error){toast(networkFailure(error)?t('星港后台正在重启，请稍后重试'):error.message);}
+    catch(error){failure=error;}
     finally{pending.delete(key);}
+    if(failure)await reportFailure(failure,reference);
   }
   async function openTex(location,context,offerLatex=false){
     const reference=location.reference,key=context.chatId+'\0'+reference;
     if(pending.has(key))return;
     pending.add(key);
-    let fallback=false,fallbackReference=reference;
+    let fallback=false,fallbackReference=reference,failure=null;
     try{
       const dock=globalThis.StarportLatexDock;
       if(!dock?.canOpenReference?.(context.chatId)){fallback=true;return;}
-      const inspect=ref=>api('/latex/open-reference','POST',{chatId:context.chatId,reference:ref,mode:'inspect'});
+      const inspect=ref=>api('/latex/open-reference','POST',{...filePayload(ref,context),mode:'inspect'});
       let plan=await inspect(reference);
       if(plan.ambiguous){
         const selected=await chooseFile(plan);
@@ -165,9 +191,10 @@ globalThis.StarportFiles=(()=>{
     }catch(error){
       if(!globalThis.StarportLatexDock?.canOpenReference?.(context.chatId)||
         (error.status===404&&error.message==='没有这个接口'))fallback=true;
-      else toast(networkFailure(error)?t('星港后台正在重启，请稍后重试'):error.message);
+      else failure=error;
     }finally{
       pending.delete(key);
+      if(failure)await reportFailure(failure,reference);
       if(fallback)await perform(fallbackReference,context,'open-tex-default',offerLatex);
     }
   }
@@ -191,9 +218,10 @@ globalThis.StarportFiles=(()=>{
     if(previewSource?.isConnected)previewSource.focus({preventScroll:true});
     previewSource=null;
   }
-  function imageUrl(reference,chatId,download=false){
+  function imageUrl(reference,chatId,download=false,source=null){
     const query=new URLSearchParams({reference});
     if(chatId)query.set('chatId',chatId);
+    if(source){query.set('sourceChatId',source.chatId);query.set('sourceMessageId',source.messageId);}
     if(download)query.set('download','1');
     return '/api/files/image?'+query;
   }
@@ -250,6 +278,8 @@ globalThis.StarportFiles=(()=>{
     if(!ui.dialog.open){ui.dialog.showModal();ui.cross.focus();}
     const current=()=>previewRequest===controller&&ui.dialog.open&&!offline?.revoked;
     const refKey=offline?.imageRefKey(chatId,reference);
+    // The same relative name can mean different files in two replies.
+    const replyKey=context.source&&offline?.imageRefKey(chatId,reference+'\n'+context.source.messageId);
     const showError=message=>{
       if(!current())return;
       releasePreviewImage();ui.status.textContent=t(message);ui.retry.hidden=false;
@@ -281,7 +311,7 @@ globalThis.StarportFiles=(()=>{
       }
       return true;
     };
-    const cached=await (selectedPath?offline?.readImageByPath(selectedPath):offline?.readImage(refKey));
+    const cached=await (selectedPath?offline?.readImageByPath(selectedPath):(replyKey&&await offline.readImage(replyKey))||offline?.readImage(refKey));
     if(!current())return;
     if(navigator.onLine===false||(!forceOnline&&offline?.online===false)){
       if(cached)await show(cached,true);else showError('当前离线，这张图片尚未缓存在手机上');
@@ -298,7 +328,7 @@ globalThis.StarportFiles=(()=>{
     const headerTimer=setTimeout(abortRequest,cached?6000:13000);
     try{
       try{
-        response=await fetch(imageUrl(reference,chatId),{signal:request.signal,cache:'no-store',headers:cached?.etag?{'If-None-Match':cached.etag}:{}});
+        response=await fetch(imageUrl(reference,chatId,false,context.source),{signal:request.signal,cache:'no-store',headers:cached?.etag?{'If-None-Match':cached.etag}:{}});
       }finally{clearTimeout(headerTimer);}
       if(!current())return;
       if([502,503,504].includes(response.status))return unavailable();
@@ -329,7 +359,7 @@ globalThis.StarportFiles=(()=>{
     if(!path||!name||!blob){showError('无法加载图片');return;}
     const record={path,name,mime:blob.type,size:blob.size,etag,blob};
     if(await show(record)&&current()&&(response.status!==304||path!==cached.path||selectedPath)){
-      await offline?.saveImage({...record,refKey});
+      await offline?.saveImage({...record,refKey:replyKey&&response.headers.get('X-Starport-File-Source')==='reply'?replyKey:refKey});
     }
   }
   async function copyImage(image){
@@ -358,14 +388,14 @@ globalThis.StarportFiles=(()=>{
     toast(copied?'已复制':'复制失败');
   }
   async function resolvePath(reference, context){
-    const result=await callFileAction('resolve',{reference,chatId:context.chatId||null});
+    const result=await callFileAction('resolve',filePayload(reference,context));
     return result.ambiguous ? chooseFile(result) : result;
   }
   async function copyReferencePath(reference, context){
     try{
       const file=await resolvePath(reference,context);
       if(file)await copyPath(file.path);
-    }catch(error){toast(error.message);}
+    }catch(error){await reportFailure(error,reference);}
   }
   async function copyReferenceImage(reference, context){
     try{
@@ -374,7 +404,7 @@ globalThis.StarportFiles=(()=>{
       const image=new Image();
       image.src=imageUrl(encodeURIComponent(file.path),context.chatId);
       await copyImage(image);
-    }catch(error){toast(error.message);}
+    }catch(error){await reportFailure(error,reference);}
   }
   function nativeContext(event){
     const target=event.target instanceof Element ? event.target : event.target?.parentElement;
@@ -435,6 +465,7 @@ globalThis.StarportFiles=(()=>{
     }
   }
   function showMenu(node,reference,context,image,event){
+    context=withSource(node,context);
     const display=context.path|| (reference ? referencePath(reference).replace(/^\/([a-z]:)/i,'$1') : '');
     const folder=context.folder||folderSuffix.test(display);
     const name=display.split(/[\\/]/).filter(Boolean).pop()||display;
@@ -482,7 +513,7 @@ globalThis.StarportFiles=(()=>{
     // A directory link need not have a trailing slash. Inspect the target without opening it.
     const revision=menuRevision;
     if(reference&&!context.path&&!folder){
-      callFileAction('resolve',{reference,chatId:context.chatId||null}).then(result=>{
+      callFileAction('resolve',filePayload(reference,context)).then(result=>{
         if(result.directory&&revision===menuRevision&&node.isConnected)show(true,true);
       }).catch(()=>{});
     }
@@ -528,9 +559,9 @@ globalThis.StarportFiles=(()=>{
       for(const name of ['pointerup','pointercancel','pointerleave','contextmenu'])node.addEventListener(name,cancel);
     }
     const activate=(offerLatex=false)=>{
-      const tex=texLocation(reference,context);
-      if(tex)return openTex(tex,context,offerLatex);
-      return previewImage?openPreview(reference,context,node):perform(reference,context,action);
+      const tex=texLocation(reference,context),here=withSource(node,context);
+      if(tex)return openTex(tex,here,offerLatex);
+      return previewImage?openPreview(reference,here,node):perform(reference,here,action);
     };
     node.onclick=event=>{event.preventDefault();if(!longPressAt||!event.detail||Date.now()-longPressAt>800)return activate(event.button===0&&event.detail>0);};
     node.addEventListener('keydown',event=>{if(event.key===' '){event.preventDefault();activate();}});

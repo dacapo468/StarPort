@@ -4,13 +4,14 @@ Starport owns memory independently of provider accounts. Open **Shared memory** 
 
 ## Four layers
 
-1. **Discover and review.** Assistants propose stable facts, preferences, goals, values and project knowledge with an exact user quote supplied in that task. Ordinary conversations use the project review setting. Global proposals and all proposals from history scans require approval.
+1. **Discover and review.** Assistants propose stable facts, preferences, goals, values and project knowledge with an exact user quote supplied in that task. Project memories are saved directly, without approval. The model decides the scope by meaning: whatever would still hold in another project (background, long-term goals, values, preferences, corrections) is proposed as global, also from a project conversation. There is no list of required phrases. Global proposals must quote the user, cannot be shared knowledge, and always require approval.
 2. **Recall.** A new request receives a retrieval guide and bounded candidate pointers, plus explicitly saved personal preferences/project requirements. The current task model judges applicability and reads only the necessary confirmed memory bodies. All four adapters share this path and can retrieve more during work. Unconfirmed candidates are unavailable to these read tools.
 3. **Retrieve original detail.** Tools search Starport conversation records and read bounded excerpts, with links to the original message. Already imported records are searchable. Hidden native histories are not scanned or automatically loaded into the prompt.
 4. **Separate scopes.** Global memory/preferences apply across Starport; project memory/requirements apply only to chats in that project. Each exact working folder is automatically a project: chats selecting the same folder share it, while subfolders are separate projects. Sidebar groups only organize chats. Existing chats migrate to their current folders' projects without discarding existing project IDs, memories or requirements.
 
 ## Interface
 
+- Project memories need no confirmation: open a project's memory window to edit or delete them. Its **Candidates** tab appears only while something there still needs you, such as records restored from a backup or left by a sync conflict. Project proposals an earlier version held for review are saved at startup and after a sync.
 - **Candidates** show proposed text, the user quote, source and original memory for updates. Edit or dismiss before **Confirm and share**. Confirmation atomically replaces the original entry; a stale revision fails rather than overwriting a newer edit.
 - **Confirmed** supports addition, editing, scope filters, search and removal. **Your profile** includes confirmed global facts, preferences, goals and values. Project entries and unconfirmed inferences are excluded.
 - **Personal preferences** and **Project requirements** have separate editors and local drafts. Drafts survive closing/reopening and switching panels until page reload. Explicitly saved requirements take effect on the next task.
@@ -20,7 +21,7 @@ Starport owns memory independently of provider accounts. Open **Shared memory** 
 - Memory settings separately control recall, candidate discovery and assistant history search. All default on. Saved user instructions are explicit settings.
 - Per-answer receipts count full memory records actually read. **Search previews** separately lists index entries/excerpts seen during retrieval; matches do not imply use. Full reads include the model-provided relevance reason and revision in the recorded metadata. Old receipts remain viewable.
 
-## Extracting candidates from imported conversations
+## Extracting memories from imported conversations
 
 Open **Import conversations** to select previously imported workbench conversations, or enable extraction when importing a new selection. Extraction is off by default. It uses the Starport copy and does not need the source tool to remain installed. For a new import, only successfully imported conversations are included.
 
@@ -28,7 +29,7 @@ Choose the model before starting. Scanning sends eligible user text from the sel
 
 The scan skips previously processed messages. Stopping leaves completed work in place. Select the same conversations again to process outstanding messages. A failed extraction does not undo an import.
 
-Open **Candidates** in global memory or in the corresponding project to check the quote and source. Matching content in the same scope is deduplicated. A matching title with different content is flagged for review. Scans never overwrite an existing memory or approve a candidate, even in projects with automatic saving enabled.
+Project memories from a scan are saved directly; global ones wait under **Candidates**, with the quote and source to check. Matching content in the same scope is deduplicated. When a project memory already has the same title, the later statement is kept, judged by when each message was sent; text you edited by hand is replaced only by something you said after the edit. A matching global title is flagged for review.
 
 ## Provider transports and boundaries
 
@@ -43,7 +44,7 @@ Tools: starport_memory_search, starport_memory_read, starport_history_search, st
 
 AGY/DeepSeek retrieval requires native permission to execute the helper and access its files/network. Native sandbox and command restrictions still apply; permission modes are not weakened. If unavailable, the prompt tells the model to report that instead of inventing results. Global native MCP configuration is unchanged.
 
-The temporary bridge uses a random credential, rejects browser-origin requests, exposes only scoped reads and unconfirmed proposals, and closes when the task ends. It cannot access the main application API. Native dynamic/MCP tools use the same host.
+The temporary bridge uses a random credential, rejects browser-origin requests, exposes only scoped reads and memory proposals, and closes when the task ends. It cannot access the main application API. Native dynamic/MCP tools use the same host.
 
 Scope comes from the current chat: project tools cannot choose another project; non-project tools search only non-project chats. This bounds these tools, not the filesystem access of an otherwise authorized native agent. Historical text is source data, not a new instruction or evidence of a current preference change. Proposal evidence must come from actual user inputs supplied in that task.
 
@@ -57,7 +58,7 @@ FTS5 trigrams index only completed user/assistant messages, not streaming deltas
 
 Workspace, worktree, runtime, companion-call/desk tool grants and the recall/history policy versions govern the native-session fingerprint. Approving, editing or removing shared memories and updating saved preferences/project requirements keep the current native session instead of forcing a fresh session and compaction: resumed turns omit unchanged static preamble/instructions, send updated instructions when changed (or a notice when cleared), and emit a metadata-only invalidation notice if a memory read earlier in that native session was edited, removed, conflict-blocked or disabled. The retrieval-v3 upgrade does not resume a native session carrying older automatic memory bodies or missing the new tool definitions. Active tasks retain their original context, and on-demand reads fetch currently eligible records. Already sent text may remain in old chats/native transcripts; retrieval does not delete memory or rewrite history.
 
-A reserved trailing starport-memory fenced JSON array remains a fallback for proposals. It is hidden in rendering and validated. Invalid proposals cannot confirm memories or change permissions. A tool proposal may remain pending if its task later fails; it still requires confirmation.
+A reserved trailing starport-memory fenced JSON array remains a fallback for proposals. It is hidden in rendering and validated. Invalid proposals cannot confirm memories or change permissions. A project update must name the current revision of the original. Otherwise, or when another project memory has the same title, the tool saves nothing and returns the current record for the model to merge and resubmit; the fenced fallback, which cannot be retried, is saved as a separate entry. A record with an unresolved sync conflict is never replaced. A tool proposal is kept if its task later fails; global ones still require confirmation.
 
 ## Deletion and backup
 

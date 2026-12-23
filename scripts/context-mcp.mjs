@@ -12,5 +12,5 @@ async function bridge(body,timeout){
   return result;
 }
 const definitions=await bridge({list:true},10000);
-const server=contextMcpServer({definitions,call:(name,args)=>bridge({name,arguments:args},660000)});
+const server=contextMcpServer({definitions,callContent:(name,args)=>bridge({name,arguments:args,mcpContent:true},660000)});
 await server.connect(new StdioServerTransport());

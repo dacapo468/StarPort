@@ -18,9 +18,18 @@ globalThis.StarportThemeCommand = (() => {
     if (/^\/theme\s*$/u.test(text)) return '';
     return /^\/theme[ \t]+(\S[\s\S]*)$/u.exec(text)?.[1] ?? null;
   }
+  function viewport() {
+    const layout = {};
+    for (const [key, selector] of [['rail', '#sidebar'], ['rightRail', '#features'], ['topbar', '.app-shell > .topbar'],
+      ['chat', '#messages'], ['composer', '#composer']]) {
+      const rect = document.querySelector(selector)?.getBoundingClientRect();
+      if (rect) layout[key] = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    }
+    return { cssW: window.innerWidth, cssH: window.innerHeight, dpr: window.devicePixelRatio || 1, layout };
+  }
   if (typeof document === 'undefined') return { describe };
   const input = document.querySelector('#prompt');
-  if (!input) return { describe };
+  if (!input) return { describe, viewport };
   const commands = [{ name: '/theme', label: '用描述或参考图创作主题' }];
   const list = document.createElement('div');
   list.id = 'theme-command-picker';
@@ -86,6 +95,7 @@ globalThis.StarportThemeCommand = (() => {
   });
   return {
     describe,
+    viewport,
     refresh() { if (list.isConnected) render(); },
     keydown(event) {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === 'Process' ||

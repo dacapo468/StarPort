@@ -13,6 +13,16 @@ globalThis.StarportWorkRequests ??= (() => {
     });
   }
 
+  function logicalThemeRequest(path, { viewport, clientId, runId, ...request }) {
+    return signature(path, request);
+  }
+  // The same logical theme retry keeps the original viewport and queue client ID.
+  function lookup(path, body) {
+    const exact = pending.get(signature(path, body));
+    if (exact || !body.viewport) return exact;
+    const key = logicalThemeRequest(path, body);
+    return [...pending.values()].find(entry => entry.path === path && entry.viewportKey === key);
+  }
   const explicitError = error => Number.isInteger(error?.status) && error.status >= 400 && error.status < 600;
   const retryable = error => !explicitError(error) && (error?.network ||
     ['TypeError', 'AbortError', 'TimeoutError', 'SyntaxError'].includes(error?.name));
@@ -43,7 +53,7 @@ globalThis.StarportWorkRequests ??= (() => {
   function retireQueued(chatId, clientId) {
     if (!chatId || !clientId) return;
     for (const entry of pending.values()) {
-      if (entry.chatId === chatId && entry.path.endsWith('/queue') && entry.payload.requestId === clientId) {
+      if (entry.chatId === chatId && entry.path.endsWith('/queue') && (entry.payload.clientId || entry.payload.requestId) === clientId) {
         entry.retired = true;
         forget(entry);
         return;
@@ -81,15 +91,16 @@ globalThis.StarportWorkRequests ??= (() => {
 
   function post(api, path, body, { intent, onAccepted, chatId = /^\/chats\/([\w-]+)\//.exec(path)?.[1] } = {}) {
     const key = signature(path, body);
-    let entry = (intent && intents.get(intent)) || pending.get(key);
+    let entry = (intent && intents.get(intent)) || lookup(path, body);
     if (!entry) {
       const requestId = globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2);
       entry = { api, path, key, intent, onAccepted, chatId, order: started(), payload: { ...body, requestId } };
+      if (body.viewport) entry.viewportKey = logicalThemeRequest(path, body);
       pending.set(key, entry);
       if (intent) intents.set(intent, entry);
     }
     return attempt(entry);
   }
 
-  return { post, retry, started, accepted, retireQueued, retireRevisedQueueMessage, has: (path, body) => pending.has(signature(path, body)) };
+  return { post, retry, started, accepted, retireQueued, retireRevisedQueueMessage, has: (path, body) => !!lookup(path, body) };
 })();

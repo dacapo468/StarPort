@@ -9,7 +9,7 @@ Starport does not classify the user's interests into a list of allowed subjects.
 3. Search returns at most 30 candidate titles/short excerpts per call (10 by default). The model judges whether a record actually applies. For example, a stock preference containing AI is a possible lexical hit for an AI query; it is not automatically a preference for an AI game.
 4. For missing synonyms or another language, the model reformulates the query. Empty queries browse titles with pagination, and a kind filter helps discover communication preferences independently of the subject. The model can then use `starport_memory_read` to read selected IDs with a task-specific reason.
 5. New needs arising during the task can trigger another search/read. Scope, confirmation and conflict checks run again; the model cannot request another project's records.
-6. The answer's receipt records actual full reads, revisions and model-provided reasons. Search previews are shown separately. Candidate memory creation still requires later user confirmation.
+6. The answer's receipt records actual full reads, revisions and model-provided reasons. Search previews are shown separately. Project memories are saved directly; global candidates still require later user confirmation.
 
 ## Ownership and limits
 

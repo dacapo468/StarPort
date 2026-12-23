@@ -139,7 +139,7 @@ test('collaboration call instructions and tool descriptions include retry rules 
 test('memory tool requires current user quotes, rejects foreign evidence, and enforces project scope',async()=>{
   const s=new Store(':memory:');try{const p=s.addProject('A','C:/A'),chat=s.newChat({project_id:p.id}),user=s.message(chat.id,'user','claude','本项目以后要给出完整证明。');
     const host=contextToolHost({store:s,chat,messages:()=>[user]});const suggestion={kind:'knowledge',title:'项目要求',content:'本项目需要完整证明。',evidence:user.content};
-    const result=await host.call('starport_memory_propose',suggestion);const candidate=s.memory.get(result.id);assert.equal(candidate.status,'candidate');assert.equal(candidate.project_id,p.id);assert.equal(s.memory.recall('证明',{projectId:p.id}).items.length,0);
+    const result=await host.call('starport_memory_propose',suggestion);const saved=s.memory.get(result.id);assert.equal(saved.status,'confirmed');assert.equal(saved.project_id,p.id);assert.equal(s.memory.search({query:'证明',projectId:p.id}).total,1);assert.equal(s.memory.search({query:'证明'}).total,0);
     await assert.rejects(host.call('starport_memory_propose',{...suggestion,evidence:'检索到的其他对话里的原话'}));await assert.rejects(host.call('starport_history_search',{query:'证明',all:true}));s.memory.configure({search:false});await assert.rejects(host.call('starport_history_search',{query:'证明'}));
   }finally{s.close();}
 });
@@ -157,7 +157,7 @@ for(const provider of ['codex','claude','antigravity','deepseek'])test(provider+
     const source=s.newChat({project_id:p.id,project_bound:1,title:'采购决定'});s.message(source.id,'user',provider,'采购预算定为123元。');
     const options={model:'fixture',...provider==='deepseek'?{provider:'deepseek-account'}:{}};
     const chat=s.newChat({project_id:p.id,project_bound:1,provider,workspace:process.cwd(),options:{[provider]:options}});
-    await runner.start(chat.id,'以前采购预算怎么定的？以后请简洁作答');await until(()=>!runner.active.has(chat.id));assert.equal(s.lastAssistant(chat.id).status,'complete');assert.match(calls[0].prompt,/简洁偏好/);assert.match(calls[0].prompt,/当前项目的特殊要求/);assert.doesNotMatch(calls[0].prompt,/其他项目/);assert.equal(s.lastAssistant(chat.id).details.memory.candidates.length,1);assert.ok(s.lastAssistant(chat.id).details.memory.sources.length);
+    await runner.start(chat.id,'以前采购预算怎么定的？以后请简洁作答');await until(()=>!runner.active.has(chat.id));assert.equal(s.lastAssistant(chat.id).status,'complete');assert.match(calls[0].prompt,/简洁偏好/);assert.match(calls[0].prompt,/当前项目的特殊要求/);assert.doesNotMatch(calls[0].prompt,/其他项目/);assert.equal(s.lastAssistant(chat.id).details.memory.saved.length,1);assert.deepEqual(s.lastAssistant(chat.id).details.memory.candidates,[]);assert.ok(s.lastAssistant(chat.id).details.memory.sources.length);
     s.instructions.update(p.id,{revision:1,content:'更新项目要求'});await runner.start(chat.id,'以后请简洁作答，再看预算');await until(()=>!runner.active.has(chat.id));assert.equal(calls[1].session,'native-context');assert.match(calls[1].prompt,/更新项目要求/);
     await runner.start(chat.id,'以后请简洁作答，继续看预算');await until(()=>!runner.active.has(chat.id));assert.equal(calls[2].session,'native-context');
     assert.doesNotMatch(calls[2].prompt,/更新项目要求|简洁偏好/);

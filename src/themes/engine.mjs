@@ -13,7 +13,7 @@ export function readAccountTheme(dataDir) {
     const { activeId, theme } = JSON.parse(raw);
     if (engine.official.includes(activeId)) return { polarity: activeId };
     const valid = engine.validate(theme);
-    if (valid) return engine.resolve({ ...valid, wallpaper: { kind: 'none' } });
+    if (valid) return engine.resolve(engine.accountTheme(valid));
   } catch {}
   return null;
 }

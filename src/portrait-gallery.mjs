@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BUILTIN_COMPANION_SPECS } from './workflows/builtin-gears.mjs';
@@ -251,6 +251,21 @@ export class PortraitGallery {
     const saved = { selected, uploads };
     this.store.setSetting(SETTING, { ...all, [comp.id]: saved });
     return this.gallery(comp, portraits, bindings, saved);
+  }
+
+  // Deletes a picture the user uploaded for this companion. Bundled and Workshop portraits are not uploads.
+  removeUpload(comp, portraits, bindings, selection) {
+    if (!comp || !validId(comp.id)) throw fail('伙伴不存在', 404);
+    const all = this.store.setting(SETTING, {});
+    const saved = savedFor(all, comp.id);
+    const file = typeof selection === 'string' && selection.startsWith('custom:') ? selection.slice(7) : '';
+    if (!CUSTOM_FILE.test(file) || !Object.hasOwn(saved?.uploads || {}, file)) throw fail('立绘文件不存在', 404);
+    rmSync(join(customPortraitDirectory(this.worldDir, comp.id), file), { force: true });
+    const next = { ...saved, uploads: { ...saved.uploads } };
+    delete next.uploads[file];
+    if (next.selected === selection) next.selected = null;
+    this.store.setSetting(SETTING, { ...all, [comp.id]: next });
+    return this.gallery(comp, portraits, bindings, next);
   }
 
   read(id, file) {

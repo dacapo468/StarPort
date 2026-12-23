@@ -7,7 +7,7 @@ import { companionWorldPack, worldAssetPack } from '../../public/world/art-packa
 const WORLD = 'public/world/';
 const CREDIT = WORLD + 'CHARACTER-ART-LICENSE.md';
 const GALLERY = WORLD + 'companion-portraits/gallery.json';
-const worldFiles = /^(?:public\/)?world\/(?:assets\/[^/]+\.(?:png|webp)|companion-(?:portraits\/(?:gallery\/)?[^/]+|avatars\/[^/]+)\.png)$/;
+const worldFiles = /^(?:public\/)?world\/(?:assets\/[^/]+\.(?:png|webp)|companion-(?:portraits\/(?:gallery\/)?[^/]+|avatars\/[^/]+)\.png|companion-avatars\/default\/[^/]+\.webp)$/;
 const license = 'See CHARACTER-ART-LICENSE.md and included notices';
 const englishNames = {
   chatgpt: 'ChatGPT', claude: 'Claude', deepseek: 'DeepSeek', gemini: 'Gemini', glm: 'GLM',

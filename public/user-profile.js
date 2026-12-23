@@ -160,8 +160,32 @@ globalThis.StarportUserProfile = (() => {
     return button;
   }
 
-  choose.onclick = () => {
-    if (busy || !editing || avatarPicker.open) return;
+  async function deleteAvatar() {
+    if (busy || !editing) return;
+    if (selectedFile) {
+      clearSelection();
+      renderAvatar();
+      drawPicker();
+      return;
+    }
+    if (!window.confirm(t('删除自定义头像？会换回默认头像。'))) return;
+    busy = true;
+    updateControls();
+    pickerMessage('');
+    try {
+      receive(await api('/user-profile/avatar', 'DELETE', { revision: editing.revision }));
+      // Keep the name being typed and any preset already picked.
+      editing = current;
+      drawPicker();
+    } catch (error) {
+      pickerMessage(t(error.message));
+    } finally {
+      busy = false;
+      updateControls();
+    }
+  }
+
+  function drawPicker() {
     const currentPreset = draftPreset ?? (!selectedFile && presetByUrl.get(editing.avatarUrl || defaultAvatar));
     const option = ([id, label, src]) => avatarOption(id, label, src, currentPreset === id, () => pickPreset(id, src));
     $('#profile-avatars-builtin').replaceChildren(...builtinPresets.map(option));
@@ -179,9 +203,14 @@ globalThis.StarportUserProfile = (() => {
           avatarPicker.close();
         } else picker.click();
       });
-      customGroup.append(tile);
+      customGroup.append(globalThis.StarportUI.removableTile(tile, t('删除头像'), deleteAvatar));
     }
     pickerMessage('');
+  }
+
+  choose.onclick = () => {
+    if (busy || !editing || avatarPicker.open) return;
+    drawPicker();
     avatarPicker.showModal();
     (avatarPicker.querySelector('[aria-pressed="true"]') || avatarPicker.querySelector('.profile-avatar-option'))?.focus();
   };

@@ -35,7 +35,7 @@ async function temporary(t, close) {
   return dir;
 }
 const geo = { x: 40, y: 55, blur: 2 };
-const picture = (background = '#a8c8dd') => sharp({ create: { width: 96, height: 64, channels: 3, background } }).png().toBuffer();
+const picture = (background = '#a8c8dd', width = 96, height = 64) => sharp({ create: { width, height, channels: 3, background } }).png().toBuffer();
 const fence = String.fromCharCode(96).repeat(3);
 function block(theme) { return 'Readable reply.\n\n' + fence + 'starport-theme\n' + JSON.stringify(theme) + '\n' + fence; }
 
@@ -160,12 +160,12 @@ test('local API persists revisions, isolates unsigned ZIP, and serves registered
     return response.json();
   };
   for (const [endpoint, method] of [['', 'PUT'], ['/export', 'POST']]) {
-    const fixed = await req(endpoint, method, { padding: 'x'.repeat(8192) });
+    const fixed = await req(endpoint, method, { padding: 'x'.repeat(engine.limits.configBytes - Buffer.byteLength('{"padding":""}') + 1) });
     assert.equal(fixed.status, 413, await fixed.text());
     const chunks = new ReadableStream({
       start(controller) {
-        controller.enqueue(Buffer.alloc(4096, 32));
-        controller.enqueue(Buffer.alloc(4096, 32));
+        controller.enqueue(Buffer.alloc(engine.limits.configBytes / 2, 32));
+        controller.enqueue(Buffer.alloc(engine.limits.configBytes / 2, 32));
         controller.enqueue(Buffer.from(' '));
         controller.close();
       }
@@ -202,6 +202,13 @@ test('local API persists revisions, isolates unsigned ZIP, and serves registered
     assert.equal(res.headers.get('content-range'), 'bytes */' + mp4.length);
   }
   assert.equal((await req('/media/' + '1'.repeat(64) + '.mp4')).status, 404);
+  const wide = await read('/media?type=image', 'POST', await picture('#a8c8dd', 1200, 600));
+  const small = await req('/previews/' + wide.id);
+  assert.equal(small.status, 200);
+  const { width, height } = await sharp(Buffer.from(await small.arrayBuffer())).metadata();
+  assert.deepEqual([width, height], [480, 240], 'cards get a small copy');
+  assert.equal((await req('/previews/' + '1'.repeat(64) + '.webp')).status, 404);
+  assert.equal((await req('/previews/' + video.id)).status, 404);
 
   const theme = { ...engine.sample(), wallpaper: { kind: 'video', asset: video.id, poster: media.id, ...geo } };
   const saved = await read('', 'PUT', { action: 'save', theme, activate: true, revision: 0 });
@@ -487,7 +494,7 @@ test('local import enforces the engine range and public notes policy', async () 
 test('0.4 edition excludes newly introduced official plugins even when their engine permits 0.4.0', () => {
   const official = id => ({ id, type: 'plugin', source: 'official', engine: '>=0.4.0 <1.0.0' });
   const prior = { items: [official('voice-input'), official('latex')] };
-  assert.deepEqual(legacyEntries([official('voice-input'), official('computer-use')], prior).map(item => item.id), ['computer-use', 'latex']);
+  assert.deepEqual(legacyEntries([official('voice-input'), official('edge-bridge')], prior).map(item => item.id), ['edge-bridge', 'latex']);
 });
 
 test('identical uploads remain available across local removal, Workshop install and removal, and reopening storage', async t => {
@@ -572,42 +579,33 @@ for (const provider of ['ollama', 'deepseek']) test(provider + ' rebuilt prompt 
   assert.deepEqual(answer.details.themeProposal?.theme, engine.sample());
 });
 
-test('the runner independently ignores an explicit computer grant on a theme turn', async t => {
+test('the runner keeps the theme request and its reference image through later edits', async t => {
   let hub;
   const dir = await temporary(t, () => hub?.close());
   const registry = {
     resolve: () => ({ command: process.execPath, prefixArgs: [] }), probe: async () => ({ loggedIn: true }),
     models: async () => ({ models: [{ id: 'fixture-model' }] }), record() {}
   };
-  let captures = 0;
   const launches = [];
   hub = createHub({ dataDir: dir, port: 0, registry, muteAlerts: true, implementations: {
-    codex: async ({ turnMcp, emit, prompt, images }) => {
+    codex: async ({ emit, prompt, images }) => {
       launches.push({ prompt, images });
-      assert.equal(turnMcp, undefined);
       emit({ type: 'replace', text: block(engine.sample()) });
     }
   } });
-  hub.runner.turnMcp.add('computer-fixture', () => { throw Error('Unexpected computer tool launch'); }, ctx => {
-    captures++;
-    return ctx.computerAuthorizationVersion === 5 ? { version: 5 } : null;
-  });
   const chat = hub.store.newChat({ provider: 'codex', workspace: dir, options: { codex: { model: 'fixture-model' } } });
   await (await hub.runner.start(chat.id, '/theme A coastal studio', [], {
-    localDirect: true, computerAuthorizationVersion: 5, themeCommand: true
+    themeCommand: true
   })).done;
-  assert.equal(captures, 0);
   const answer = hub.store.messages(chat.id).at(-1);
   assert.equal(answer.status, 'complete', answer.details.error);
   assert.equal(answer.content, 'Readable reply.');
-  assert.equal(answer.details.computerOperation, undefined);
   assert.deepEqual(answer.details.themeProposal.theme, engine.sample());
-  const metadata = { localDirect: true, computerAuthorizationVersion: 5, themeCommand: true };
+  const metadata = { themeCommand: true };
   await assert.rejects(hub.runner.start(chat.id, '/theme', [], metadata), /补充主题描述或参考图/);
   const image = await hub.attachments.upload({ name: 'theme.png', data: (await picture()).toString('base64') });
   const original = await hub.runner.start(chat.id, '/theme', [image.id], metadata);
   await original.done;
-  assert.equal(captures, 0);
   assert.deepEqual(hub.store.messages(chat.id).at(-1).details.themeProposal.theme, engine.sample());
   const replacement = await hub.attachments.upload({ name: 'replacement.png', data: (await picture('#ef5a42')).toString('base64') });
   const edits = [

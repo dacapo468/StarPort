@@ -100,7 +100,7 @@ test('Edge steps from inherited collaboration limits and clears overrides', {
   await wait('!document.querySelector(".first-theme-dialog[open]")');
   const chat = store.newChat({ title: '规则步进测试', workspace: sandbox, project_bound: true, world_visible: false });
   const template = workflows.collaborationStore.requireTemplate('builtin_all_hands');
-  workflows.collaborationStore.update(template.id, { policy: { ...template.policy, selfCallDepth: { builder: 2 } } });
+  workflows.collaborationStore.update(template.id, { policy: { ...template.policy, maxCalls: 12, selfCallDepth: { builder: 2 } } });
   const mount = workflows.saveCollabMount(chat.id, { collabId: 'builtin_all_hands' });
   const overrides = () => workflows.collaborationStore.mount(chat.id, mount.id).overrides;
   await evaluate('openChat(' + q(chat.id) + ')');

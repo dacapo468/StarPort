@@ -75,7 +75,9 @@ globalThis.StarportSetup = (() => {
       (!!p.custom && p.status === 'installed' && !!p.version);
   }
   const needsSetup = p => !!p && !p.retired && ['missing','error','offline','empty','login','failed'].includes(phase(p));
+  // For automatic picks, which prefer a tool whose last request did not fail.
   const canSelect = p => ['connected', 'pending'].includes(phase(p));
+  // A failed request says nothing about the setup, so the user can still choose this tool.
   const canRun = p => canSelect(p) || phase(p) === 'failed';
   function status(p, key = phase(p)) {
     switch (key) {
@@ -218,9 +220,9 @@ globalThis.StarportSetup = (() => {
     const channels = alternatives(owner);
     const alternate = channels.find(([, entry]) => match(owner, entry))?.[0];
     const key = phase(p);
-    const state = gear ? 'ready' : canSelect(p) || (!keepConfigured && alternate) ? 'select-model' :
+    const state = gear ? 'ready' : canRun(p) || (!keepConfigured && alternate) ? 'select-model' :
       key === 'missing' ? 'connect' : key === 'login' ? 'login' : 'recheck';
-    return { state, phase: key, gear, id, direct: canSelect(p), alternate,
+    return { state, phase: key, gear, id, direct: canRun(p), alternate,
       probes: channels.map(([tool, entry]) => [tool, entry.key, entry.state, match(owner, entry)]) };
   }
   function channelTag(owner, id) {

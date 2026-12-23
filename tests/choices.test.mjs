@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readdir, stat, rm } from 'node:fs/promises';
 import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { browseFolders, createFolder, directoryPath, userFolders } from '../src/folders.mjs';
+import { browseFolders, createFolder, directoryPath, sortByName, userFolders } from '../src/folders.mjs';
 import { FileActions } from '../src/files.mjs';
 import { ModelCatalog, antigravityModels, codexModels, parseAntigravityModels } from '../src/models.mjs';
 import { createHub } from '../src/server.mjs';
@@ -247,4 +247,18 @@ test('folder creation and opening are authenticated and only reach Explorer for 
   assert.deepEqual(opened,[['open-folder',created.path]]);
   for(const path of [join(dir,'missing'),'relative',join(dir,'data','hub.sqlite')])assert.equal((await post('/api/folders/open',{path})).status,400);
   assert.equal(opened.length,1);
+});
+
+test('folder names sort English first, then Chinese by pinyin, whatever the system language',async t=>{
+  const sorted=names=>sortByName([...names].reverse().map(name=>({name}))).map(item=>item.name);
+  const expected=['_tmp','2月','10月','Apple','apple2','file2','file10','file中','zebra','格式工厂','火绒','夸克下载',
+    '论文2','论文10','论文a','论文终稿','奇游加速器','微信开发者工具','游戏开发','植物大战僵尸'];
+  assert.deepEqual(sorted(expected),expected);
+  const root=await mkdtemp(join(tmpdir(),'starport-name-order-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  for(const name of ['火绒','Zoo','格式工厂','夸克下载'])await mkdir(join(root,name));
+  for(const name of ['游戏.txt','植物.txt','b.txt','微信.txt'])await writeFile(join(root,name),'');
+  const result=await browseFolders(root,root,async()=>[]);
+  assert.deepEqual(result.folders.map(item=>item.name),['Zoo','格式工厂','火绒','夸克下载']);
+  assert.deepEqual(result.files.map(item=>item.name),['b.txt','微信.txt','游戏.txt','植物.txt']);
 });

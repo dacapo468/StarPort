@@ -12,9 +12,13 @@ function guard(condition,why='输入或窗口信息不完整。'){
   if(!condition)throw Object.assign(Error('local task stopped'),{publicMessage:why});
 }
 export function toolkit(list){
+  const base=words.map(k=>'computer_'+k);
   const db=new Map(list?.map(x=>[x.name,x.inputSchema]));
-  guard(list?.length===words.length&&words.every(k=>db.get('computer_'+k)?.type==='object'),'当前服务的工具列表与本机客户端不匹配。');
-  return db;
+  const extras=['computer_browser','computer_copy','computer_paste'];
+  guard(list?.length===db.size&&base.every(k=>db.get(k)?.type==='object')&&
+    [...db.keys()].every(k=>base.includes(k)||extras.includes(k)),'当前服务的工具列表与本机客户端不匹配。');
+  // This example can dispatch only its original six actions.
+  return new Map(base.map(k=>[k,db.get(k)]));
 }
 const directions='steps 为正数向上、负数向下。水平滚动必须传 axis=x，正数向右、负数向左。';
 const addr='仅选当前布局中可见单元格。地址只用大写列名与行号。';
@@ -128,7 +132,9 @@ export function makeView(obs,step,schemas,task){
   guard(plain(obs)&&!obs.temporaryRestore&&Array.isArray(obs.controls)&&
     Number.isInteger(step)&&step>0&&step<=10000&&validTask(task));
   const grid=obs.officeView?.kind==='excel',only=obs.controlsOnly===true;
-  const hasRef=grid||!only;
+  // The browser snapshot also binds window actions. It does not imply that
+  // pixel coordinates are available to a controls-only client.
+  const hasRef=grid||!only||plain(obs.browser);
   guard(hasRef?idOk(obs.snapshot):!own(obs,'snapshot'));
   guard(!only||(!obs.image&&!obs.layout&&!obs.via&&!obs.officeView?.points&&!obs.officeView?.bounds&&
     !obs.controls.some(c=>c?.point)));

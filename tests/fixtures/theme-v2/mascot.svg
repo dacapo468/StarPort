@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 45">
+  <title>礁石海豹</title>
+  <path d="M7 42C12 28 24 23 43 21 47 4 74 7 75 24 78 32 69 37 62 40L69 44H7Z" fill="#99c3cc"/>
+  <ellipse cx="60" cy="30" rx="12" ry="7" fill="#c9edf0"/>
+  <path d="M53 23l4 1M64 23l4-1M58 29l3 2 2-2" stroke="#254456" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M11 42L2 35Q11 34 18 40" fill="#99c3cc"/>
+</svg>

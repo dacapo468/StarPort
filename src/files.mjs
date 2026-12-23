@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, extname, join, win32, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { mentionedPaths, toolStrings } from './file-mentions.mjs';
 
 const actions=new Set(['open','run','reveal','open-with']);
 const executables=new Set(['.exe','.bat','.cmd']);
@@ -95,6 +96,52 @@ export class FileActions{
     this.launch=launch;this.platform=platform;
     this.searchLimits={maxEntries:50000,maxCandidates:50,timeoutMs:5000,...searchLimits};
   }
+  // Folders behind the paths a reply or tool call wrote down, in the order they were written.
+  async mentionedFolders(texts,workspace,limit){
+    const paths=this.platform==='win32'?win32:posix,folders=new Map(),seen=new Set(),deadline=Date.now()+3000;
+    let count=0;
+    for(const text of texts)for(const readings of mentionedPaths(text,{platform:this.platform,limit})){
+      if(++count>=limit||Date.now()>deadline)return {folders:[...folders.values()],incomplete:true};
+      for(const reading of readings){
+        let path,info;
+        try{
+          path=localFilePath(reading,workspace,this.platform);
+          if(seen.has(path))break;
+          info=await stat(path);
+        }catch{continue;}
+        seen.add(path);
+        const named=info.isDirectory(),folder=named?path:paths.dirname(path);
+        const key=this.platform==='win32'?folder.toLowerCase():folder,known=folders.get(key);
+        const absolute=paths.isAbsolute(reading.replace(/^file:\/+/i,'/'));
+        if(known){known.named||=named;known.absolute||=absolute;}
+        else folders.set(key,{path:folder,named,absolute});
+        break;
+      }
+    }
+    return {folders:[...folders.values()],incomplete:false};
+  }
+  async findInFolders(wanted,folders){
+    const paths=this.platform==='win32'?win32:posix,fold=text=>this.platform==='win32'?text.toLowerCase():text;
+    const first=fold(wanted.split(paths.sep)[0]),tried=new Set(),found=new Map();
+    for(const folder of folders){
+      const bases=[folder.path];
+      // "app\Start.cmd" next to a mention of "D:\out\app\docs" belongs to D:\out.
+      for(let path=folder.path;paths.dirname(path)!==path;path=paths.dirname(path))if(fold(paths.basename(path))===first)bases.push(paths.dirname(path));
+      for(const base of bases){
+        const path=paths.join(base,wanted);
+        if(tried.has(fold(path)))continue;
+        tried.add(fold(path));
+        try{
+          const canonical=await realpath(path),info=await stat(canonical);
+          if(!info.isFile()&&!info.isDirectory())continue;
+          localFilePath(canonical,base,this.platform);
+          found.set(fold(canonical),{path:canonical,name:paths.basename(canonical)||canonical,...info.isDirectory()?{directory:true}:{}});
+        }catch{continue;}
+        if(found.size>=this.searchLimits.maxCandidates)return [...found.values()];
+      }
+    }
+    return [...found.values()];
+  }
   async findInWorkspace(reference,workspace,missingPath){
     const paths=this.platform==='win32'?win32:posix,value=referenceValue(reference,this.platform);
     const inside=(root,path)=>{const relative=paths.relative(root,path);return relative!=='..'&&!relative.startsWith('..'+paths.sep)&&!paths.isAbsolute(relative);};
@@ -137,7 +184,32 @@ export class FileActions{
     candidates.sort((a,b)=>a.relativePath.localeCompare(b.relativePath));
     return {candidates,incomplete};
   }
-  async resolve(reference,workspace){
+  // origin is the reply that holds the link: {content,workspace,tools()}. Its own words come
+  // first, then what the companion touched, and only then a search by name.
+  async locate(reference,workspace,missingPath,origin){
+    const paths=this.platform==='win32'?win32:posix,value=referenceValue(reference,this.platform);
+    const wanted=paths.relative(paths.resolve(workspace),missingPath);
+    const relative=!!wanted&&!paths.isAbsolute(value)&&wanted!=='..'&&!wanted.startsWith('..'+paths.sep)&&!paths.isAbsolute(wanted);
+    // Explicit absolute paths and parent-directory references retain their meaning.
+    if(!relative)throw Object.assign(new Error('文件不存在，可能已移动或删除；相对路径按当前对话的工作目录查找。'),{status:404});
+    const base=origin?.workspace||workspace,choose=(source,candidates,searchIncomplete)=>({ambiguous:true,source,reference,candidates,searchIncomplete});
+    const reply=await this.mentionedFolders(origin?.content?[origin.content]:[],base,300);
+    // A companion's desk may work in its own copy of the project.
+    const written=await this.findInFolders(wanted,base===workspace?reply.folders:[{path:base},...reply.folders]);
+    if(written.length===1&&!reply.incomplete)return {...written[0],foundInReply:true};
+    if(written.length)return choose('reply',written,reply.incomplete);
+    const activity=await this.mentionedFolders(toolStrings(origin?.tools?.()),base,2000);
+    const touched=await this.findInFolders(wanted,activity.folders);
+    if(touched.length)return choose('activity',touched,activity.incomplete);
+    const found=await this.findInWorkspace(reference,workspace,missingPath);
+    if(found?.candidates.length)return choose('search',found.candidates,found.incomplete);
+    const rank=folder=>(folder.absolute?0:2)+(folder.named?0:1);
+    const mentioned=[...reply.folders].sort((a,b)=>rank(a)-rank(b))[0]?.path;
+    const folder=mentioned||(found?paths.resolve(workspace):null);
+    throw Object.assign(new Error('没找到这个文件'),{status:404,
+      data:{...folder?{folder,folderSource:mentioned?'reply':'workspace'}:{},searchIncomplete:!!found?.incomplete}});
+  }
+  async resolve(reference,workspace,origin){
     const path=localFilePath(reference,workspace,this.platform);
     try{
       const canonical=await realpath(path),info=await stat(canonical);
@@ -149,17 +221,13 @@ export class FileActions{
       return {path:canonical,name:paths.basename(canonical)||canonical,...(directory?{directory:true}:{})};
     }catch(error){
       if(['ENOENT','ENOTDIR'].includes(error.code)){
-        const found=await this.findInWorkspace(reference,workspace,path);
-        if(found?.candidates.length===1&&!found.incomplete)return {...found.candidates[0],foundInSubfolder:true};
-        if(found?.candidates.length)return {ambiguous:true,reference,candidates:found.candidates,searchIncomplete:found.incomplete};
-        if(found?.incomplete)throw Object.assign(new Error('工作目录较大或有无法访问的文件夹，请使用完整路径。'),{status:409});
-        throw Object.assign(new Error(found?'文件不存在，已在当前工作目录及其子文件夹中查找。':'文件不存在，可能已移动或删除；相对路径按当前对话的工作目录查找。'),{status:404});
+        return this.locate(reference,workspace,path,origin);
       }
       throw error;
     }
   }
-  async readImage(reference,workspace,{maxBytes=20*1024*1024}={}){
-    const file=await this.resolve(reference,workspace);
+  async readImage(reference,workspace,{maxBytes=20*1024*1024,origin}={}){
+    const file=await this.resolve(reference,workspace,origin);
     if(file.ambiguous)return file;
     const fail=(status,message)=>Object.assign(new Error(message),{status});
     if(file.directory)throw fail(400,'请选择一个图片文件');
@@ -185,12 +253,12 @@ export class FileActions{
     const etag='"'+createHash('sha256').update(bytes).digest('base64url')+'"';
     return {...file,bytes,mime,etag};
   }
-  async perform(action,reference,workspace){
+  async perform(action,reference,workspace,origin){
     const texDefault=action==='open-tex-default';
     if(!actions.has(action)&&!texDefault)throw new Error('文件操作无效');
     const extension=action==='run'?extname(localFilePath(reference,workspace,this.platform)).toLowerCase():null;
     if(action==='run'&&!executables.has(extension))throw new Error('请选择 .exe、.bat 或 .cmd 文件运行');
-    const file=await this.resolve(reference,workspace);
+    const file=await this.resolve(reference,workspace,origin);
     if(file.ambiguous)return file;
     if(file.directory&&action!=='open'&&action!=='reveal')throw new Error('请选择一个文件');
     const resolvedExtension=extname(file.path).toLowerCase();

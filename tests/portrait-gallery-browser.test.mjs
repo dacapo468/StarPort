@@ -160,6 +160,147 @@ test('portrait viewer and character settings share previews and explicit saves',
   await loaded(sidebar,'chatgpt-winter.png');
   assert.equal((await actual()).explicit,null);
 
+  // The viewer uploads a picture and applies it at once. The file name has characters the
+  // server refuses and an extension that does not match the content.
+  const add = '.companion-gallery-upload';
+  const pick = (source, name) => evaluate('(async()=>{ const input='+el(viewer+' input[type=file]')+'; const transfer=new DataTransfer();' +
+    'const body='+source+'; transfer.items.add(new File([body],'+q(name)+')); input.files=transfer.files;' +
+    'input.dispatchEvent(new Event("change",{bubbles:true})); })()');
+  await click(button);
+  await loaded(preview,'chatgpt-winter.png');
+  assert.equal(await text(add),'上传立绘图片…');
+  await pick('new Blob(["not an image"])','broken.png');
+  await wait(el('.companion-gallery-actions [role=status]')+'.textContent.includes("不是有效的")');
+  assert.equal((await actual()).explicit,null);
+  await pick('await fetch("/world/companion-avatars/deepseek.png").then(r=>r.blob())','星港の立绘＋1.jfif');
+  await loaded(sidebar,'companion=default_chatgpt');
+  await loaded(preview,'companion=default_chatgpt');
+  assert.equal(await text('.companion-gallery-actions [role=status]'),'');
+  assert.equal(await text('.companion-gallery-caption'),'星港立绘1');
+  assert.equal(await text(primary),'当前立绘');
+  assert.equal(await evaluate(el(add)+'.disabled'),false);
+  assert.equal((await actual()).items.length,6);
+  await shot('viewer-uploaded');
+
+  // Only uploads have a delete button, and declining the question keeps the picture.
+  const remove = ' .sp-removable-x';
+  const answer = value => evaluate('window.confirm = text => { window.lastQuestion = text; return '+value+'; }; true');
+  const custom = async () => (await actual()).items.filter(item => item.id.startsWith('custom:')).length;
+  const count = selector => evaluate('document.querySelectorAll('+q(selector)+').length');
+  const hover = async selector => {
+    const { x, y } = await evaluate('(()=>{const r='+el(selector)+'.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()');
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
+    await wait('getComputedStyle('+el(selector)+').opacity === "1"');
+  };
+  assert.equal(await count(viewer+remove), 2);
+  await answer(false);
+  await click(viewer+' .sp-removable:last-child'+remove);
+  assert.match(await evaluate('window.lastQuestion'), /星港立绘1/);
+  assert.equal(await custom(), 2);
+  await answer(true);
+  await hover(viewer+' .sp-removable:last-child'+remove);
+  await shot('viewer-delete');
+  await realClick(viewer+' .sp-removable:last-child'+remove);
+  await loaded(sidebar,'chatgpt-winter.png');
+  await loaded(preview,'chatgpt-winter.png');
+  assert.equal(await count(viewer+remove), 1);
+  assert.equal(await text(primary),'当前立绘');
+  assert.equal(await custom(), 1);
+  // Deleting another picture leaves the one being looked at.
+  await click(viewer+' '+strip+':nth-child(3)');
+  await loaded(preview,'chatgpt-apprentice-girl.png');
+  await click(viewer+remove);
+  await wait('!'+el(viewer+remove));
+  await loaded(preview,'chatgpt-apprentice-girl.png');
+  assert.equal(await custom(), 0);
+  await escape();
+
+  // Companion settings: an unsaved upload goes without a question, a saved one asks first.
+  await openAppearance();
+  assert.equal(await count(settings+remove), 0);
+  await uploadDraft();
+  await evaluate('window.lastQuestion = null');
+  await click(settings+' .companion-settings-portrait-choices'+remove);
+  await loaded(sample,'chatgpt-winter.png');
+  assert.equal(await evaluate('window.lastQuestion'), null);
+  await uploadDraft();
+  await click(settings+' button[type=submit]');
+  await wait('!'+el(settings));
+  await loaded(sidebar,'companion=default_chatgpt');
+  await openAppearance();
+  await click(settings+' .companion-settings-portrait-choices'+remove);
+  await loaded(sample,'chatgpt-winter.png');
+  await loaded(sidebar,'chatgpt-winter.png');
+  assert.equal(await custom(), 0);
+
+  // Avatars: upload, save, then delete the one in use.
+  const face = settings+' .companion-avatar-preview-host img';
+  const uploadAvatar = async () => {
+    await evaluate('(async()=>{ const input='+el('.companion-avatar-controls input[type=file]')+'; const transfer=new DataTransfer();' +
+      'const image=await fetch("/world/companion-avatars/claude.png").then(r=>r.blob());' +
+      'transfer.items.add(new File([image],"face.png",{type:"image/png"})); input.files=transfer.files;' +
+      'input.dispatchEvent(new Event("change",{bubbles:true})); })()');
+    await loaded(face,'name=face_');
+  };
+  await evaluate(el(settings+' .companion-avatar-library')+'.open = true');
+  assert.equal(await count(settings+remove), 0);
+  await uploadAvatar();
+  assert.equal(await count(settings+' .companion-avatar-options'+remove), 1);
+  await hover(settings+' .companion-avatar-options'+remove);
+  await shot('settings-avatar-delete');
+  await click(settings+' button[type=submit]');
+  await wait('!'+el(settings));
+  const savedFace = () => hub.workflows.companion('default_chatgpt').avatarImage;
+  assert.match(savedFace(), /^face_/);
+  await openAppearance();
+  await evaluate(el(settings+' .companion-avatar-library')+'.open = true');
+  await click(settings+' .companion-avatar-options'+remove);
+  await loaded(face,'name=chatgpt.png');
+  assert.equal(savedFace(), 'chatgpt.png');
+  assert.equal(await count(settings+remove), 0);
+  await escape();
+  await wait('!'+el(settings));
+
+  // The user's own avatar.
+  const picker = '#user-avatar-picker-dialog[open]';
+  const pickOwn = '(async()=>{ const input='+el('#profile-avatar-file')+'; const transfer=new DataTransfer();' +
+    'const image=await fetch("/world/companion-avatars/kimi.png").then(r=>r.blob());' +
+    'transfer.items.add(new File([image],"me.png",{type:"image/png"})); input.files=transfer.files;' +
+    'input.dispatchEvent(new Event("change",{bubbles:true})); })()';
+  const openPicker = async () => { await click('#profile-choose-avatar'); await wait('!!'+el(picker)); };
+  await evaluate('StarportUserProfile.open()');
+  await wait('!'+el('#profile-choose-avatar')+'.disabled');
+  await openPicker();
+  assert.equal(await count(picker+remove), 0);
+  await evaluate(pickOwn);
+  await loaded('#profile-preview','blob:');
+  await evaluate('window.lastQuestion = null');
+  await openPicker();
+  await click(picker+remove);
+  await wait(el('#profile-preview')+'.src.includes("navigator-male")');
+  assert.equal(await evaluate('window.lastQuestion'), null);
+  await evaluate(pickOwn);
+  await loaded('#profile-preview','blob:');
+  await click('#profile-save');
+  await wait('!'+el('#user-profile-dialog')+'.open');
+  await evaluate('StarportUserProfile.open()');
+  await wait('!'+el('#profile-choose-avatar')+'.disabled');
+  await loaded('#profile-preview','blob:');
+  await evaluate(el('#profile-input')+'.value = "Nova"');
+  await openPicker();
+  await hover(picker+remove);
+  await shot('user-avatar-delete');
+  await click(picker+remove);
+  await wait('!'+el(picker+remove));
+  await wait(el('#user-profile-avatar')+'.src.includes("navigator-male")');
+  assert.equal((await evaluate('api("/user-profile")')).avatarUrl, '');
+  await escape();
+  await wait('!'+el(picker));
+  assert.equal(await evaluate(el('#profile-input')+'.value'), 'Nova');
+  await click('#profile-save');
+  await wait(el('#user-profile-name')+'.textContent === "Nova"');
+  await wait('!'+el('#user-profile-dialog')+'.open');
+
   await evaluate('StarportAgentsRoom.selectCompanion(StarportWorkflows.companion("default_glm"))');
   await loaded(sidebar,'glm-winter.png');
   await click(button);

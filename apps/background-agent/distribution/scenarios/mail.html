@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang=zh-CN><meta charset=utf-8><title>工作样例</title><style>
+body{background:#f4f6f8;color:#183043;font:17px "Segoe UI","Microsoft YaHei UI";margin:65px auto;width:940px}
+main{background:white;border:1px solid #d9e1e8;padding:40px;border-radius:14px}h1{font-size:30px;margin:10px 0 26px}
+p{line-height:1.6}input{font:inherit;border:0;outline-color:#198a6b}label{display:block;color:#72818e;border-bottom:1px solid #eee;padding:15px 0}input{width:80%}
+button{font:inherit;background:#006c55;color:white;border:0;border-radius:8px;padding:8px 24px;cursor:pointer}output{margin-left:20px;color:#297c51}
+.ql-editor{font:18px "Segoe UI","Microsoft YaHei UI";min-height:200px}.ql-toolbar{margin-top:18px}
+.ql-container{margin-bottom:14px}.tabulator,.tabulator input{font-size:18px}.tabulator-cell{padding:12px!important}.tabulator-row{height:52px}.tabulator{margin:12px 0}section{margin:24px 0}
+</style><link rel=stylesheet href=quill.css><main><div>收件箱　/　草稿箱</div><h1>起草邮件</h1>
+<label>收件人　<input aria-label="收件人" value="team@example.invalid" readonly></label>
+<label>主　题　<input aria-label="邮件主题" id="topic"></label>
+<div id="editor"><p>各位好，</p><p><strong>上周</strong>进展如下。</p><p>待补充</p></div>
+<button id=store>保存草稿</button><output id=saved></output></main>
+<script src=quill.js></script><script>
+const app=new Quill('#editor',{theme:'snow'});app.root.setAttribute("aria-label","邮件正文");
+let draft;store.onclick=()=>{draft={subject:topic.value,body:app.getText(),content:app.getContents().ops,recipient:document.querySelector('[readonly]').value};saved.textContent='已存草稿 · 仅本页'};
+</script>

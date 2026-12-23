@@ -16,7 +16,9 @@ const players = ['navigator-female.png', 'navigator-male.png'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 test('built-in avatar libraries contain exactly 12 square RGBA PNGs with transparent corners', async () => {
-  assert.deepEqual((await readdir(companionPath)).sort(), ['LICENSE.txt', ...companions]);
+  // `default/` holds the small copies that a checkout shows without a download.
+  const entries = await readdir(companionPath, { withFileTypes: true });
+  assert.deepEqual(entries.filter(entry => entry.isFile()).map(entry => entry.name).sort(), ['LICENSE.txt', ...companions]);
   const playerPath = new URL('../public/world/player-avatars/', import.meta.url);
   assert.deepEqual((await readdir(playerPath)).filter(name => name.endsWith('.png')).sort(), players);
   for (const [directory, names] of [[companionPath, companions], [playerPath, players]]) {

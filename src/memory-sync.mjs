@@ -355,6 +355,8 @@ export class MemorySync {
       this.store.memory.atomic(()=>this.batch(()=>{
         const changed=(this.dirty||this.states().some(row=>row.conflict))&&this.reconcile(),before=this.enqueued;
         this.captureNew();if(changed||this.enqueued!==before)this.reconcile();
+        // A computer on an earlier version can still send project proposals held for review.
+        if(this.store.memory.settleProjectCandidates())this.captureTracked();
       }));await this.flush(root);
       this.waiting=this.unreadable+this.incomplete+this.invalidLocal.size;
       this.lastRun=new Date().toISOString();this.error='';

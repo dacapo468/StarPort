@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { cleanup, migrate } from '../scripts/workshop-migrate.mjs';
 import { sha256 } from '../src/workshop/archive.mjs';
-import { canonical, verifyItem, verifyManifest } from '../src/workshop/format.mjs';
+import { canonical, retiredIds, verifyItem, verifyManifest } from '../src/workshop/format.mjs';
 import semver from 'semver';
 import { createHub } from '../src/server.mjs';
 
@@ -107,20 +107,13 @@ for (const legacyRoot of JSON.parse(process.env.STARPORT_WORKSHOP_LEGACY_DIRS ||
         fetcher: url => { requests.push(url); throw Error('Offline'); } } });
     try {
       await hub.listen();
-      assert.deepEqual(Object.fromEntries(hub.workshop.errors), {});
+      const retired = version >= '0.3.4' ? { 'computer-use': retiredIds.get('computer-use') } : {};
+      assert.deepEqual(Object.fromEntries(hub.workshop.errors), retired);
       assert.equal(hub.workshop.installed().length, migrated);
       const catalog = hub.workshop.catalog().items;
       const expected = ['edge-bridge'];
       const settings = hub.plugins.listCatalog().plugins;
-      if (version >= '0.3.4') {
-        const old = plan.versions[version].map(key => plan.plans[key].item).find(i => i.id === 'computer-use');
-        const current = catalog.find(i => i.id === old.id);
-        if (semver.gt(current.version, old.version)) expected.push(old.id);
-        const retired = settings.find(row => row.id === old.id);
-        assert.equal(retired.enabled, false);
-        assert.equal(retired.active, false);
-        assert.match(retired.error, /MaaFramework/);
-      }
+      assert.equal(settings.some(row => row.id === 'computer-use'), false);
       assert.deepEqual(catalog.filter(item => item.updateAvailable).map(i => i.id).sort(), expected.sort());
       for (const id of ['citation-check', 'latex', 'focus-timer', 'music']) assert.ok(settings.find(row => row.id === id)?.active);
       assert.equal(settings.find(row => row.id === 'edge-bridge').enabled, false);

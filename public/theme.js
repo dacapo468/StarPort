@@ -15,20 +15,40 @@ globalThis.StarportTheme = (() => {
   function cache() {
     try {
       const raw = get(key);
-      if (raw && raw.length < 6144) {
+      if (raw && raw.length <= engine.limits.configBytes && new TextEncoder().encode(raw).length <= engine.limits.configBytes) {
         const parsed = JSON.parse(raw);
+        if (parsed.theme?.schemaVersion === 1 && raw.length >= 6144) return null;
         if (/^(local|workshop)-[a-z0-9-]+$/.test(parsed.activeId) && engine?.validate(parsed.theme)) return parsed;
       }
     } catch {}
     return null;
   }
   const official = value => Object.hasOwn(themes, value) ? value : 'sea';
+  const regions = {
+    leftRail: '> #sidebar', rightRail: '> #features', topbar: '.topbar',
+    homeCard: ':is(.welcome-companion-card, .welcome .provider-card)',
+    userMessage: '#messages > .message.user .message-body',
+    assistantMessage: '#messages > .message:not(.user)', composer: '.composer-region #composer',
+    codeBlock: '#messages > .message:not(.user) .message-body pre:not(:is(.native-approval, .native-question, [role=alert]) *)',
+    userCodeBlock: '#messages > .message.user .message-body pre',
+    welcomeTitle: '#welcome > h1', welcomeLinks: '#welcome :is(#welcome-profile-hint-btn, #welcome-setup-intro, .welcome-connection-links button, a:not(.welcome-companion-card a))',
+    timestamp: '#messages > .message-time-divider', composerFooter: '#composer-toolbar'
+  };
+  const declarations = vars => Object.entries(vars).map(([name, value]) => name + ':' + value).join(';');
   function apply() {
     const config = draft || committed?.theme;
     const id = draft ? 'preview' : committed?.activeId;
     const resolved = config && engine?.resolve(config);
     theme = resolved ? resolved.polarity : official(committed?.activeId || get('starport-theme'));
     root.dataset.theme = theme;
+    if (resolved?.surfaceDetails) root.dataset.themeAdaptiveContrast = '';
+    else delete root.dataset.themeAdaptiveContrast;
+    if (resolved?.advanced) root.dataset.themeExtended = '';
+    else delete root.dataset.themeExtended;
+    for (const [key, flag] of [['rail', 'themeSurfaceRail'], ['card', 'themeSurfaceCard'], ['composer', 'themeSurfaceComposer']]) {
+      if (resolved?.vars['--theme-surface-' + key]) root.dataset[flag] = '';
+      else delete root.dataset[flag];
+    }
     if (resolved) {
       root.dataset.customTheme = id;
       root.dataset.themeRevision = String(revision);
@@ -37,8 +57,15 @@ globalThis.StarportTheme = (() => {
         style.id = 'starport-custom-theme';
         document.head.append(style);
       }
-      style.textContent = 'html[data-theme][data-custom-theme]{' +
-        Object.entries(resolved.vars).map(([name, value]) => name + ':' + value).join(';') + '}';
+      const selector = 'html[data-theme][data-custom-theme]';
+      const regional = Object.entries(resolved.surfaceDetails || {}).flatMap(([view, details]) =>
+        Object.entries(details).map(([key, detail]) => selector + ' .app-shell' +
+          (view === 'chat' ? ':has(#welcome[hidden]) ' : ':not(:has(#welcome[hidden])) ') +
+          regions[key] + '{' + declarations(detail.vars) + (resolved.advanced ?
+            (detail.vars['--theme-region-radius'] ? ';border-radius:var(--theme-region-radius)' : '') +
+            (detail.vars['--theme-region-border'] ? ';border-color:var(--theme-region-border)' : '') +
+            (detail.vars['--theme-region-decoration'] ? ';box-shadow:var(--theme-region-decoration)' : '') : '') + '}'));
+      style.textContent = selector + '{' + declarations(resolved.vars) + '}' + regional.join('');
     } else {
       delete root.dataset.customTheme;
       delete root.dataset.themeRevision;
@@ -48,7 +75,7 @@ globalThis.StarportTheme = (() => {
     if (meta) meta.setAttribute('content', resolved?.color || themes[theme]);
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', theme === 'light' ? 'light' : 'dark');
     const setting = document.querySelector('#chat-wallpaper-setting');
-    if (setting) setting.hidden = config ? config.wallpaper.kind === 'none' : theme === 'light';
+    if (setting) setting.hidden = config ? !engine.hasChatBackground(config) : theme === 'light';
     for (const button of document.querySelectorAll('[data-theme-choice]')) {
       button.setAttribute('aria-pressed', String(!resolved && button.dataset.themeChoice === theme));
     }

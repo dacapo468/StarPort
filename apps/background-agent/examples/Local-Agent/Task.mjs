@@ -27,7 +27,7 @@ async function main(){
       note('仅支持 --controls-only 与 --help。');process.exitCode=1;return;
     }
     const controlsOnly=flags.includes('--controls-only');
-    note('本机指令   /   Windows 后台操作   /   Ollama '+model);
+    note('本机指令   /   QuietUse   /   Ollama '+model);
     note('只连接本机模型。任务和控件信息将交给本机 Ollama，不发送截图。');
     note(controlsOnly?'仅控件模式。服务不取截图，不传坐标。':'如需禁止服务取图，请使用 Controls.cmd 或 --controls-only。');
     note('请使用无敏感信息的窗口。默认逐次确认，在授权面板点紧急停止可随时终止。');

@@ -2,7 +2,7 @@
 globalThis.StarportHistoryMemory = (() => {
   const path = '/workbench/memory-scan';
   const button = (label, className = 'secondary-button') => el('button', { type: 'button', class: className, text: t(label) });
-  const hint = () => el('p', { class: 'muted scan-hint', text: t('将所选对话中尚未处理的用户原话发给提炼模型，可能消耗额度。结果仅进入候选记忆，审核后才生效。') });
+  const hint = () => el('p', { class: 'muted scan-hint', text: t('将所选对话中尚未处理的用户原话发给提炼模型，可能消耗额度。项目记忆直接保存，长期记忆由你确认后生效。') });
   const active = job => ['running', 'stopping'].includes(job?.status);
 
   function modelFields(parent, { note = true } = {}) {
@@ -76,13 +76,13 @@ globalThis.StarportHistoryMemory = (() => {
     const progress = el('div', { class: 'scan-progress', hidden: true });
     const report = el('span', { role: 'status' });
     const stop = button('停止提炼');
-    const review = el('select', { hidden: true, 'aria-label': t('审核候选记忆') });
+    const review = el('select', { hidden: true, 'aria-label': t('查看提炼出的记忆') });
     review.onchange = () => {
       if (!review.value) return;
       const scope = review.value;
       popup?.close();
       dialog.close();
-      const action = scope === '*' ? StarportMemory.open('candidate') : StarportMemory.project(scope, 'candidate');
+      const action = scope === '*' ? StarportMemory.open('candidate') : StarportMemory.project(scope);
       action.catch(e => toast(notice(e.message)));
     };
     progress.append(report, stop, review);
@@ -116,7 +116,7 @@ globalThis.StarportHistoryMemory = (() => {
       stop.hidden = !active(next);
       review.hidden = active(next) || !next?.scopes?.length;
       if (!review.hidden) {
-        review.replaceChildren(el('option', { value: '', text: t('审核候选记忆'), disabled: true }));
+        review.replaceChildren(el('option', { value: '', text: t('查看提炼出的记忆'), disabled: true }));
         for (const id of next.scopes) {
           const name = id ? state.projects.find(p => p.id === id)?.name : t('长期记忆');
           if (name) review.append(el('option', { value: id || '*', text: name }));
@@ -128,7 +128,7 @@ globalThis.StarportHistoryMemory = (() => {
       if (progress.hidden) return;
       const labels = { running: '提炼中', stopping: '正在停止…', stopped: '已停止', completed: '提炼完成', failed: '提炼未全部完成' };
       report.textContent = t(labels[next.status]) + ' · ' +
-        t('已处理 {processed}/{total}，无新内容 {skipped}，新增候选 {created}，失败 {failed}', next) +
+        t('已处理 {processed}/{total}，无新内容 {skipped}，新增 {created}，失败 {failed}', next) +
         (next.error ? ' ' + t(next.error) : '');
       if (active(job)) timer = setTimeout(poll, 1000);
     }
@@ -175,7 +175,7 @@ globalThis.StarportHistoryMemory = (() => {
       ids = [];
       const close = button('关闭');
       const title = el('h2', { id: 'scan-title', text: t('从已导入对话提炼记忆') });
-      const lead = el('p', { class: 'muted scan-lead', text: t('只把你说过的话交给提炼模型，结果先进入候选记忆，审核后才生效。已提炼过的内容会自动跳过，可能消耗额度。') });
+      const lead = el('p', { class: 'muted scan-lead', text: t('只把你说过的话交给提炼模型。项目记忆直接保存，长期记忆由你确认后生效。已提炼过的内容会自动跳过，可能消耗额度。') });
       const scope = el('div', { class: 'scan-scope', text: t('正在读取…') });
       const settings = el('div', { class: 'scan-settings' });
       const count = el('span', { class: 'muted' });

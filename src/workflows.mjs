@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 // The pieces live in ./workflows/: records (validation), planning (@-mentions and verdicts),
 // cards (run-card text), prompts, desk (unattended runs), ledger, exam (seat folders and
 // checks), schema, migrate, routes.
+import { themeGrant } from './themes/turn.mjs';
 import { withTx } from './intimacy.mjs';
 import { stableCompanionIdentity } from '../public/world/catalog.js';
 import { defaultPersonalityFor } from '../public/world/engine/bond-pack.js';
@@ -36,6 +37,7 @@ import { clearLegacyCompanionRoles, migrateBrowserData, renameDefaultHunyuan } f
 import { handleWorkflowRoutes } from './workflows/routes.mjs';
 import { CollaborationStore } from './workflows/collab-store.mjs';
 import { collaborationCallRestriction, collaborationCallees, prepareCollaboration, recordAbandonedCall, runCollaboration } from './workflows/collab-run.mjs';
+import { starportGuide } from './starport-guide.mjs';
 import { CALL_MODES, gearAllowed, readCallPolicy, requestsCollaboration, validateCallAllowlist } from './workflows/call-policy.mjs';
 import { collaborationPrompt, hidesConversation, isBlindReviewer } from './workflows/collab.mjs';
 import { cleanupOrphanSwarmWorktrees } from './workflows/swarm-worktree.mjs';
@@ -95,6 +97,7 @@ export class Workflows {
     if(recoverOnInit)this.recover();
     runner.resolveRunRef=(chatId,ref)=>this.runReference(chatId,ref);
     runner.proposeExam=(chatId,args)=>this.proposeExam(chatId,args);
+    runner.starportGuide=(chatId,args)=>starportGuide(this,chatId,args);
     runner.companionCalls={grant:(chat,options)=>this.callGrant(chat,options),session:grant=>this.callSession(grant)};
     // The queue waits for workflow and collaboration runs too, and sends collaboration drafts back to their seat.
     runner.workflows=this;
@@ -1636,7 +1639,7 @@ export class Workflows {
   // Who calls from this chat, and whom it may call. A desk calls as its companion, for the
   // conversation it works for; exam seats and Starport's own desks (planners, summaries) never
   // call. A companion may call itself, but cannot call back into another ancestor.
-  callGrant(chat,{disableCompanionCalls=false,companionId=this.runner.replyCompanion?.(chat,{})?.id??null,options,requestText='',userMessageId=null}={}){
+  callGrant(chat,{disableCompanionCalls=false,companionId=this.runner.replyCompanion?.(chat,{})?.id??null,options,requestText='',themeBrief=null,userMessageId=null}={}){
     if(!chat||disableCompanionCalls)return null;
     const desk=chat?.options?.desk;
     if(desk?.collabRunId){
@@ -1663,7 +1666,7 @@ export class Workflows {
     const parent=desk?this.store.chat(desk.parentChatId):chat;
     const owner=this.runs.get(desk?.runId);
     const parentCall=desk?.call&&owner?.desks.has(chat.id)?owner:null;
-    if(desk?.call&&(!parentCall||parentCall.stopped))return null;
+    if(desk?.call&&(!parentCall||parentCall.stopped||parentCall.themeCall))return null;
     const chain=parentCall?.callChain||[];
     const {companionCallMode:mode,companionCallAllowlist:allowlist}=this.settings();
     if(!parent||chain.length>=CALL_DEPTH||mode==='architecture')return null;
@@ -1672,17 +1675,18 @@ export class Workflows {
     const caller=companions.find(person=>person.id===callerId);
     const callees=this.callableCompanions(callerId,{chain,companions,allowlist});
     if(!callees.length)return null;
-    const explicit=parentCall?parentCall.callExplicit:!!requestText&&requestsCollaboration(requestText,[
+    const explicit=themeBrief!==null?false:parentCall?parentCall.callExplicit:!!requestText&&requestsCollaboration(requestText,[
       ...callees.filter(person=>person.id!==callerId).flatMap(person=>[person.name,...person.gears.map(gear=>gear.name)]),
       ...this.collaborationStore.list().flatMap(template=>[template.name,template.nameEn])
     ]);
-    if(!this.callModePermits(explicit,mode))return null;
-    return {chat:parent,callerId,callerName:caller?.name||'当前对话的伙伴',
+    if(themeBrief===null&&!this.callModePermits(explicit,mode))return null;
+    const grant={chat:parent,callerId,callerName:caller?.name||'当前对话的伙伴',
       chain:[...chain,callerId],parentCallId:parentCall?.id||null,
       explicit,userMessageId,mode,canRunCollaboration:!parentCall,
       workId:desk?.workId||owner?.workId||this.runner.active.get(chat.id)?.workId,
       callerRuntime:{provider:chat.provider,access:caller?.access,options:options??validateOptions(chat.provider,chat.options?.[chat.provider])},
       callees:callees.map(({id,name,avatar,role,gears})=>({id,name,avatar,role,gears:gears.map(({id,name})=>({id,name}))}))};
+    return themeGrant(grant,themeBrief,companions);
   }
   callModePermits(explicit,mode=this.settings().companionCallMode){
     return mode==='auto'||mode==='explicit'&&explicit===true;
@@ -1839,7 +1843,7 @@ export class Workflows {
     const row={order:1,companionId:callee.id,companionName:callee.name,task,verify:false,key:callee.id,...(spec?{spec}:{})};
     const run=this.createRun(chat,{kind:'call',workId:grant.workId,title:`${grant.callerName} 调用 ${callee.name}`,trigger:'call',caller:{id:grant.callerId,name:grant.callerName},
       parentCallId:grant.parentCallId??null,plan:{source:'direct',rows:[row]}});
-    run.callChain=grant.chain;run.callExplicit=grant.explicit;
+    run.callChain=grant.chain;run.callExplicit=grant.explicit;run.themeCall=grant.themeCall===true;
     const step=this.addStep(run,row);this.saveCard(run);
     this.launch(run,async()=>{
       await this.runStep(run,chat,step,{mode:'call',callerName:grant.callerName,chain:grant.chain,

@@ -187,7 +187,7 @@ test('local HTTP origin, token, read-only one-off execution and real draft separ
   assert.match(calls[0].prompt, /Visible text/);
   assert.doesNotMatch(calls[0].prompt, /Hidden-file|Unrelated text/);
   assert.equal(calls[0].options.sandbox, 'read-only');
-  assert.ok(!calls[0].contextTools && !calls[0].turnMcp && !calls[0].session && calls[0].ephemeral);
+  assert.ok(!calls[0].contextTools && !calls[0].session && calls[0].ephemeral);
   assert.ok(!existsSync(calls[0].cwd));
   assert.equal(hub.store.messages(chat.id).length, 1);
   assert.equal(hub.store.db.prepare('SELECT COUNT(*) AS n FROM chats').get().n, 2);

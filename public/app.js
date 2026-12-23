@@ -225,7 +225,8 @@ async function api(path, method = 'GET', data, retried = false, options = {}) {
     if (rejected && (sentToken !== token || (await refreshLocalToken().catch(() => false)))) return api(path, method, data, true, options);
     const message = error?.error || `请求失败 (${response.status})`;
     throw Object.assign(new Error(path.startsWith('/workbench/') && globalThis.StarportWorkbenchNotice
-      ? StarportWorkbenchNotice(message) : message), { status: response.status, code: error?.code });
+      ? StarportWorkbenchNotice(message) : message), { status: response.status, code: error?.code,
+        ...(error?.folder ? { folder: error.folder, folderSource: error.folderSource, searchIncomplete: error.searchIncomplete } : {}) });
   }
   return payload;
 }

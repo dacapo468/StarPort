@@ -273,7 +273,7 @@ globalThis.StarportQueue=(()=>{
       const runId=kind==='steer'?run.id:undefined;
       const label=kind?t('引导'):'';
       const disabled=locked||(kind==='steer'&&!run.inputReady);
-      const title=kind==='steer'?t(run.provider==='claude'?'在执行间隙加入当前任务，不停止当前操作':'立即加入当前任务'):'';
+      const title=kind==='steer'?t(run.provider==='codex'?'立即加入当前任务':'在执行间隙加入当前任务，不停止当前操作'):'';
       let node=entry.node,restoreFocus=false;
       if(entry.kind!==kind||entry.runId!==runId){
         // A pressed key or pointer belongs to the original action and run.

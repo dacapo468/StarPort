@@ -14,7 +14,7 @@ const chromium = process.env.STARPORT_TEST_BROWSER || 'C:/Program Files (x86)/Mi
 const publicRoot = new URL('../public/', import.meta.url);
 const types = { js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', woff2: 'font/woff2' };
 
-async function openEditor(t, { route, fullPage = false } = {}) {
+async function openEditor(t, { route, fullPage = false, auto = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'starport-latex-selection-'));
   const index = await readFile(new URL('latex/index.html', publicRoot), 'utf8');
   const main = await readFile(new URL('latex/main.js', publicRoot), 'utf8');
@@ -28,7 +28,7 @@ async function openEditor(t, { route, fullPage = false } = {}) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.end(index.replace('__HUB_TOKEN__', res.getHeader('X-Test-Token') || 'first')
           .replace('__LATEX_PAGE_STATE__', '').replace(/<script defer src="\/plugin-slots\.js[^\n]+\n/, '')
-          .replace('<head>', '<head><script>(' + measureRequests.toString() + ')()</script>'));
+          .replace('<head>', '<head><script>(' + measureRequests.toString() + ')(' + auto + ')</script>'));
       } else if (fullPage && pathname === '/latex/main.js') {
         res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
         res.end(main + '\nwindow.latexTest = { state, get source() { return source; }, get pdf() { return pdf; }, poll, onBuild, setView, toPdf };');
@@ -110,10 +110,10 @@ async function openEditor(t, { route, fullPage = false } = {}) {
     buttons: type === 'mouseReleased' ? 0 : 1,
     clickCount: type === 'mouseMoved' ? 0 : 1
   });
-  return { evaluate, load, mouse, call };
+  return { evaluate, load, mouse, call, origin: 'http://127.0.0.1:' + server.address().port };
 }
 
-function measureRequests() {
+function measureRequests(auto) {
   const NativeWorker = window.Worker, timeout = AbortSignal.timeout.bind(AbortSignal);
   window.testWorkers = 0;
   window.Worker = class extends NativeWorker {
@@ -122,7 +122,7 @@ function measureRequests() {
   };
   AbortSignal.timeout = ms => timeout(window.shortNetwork && ms === 15000 ? 150 : ms);
   localStorage.setItem('starport-latex-visual', '0');
-  localStorage.setItem('starport-latex-auto', '0');
+  if (!auto) localStorage.setItem('starport-latex-auto', '0');
   window.StarportPluginSlots = { onChange(callback) { window.setTestPlugins = enabled => callback({ plugins: enabled ? [{ id: 'latex' }] : [] }); } };
 }
 
@@ -173,7 +173,7 @@ function editorApi() {
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       mock.requests.push({ name, body, disk: disk.text });
-      if (name === 'compile') json(res, mock.compileResult ?? { ...project.build, state: 'running' });
+      if (name === 'compile') json(res, mock.compile?.() ?? mock.compileResult ?? { ...project.build, state: 'running' });
       else {
         const status = await mock.save?.(body) || 200;
         if (status === 200) Object.assign(disk, { text: body.text, size: body.text.length, hash: String(Number(disk.hash) + 1), mtime: disk.mtime + 1 });
@@ -205,6 +205,117 @@ test('TeX autosave waits for committed IME text', { skip: !existsSync(chromium),
   await call('Input.insertText', { text: '你' });
   await until(() => mock.disk.text.includes('你'), 'committed text not saved');
   assert.equal(mock.disk.text.replace('你', ''), original);
+});
+
+test('opening a standalone editor retries one failed build and waits for a running build', {
+  skip: !existsSync(chromium), timeout: 45000
+}, async t => {
+  const mock = editorApi();
+  mock.project.build = { ...idleBuild, tail: 'Previous engine error' };
+  mock.compile = () => mock.project.build = { ...mock.project.build, state: 'running' };
+  const { evaluate, load } = await openEditor(t, { route: mock.route, fullPage: true, auto: true });
+  const builds = () => mock.requests.filter(request => request.name === 'compile').map(request => request.body);
+  const path = '/latex/?chat=tex-01234567-1234-1234-1234-0123456789ab&standalone=1';
+  await load(1, path);
+  await until(() => builds().length, 'opening did not retry the previous failure');
+  assert.deepEqual(builds().map(({ root, force, after }) => ({ root, force, after })), [
+    { root: 'main.tex', force: true, after: 1 }
+  ]);
+  await until(() => evaluate("document.querySelector('#build-state').classList.contains('running')"), 'no running state');
+  assert.equal(await evaluate("document.querySelector('#problems').hidden"), true);
+  mock.project.build = builtPdf('refreshed');
+  await until(() => evaluate("latexTest.pdf.loaded && latexTest.pdf.id === 'refreshed'"), 'the new PDF was not rendered');
+
+  mock.project.build = { ...mock.project.build, state: 'running' };
+  let watches = mock.watchCount;
+  await load(1, path);
+  await until(() => mock.watchCount > watches, 'the reopened editor did not poll');
+  assert.equal(builds().length, 1, 'opening while a build is running must not queue another one');
+
+  mock.project.build = idleBuild;
+  watches = mock.watchCount;
+  await evaluate("localStorage.setItem('starport-latex-auto', '0'); true");
+  await load(1, path);
+  await until(() => mock.watchCount > watches, 'the editor with auto-build off did not poll');
+  assert.equal(builds().length, 1);
+  assert.equal(await evaluate("document.querySelector('#build-state').classList.contains('error')"), true);
+
+  mock.project.build = { id: 0, state: 'idle', pdf: false, needsLua: true };
+  watches = mock.watchCount;
+  await evaluate("localStorage.removeItem('starport-latex-auto'); true");
+  await load(1, path);
+  await until(() => mock.watchCount > watches, 'the editor waiting for Lua authorization did not poll');
+  assert.equal(await evaluate("document.querySelector('#banner').dataset.kind"), 'lua');
+  assert.equal(builds().length, 1);
+});
+
+test('an embedded editor builds at open and main-file change, and SyncTeX keeps the active main', {
+  skip: !existsSync(chromium), timeout: 45000
+}, async t => {
+  const mock = editorApi(), syncs = [], links = [];
+  const second = { ...mock.disk, path: 'second.tex', text: '\\documentclass{article}\nPDF second.tex\n' };
+  second.size = second.text.length;
+  mock.project.files.push(second.path);
+  mock.project.build = { id: 0, state: 'idle', pdf: false };
+  mock.compile = () => mock.project.build = builtPdf(mock.project.root);
+  const json = (res, data) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+  const route = async (req, res, url) => {
+    if (url.pathname === '/embedded') {
+      res.writeHead(200, { 'content-type': 'text/html' }).end(
+        '<!doctype html><iframe src="/latex/?chat=test&embed=1" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>');
+      return true;
+    }
+    if (url.pathname === '/api/latex/file' && url.searchParams.get('path') === second.path) {
+      json(res, second);
+      return true;
+    }
+    if (url.pathname === '/api/latex/link' || url.pathname === '/api/latex/synctex') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      if (url.pathname.endsWith('/link')) {
+        links.push(body.root);
+        Object.assign(mock.project, { root: body.root, build: { ...idleBuild, id: 2, buildId: 2 } });
+        json(res, mock.project);
+      } else {
+        syncs.push(body);
+        json(res, body.to === 'pdf' ? { boxes: [{ page: 1, left: 40, top: 85, width: 120, height: 25 }] } :
+          { source: { path: second.path, line: 2 } });
+      }
+      return true;
+    }
+    return mock.route(req, res, url);
+  };
+  const browser = await openEditor(t, { route, fullPage: true, auto: true });
+  const { evaluate, call } = browser;
+  const inside = expression => evaluate('document.querySelector("iframe")?.contentWindow.eval(' + JSON.stringify(expression) + ')');
+  const builds = () => mock.requests.filter(request => request.name === 'compile').map(request => request.body);
+  const shown = id => inside('window.latexTest?.pdf?.loaded && latexTest.pdf.id === ' + JSON.stringify(id));
+  await call('Page.navigate', { url: browser.origin + '/embedded' });
+  await until(() => shown('main.tex'), 'opening the embedded editor did not build the document');
+  await inside('latexTest.toPdf()');
+  assert.equal(syncs[0]?.pdfId, 'main.tex');
+  await doubleClickPdf({ evaluate: inside, call }, 'PDF main.tex');
+  await until(() => inside("latexTest.state.path === 'second.tex' && latexTest.source.cursor().line === 2"),
+    'reverse SyncTeX did not open the input file');
+  assert.equal(syncs.at(-1).pdfId, 'main.tex');
+  assert.deepEqual(links, []);
+  assert.equal(builds().length, 1);
+
+  await inside('document.querySelector(\'[data-file="main.tex"]\').click(); true');
+  await until(() => inside("latexTest.state.path === 'main.tex'"), 'did not return to the original main');
+  await inside('document.querySelector(\'[data-file="second.tex"]\').click(); true');
+  await until(() => shown('second.tex'), 'switching main files did not refresh the PDF');
+  assert.deepEqual(links, ['second.tex']);
+  assert.deepEqual(builds().map(({ root, after }) => [root, after]), [['main.tex', 0], ['second.tex', 2]]);
+
+  mock.project.build = { id: 0, state: 'idle', pdf: false };
+  const watches = mock.watchCount;
+  await evaluate("localStorage.setItem('starport-latex-auto', '0'); true");
+  await call('Page.navigate', { url: browser.origin + '/embedded' });
+  await until(() => mock.watchCount > watches &&
+    inside("!!window.latexTest?.state.file && !latexTest.state.auto"), 'the embedded editor with auto-build off did not poll');
+  assert.equal(builds().length, 2, 'an idle cold start must respect the auto-build preference in the dock');
 });
 
 test('manual compile drains saves and rebases, blocks conflicts and failed writes, and ignores a late watch', {

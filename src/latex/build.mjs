@@ -211,10 +211,12 @@ export class LatexBuilds {
     if (snapshot && before === await artifactStamp(pdf) && !this.entries.get(this.key(project))?.id) return { snapshot };
     return { reason: 'unavailable' };
   }
-  request(project, { force = false } = {}) {
+  request(project, { force = false, after } = {}) {
     if (this.closed) throw Object.assign(new Error('星港正在关闭'), { status: 503 });
     if (needsLuaConsent(project)) return this.status(project);
     const entry = this.entry(project);
+    // Opening and polling observe the current build. A newer build already covers their request.
+    if (after !== undefined && (entry.running || entry.id !== after)) return this.status(project);
     if (entry.running) {
       entry.again = true; entry.next = project; entry.nextForce ||= force;
       return this.status(project);

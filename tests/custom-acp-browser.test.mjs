@@ -111,7 +111,7 @@ test('Edge manages multiple custom ACP tools across settings, composer and compa
   await checkProviderOrder('Object.values(StarportUI.PROVIDER_LABELS)', { ollamaLast: true });
   assert.equal(await evaluate('document.querySelectorAll("#welcome-providers .provider-card").length'),0);
   await click('#composer-provider');
-  assert.equal(await evaluate('document.querySelectorAll("#room-provider-popover .gear-tool").length'),0);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#room-provider-popover > :not(.gear-person)")].map(node => node.className)'),['gear-add']);
   await click('#composer-provider');
   await openSettings();
   await checkProviderOrder('[...document.querySelectorAll("#connection-list h3")].map(el => el.textContent)');

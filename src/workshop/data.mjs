@@ -120,6 +120,20 @@ function playerEntry(raw) {
 const pngChunks = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs']);
 const webpChunks = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH']);
 
+// libvips attaches a progress percentage to a pipeline timeout.
+export function imageOperationError(error) {
+  if (error?.name === 'TimeoutError' || error?.code === 'THEME_TIMEOUT') return 'timeout';
+  if (error?.code === 'ENOSPC' || error?.status === 507) return 'disk';
+  if (/(?:^|\n)timeout: \d+% complete\b/.test(error?.message || '')) {
+    error.code = 'THEME_TIMEOUT';
+    return 'timeout';
+  }
+  if (/(?:ENOSPC|no space left on device)/i.test(error?.message || '')) {
+    error.code = 'ENOSPC';
+    return 'disk';
+  }
+  return null;
+}
 export async function verifyImage(name, bytes) {
   validateBondAsset(bytes, name);
   const png = name.endsWith('.png');
@@ -145,7 +159,8 @@ export async function verifyImage(name, bytes) {
     if (pages !== 1 || format !== (png ? 'png' : 'webp') || width < 1 || height < 1 || width > 4096 || height > 4096) throw invalid();
     await image.timeout({ seconds: 5 }).removeAlpha().greyscale().raw().toBuffer();
     return { width, height };
-  } catch {
+  } catch (error) {
+    if (imageOperationError(error)) throw error;
     throw fail('工坊图片像素数据或尺寸无效');
   }
 }
@@ -157,10 +172,10 @@ function manifestIdentity(manifest) {
   };
 }
 
-export async function validateWorkshopData(manifest, files) {
+export async function validateWorkshopData(manifest, files, themeOptions) {
   if (manifest.type === 'theme') {
     const { validateThemePack } = await import('../themes/pack.mjs');
-    return validateThemePack(manifest, files);
+    return validateThemePack(manifest, files, themeOptions);
   }
   fields(manifest, ['schema', 'id', 'type', 'version', 'engine', 'entry', 'files', 'capabilities', 'dependencies', 'target']);
   if (manifest.schema !== 1 || !types.includes(manifest.type) ||

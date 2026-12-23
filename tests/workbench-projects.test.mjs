@@ -312,7 +312,7 @@ test('workbench HTTP creation, persistence, scoped proposals, restoration and wo
     assert.equal(m.status,'confirmed');
     assert.equal(hub.store.memory.search({query:'精确',projectId:projects[1].id}).total,0);
     await api('workbench/projects/'+chat.project_id,'PATCH',{manual_review:true});
-    assert.equal(hub.store.memory.propose(clear,{...proposal,content:'需要核对'},[msg]).status,'candidate');
+    assert.equal(hub.store.memory.propose(clear,{...proposal,title:'另一目标',content:'无需核对'},[msg]).status,'confirmed');
     const restored=await api('workbench/chats/'+chat.id+'/folders','PUT',{follow_project:true});
     assert.equal(restored.workspace,workspace);assert.equal(restored.follow_project,1);
     assert.equal(existsSync(join(workspace,'.starport','project.json')),false);
@@ -446,6 +446,35 @@ test('moving across projects invalidates native sessions including persistent de
     s.workbench.moveChat(parent.id,b.id);
     assert.equal(s.chat(parent.id).project_id,b.id);
     for(const {id} of [parent,desk])assert.equal(s.session(id,'codex'),undefined);
+  }finally{s.close();}
+});
+
+test('a conversation moved to another project starts at the top there',()=>{
+  const s=new Store(':memory:');
+  try{
+    const [from,to,empty]=['原项目','目标项目','空项目'].map(name=>s.workbench.create({name}));
+    const add=(project,title)=>s.newChat({project_id:project?.id??null,project_bound:1,world_visible:0,title});
+    const titles=project=>s.db.prepare('SELECT title FROM chats WHERE project_id IS ? ORDER BY sort_order IS NOT NULL,sort_order,updated DESC').all(project?.id??null).map(c=>c.title);
+    const [a,b,c]=['a','b','c'].map(title=>add(from,title));
+    const [x,y]=['x','y'].map(title=>add(to,title));
+    const loose=add(null,'loose');
+    // Dragging saves places in the first project; the second has none yet.
+    s.moveChat(a.id,b.id,true);s.moveChat(c.id,null,true);
+    assert.deepEqual(titles(from),['a','b','c']);
+    s.workbench.moveChat(c.id,to.id);
+    assert.equal(titles(to)[0],'c','above conversations without a saved place');
+    s.moveChat(x.id,null,true);s.moveChat(y.id,x.id,true);
+    assert.deepEqual(titles(to),['c','y','x']);
+    s.workbench.moveChat(b.id,to.id);
+    assert.deepEqual(titles(to),['b','c','y','x'],'above conversations with saved places');
+    s.workbench.moveChat(x.id,to.id);
+    assert.deepEqual(titles(to),['b','c','y','x'],'choosing the same project keeps the place');
+    s.workbench.moveChat(x.id,null);
+    assert.deepEqual(titles(null),['x','loose']);
+    s.workbench.moveChat(loose.id,from.id);
+    assert.deepEqual(titles(from),['loose','a']);
+    s.workbench.moveChat(y.id,empty.id);
+    assert.deepEqual(titles(empty),['y']);
   }finally{s.close();}
 });
 

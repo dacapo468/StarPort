@@ -30,21 +30,16 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   const launches = [];
   const streamBody = [];
   const allowFinal = Promise.withResolvers();
-  let captureCount = 0;
   const hub = createHub({
     port: 0, mobilePort: 0, dataDir: join(sandbox, 'data'), registry, firstLanguage: true,
     mobileOptions: { scan: () => ({ lan: [{ name: 'Fixture LAN', ip: '192.168.77.42' }] }), probe: async () => ({}) },
-    implementations: { codex: async ({ emit, prompt, images, turnMcp }) => {
-      launches.push({ prompt, images, turnMcp });
+    implementations: { codex: async ({ emit, prompt, images }) => {
+      launches.push({ prompt, images });
       emit({ type: 'delta', text: mockReply.slice(0, 66) });
       emit({ type: 'delta', text: mockReply.slice(66) });
       if (launches.length === 1) await allowFinal.promise;
       emit({ type: 'final-answer', text: mockReply });
     } }
-  });
-  hub.runner.turnMcp.add('theme-computer-grant', () => { throw Error('Theme must never open a computer grant'); }, ctx => {
-    captureCount++;
-    return ctx.computerAuthorizationVersion === 7 ? { version: 7 } : null;
   });
   let browser;
   const stream = new AbortController();
@@ -91,6 +86,10 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   };
   const openSettings = page => page.evaluate('StarportSettings.open("general")');
   const custom = 'document.documentElement.dataset.customTheme';
+  const pickCreate = async (page, value) => {
+    await page.click('.my-theme-create');
+    await page.click('.theme-menu [data-value="' + value + '"]');
+  };
   browser = await startEdge(join(sandbox, 'profile'));
   hub.store.setSetting('workbench.firstLanguage', false);
   hub.store.setSetting('workbench.firstTheme', true);
@@ -102,18 +101,21 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   await browser.wait('!document.querySelector(".first-theme-dialog[open]")');
 
   await openSettings(browser);
-  await browser.wait('document.querySelectorAll(".my-theme-sample").length === 3');
-  assert.equal(await browser.evaluate('document.querySelector("#my-themes .my-theme-heading button").classList.contains("secondary-button")'), true);
+  await browser.wait('!!document.querySelector(".my-theme-create")');
+  await browser.click('.my-theme-create');
+  assert.deepEqual(await browser.evaluate('[...document.querySelectorAll(".theme-menu button")].map(b => b.textContent)'),
+    ['聊天创作', '星夜极光', '雨夜霓虹港', '水墨素笺', '导入主题包']);
   await shot(browser, '01-settings-my-themes');
-  await browser.evaluate('document.querySelector("#prompt").value = "Preserve this draft";Array.from(document.querySelectorAll("#my-themes button")).find(b => b.textContent === "聊天创作").click()');
+  await browser.evaluate('document.querySelector("#prompt").value = "Preserve this draft"');
+  await browser.click('.theme-menu [data-value="chat"]');
   assert.deepEqual(await browser.evaluate('(() => { const input = document.querySelector("#prompt"); return [input.value, input.selectionStart, document.activeElement === input]; })()'),
     ['/theme Preserve this draft', 7, true]);
   await openSettings(browser);
-  await browser.evaluate('Array.from(document.querySelectorAll("#my-themes button")).find(b => b.textContent === "聊天创作").click()');
+  await pickCreate(browser, 'chat');
   assert.equal(await browser.evaluate('document.querySelector("#prompt").value'), '/theme Preserve this draft');
   await browser.evaluate('(() => { const input = document.querySelector("#prompt"); input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true })); })()');
   await openSettings(browser);
-  await browser.click('.my-theme-sample:first-child');
+  await pickCreate(browser, 'sample-0');
   await browser.wait(custom + ' === "preview" && !!document.querySelector("#theme-wallpaper-layer canvas")');
   await shot(browser, '02-studio-dark-aurora');
   assert.equal(await browser.evaluate('(() => { const accent = document.querySelector("#theme-studio .theme-colors label:nth-child(4) input"); accent.value = "#336699"; accent.dispatchEvent(new Event("input")); return document.querySelector("#theme-studio header .theme-swatches i:last-child").style.getPropertyValue("--theme-swatch"); })()'), '#336699');
@@ -131,6 +133,14 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   assert.equal((await http('themes', 'PUT', { revision: firstSaved.revision - 1, action: 'activate', id: 'light' })).status, 409);
   await browser.evaluate('document.querySelector("#theme-studio header button").click()');
   await browser.wait(custom + ' === ' + q(firstSaved.activeId));
+  const pressed = 'JSON.stringify([...document.querySelectorAll("#settings-dialog .theme-card[aria-pressed=true]")].map(b => b.dataset.themeChoice || b.dataset.customThemeId))';
+  await openSettings(browser);
+  await browser.wait(pressed + ' === ' + q(q([firstSaved.activeId])));
+  await browser.click('#settings-dialog [data-theme-choice="sea"]');
+  await browser.wait(pressed + ' === ' + q(q(['sea'])), 'a built-in theme takes the mark from a saved one');
+  await browser.click('[data-custom-theme-id="' + firstSaved.activeId + '"]');
+  await browser.wait(pressed + ' === ' + q(q([firstSaved.activeId])), 'one click applies a saved theme');
+  await browser.evaluate('document.querySelector("#settings-dialog").close()');
   assert.ok(await browser.evaluate('localStorage.getItem("starport-custom-theme").length < 6144'));
 
   const chat = hub.store.newChat({ title: '雨夜里的配色', workspace: sandbox, provider: 'codex', options: { codex: { model: 'fixture-model' } } });
@@ -141,7 +151,7 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   await browser.wait('!!document.querySelector(".message-body pre")');
   await browser.evaluate('StarportTheme.setChatWallpaper(true)');
   await openSettings(browser);
-  await browser.click('.my-theme-sample:nth-child(2)');
+  await pickCreate(browser, 'sample-1');
   await browser.wait(custom + ' === "preview"');
   await shot(browser, '03-studio-rain-neon-chat');
   await browser.evaluate('StarportTheme.setChatWallpaper(false)');
@@ -199,10 +209,8 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
     .map(frame => JSON.parse(frame.slice('event: message\ndata: '.length)))
     .filter(row => row.chatId === chat.id)
     .flatMap(({ message, patch }) => [message?.content, message?.details?.finalAnswer, patch?.content?.text, patch?.details?.finalAnswer]);
-  await until(() => streamedReplies().includes(prose), 'Readable prose streamed with a visible computer grant');
+  await until(() => streamedReplies().includes(prose), 'Readable prose streamed');
   assert.doesNotMatch(streamedReplies().join('\n'), /starport-theme|schemaVersion/);
-  assert.equal(captureCount, 0);
-  assert.equal(launches[0].turnMcp, undefined);
   assert.equal(hub.store.messages(chat.id).at(-1).details.themeProposal, undefined);
   allowFinal.resolve();
   const answer = await until(() => hub.store.messages(chat.id).find(row => row.details.themeProposal), 'Validated theme proposal');
@@ -212,9 +220,10 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   assert.equal(answer.details.themeProposal.theme.description, engine.sample(1).description);
   assert.equal(launches[0].images.length, 0);
   assert.match(launches[0].prompt, /Reference 1 local palette/);
-  await browser.wait('!!document.querySelector("[data-theme-proposal]")');
+  await browser.wait('$("[data-preview-toggle]")?.getAttribute("aria-pressed") === "true"');
+  assert.equal(await browser.evaluate('$(".theme-proposal-stage")'), null);
+  assert.equal(await browser.evaluate('getComputedStyle($(".theme-proposal-quickbar button:last-child")).display'), 'none');
   await browser.evaluate('StarportTheme.setChatWallpaper(false)');
-  await browser.click('[data-preview-toggle]');
   await browser.wait(custom + ' === "preview"');
   await browser.evaluate('newChat()');
   await browser.wait('!state.chat && ' + custom + ' === ' + q(lightSaved.activeId));
@@ -251,7 +260,12 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   assert.equal(await browser.evaluate('$(' + q(cardChoice) + ').checked'), false);
   await browser.click('.theme-proposal .primary-button');
   await browser.wait('document.documentElement.dataset.chatWallpaper === "off" && localStorage.getItem("starport-chat-wallpaper") === "off"');
-  await browser.evaluate('applyLanguage("zh"); StarportTheme.setChatWallpaper(true)');
+  await browser.wait('$(".theme-proposal .theme-status").dataset.saved === "true"');
+  await browser.evaluate('window.fetch = (url, options) => url === "/api/themes" && options?.method === "PUT" ? Promise.resolve(Response.json({error:"fixture save failure"}, {status:500})) : window.themeFetch(url, options); true');
+  await browser.click('.theme-proposal .primary-button');
+  await browser.wait('$(".theme-proposal .theme-status").textContent === "fixture save failure"');
+  assert.equal(await browser.evaluate('$(".theme-proposal .theme-status").hasAttribute("data-saved")'), false);
+  await browser.evaluate('window.fetch = window.themeFetch; applyLanguage("zh"); StarportTheme.setChatWallpaper(true)');
   assert.doesNotMatch(await browser.evaluate('document.querySelector("#messages").innerText'), /starport-theme|schemaVersion/);
   assert.equal(await browser.evaluate('document.querySelectorAll("[data-theme-proposal]").length'), 1);
 
@@ -275,7 +289,7 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
 
   await browser.viewport(430, 900, true);
   await openSettings(browser);
-  await browser.click('.my-theme-sample:first-child');
+  await pickCreate(browser, 'sample-0');
   await browser.wait(custom + ' === "preview"');
   assert.equal(await browser.evaluate('document.documentElement.scrollWidth'), 430);
   assert.equal(await browser.evaluate('document.querySelector("#theme-studio").getBoundingClientRect().width <= 430'), true);
@@ -306,7 +320,7 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   await browser.evaluate('applyLanguage("en")');
   await openSettings(browser);
   assert.doesNotMatch(await browser.evaluate('document.querySelector("#my-themes").innerText.replace(/水墨素笺|星夜极光|雨夜霓虹港|暮色港湾/g, "")'), /[\u3400-\u9fff]/u);
-  await browser.click('.my-theme-sample:first-child');
+  await pickCreate(browser, 'sample-0');
   assert.equal(await browser.evaluate('document.querySelector("#theme-studio header h2").textContent'), 'Theme studio');
   assert.doesNotMatch(await browser.evaluate('document.querySelector("#theme-studio").innerText'), /[\u3400-\u9fff]/u);
   const chooseLocal = (name, mime, bytes, label) => browser.evaluate(
@@ -322,7 +336,8 @@ test('two windows, settings samples, real slash turn, mobile downgrade, and narr
   await browser.wait('document.querySelector("#theme-wallpaper-layer video")?.poster.endsWith(' + q(uploaded.id) + ')');
   await browser.click('#theme-studio header button');
   await openSettings(browser);
-  await chooseLocal('bad.zip', 'application/zip', Buffer.from('invalid archive'), 'Import');
+  await browser.click('.my-theme-create');
+  await chooseLocal('bad.zip', 'application/zip', Buffer.from('invalid archive'), 'Import theme pack');
   await browser.wait('document.querySelector("#my-themes .theme-status").textContent === "Invalid Workshop ZIP format."');
   await browser.evaluate('StarportSettings.close?.(); if (document.querySelector("#settings-dialog").open) document.querySelector("#settings-dialog").close(); applyLanguage("zh")');
 

@@ -691,10 +691,7 @@
 
 #memory-dialog .dialog-heading { padding-bottom: 12px; }
 #memory-dialog .memory-intro { margin-top: 2px; }
-.project-memory-controls { padding: 0 30px 12px; overflow-y: auto; max-height: 42dvh; flex: none; }
-.project-review-label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
-.project-review-label input { accent-color: var(--green); }
-.project-memory-controls .memory-explainer { margin: 4px 0 12px; }
+.project-memory-controls { padding: 12px 30px; overflow-y: auto; max-height: 42dvh; flex: none; }
 .project-memory-controls summary { cursor: pointer; }
 #project-rules summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #project-rules-preview { padding-inline-start: 10px; color: var(--muted); font-size: 12px; }

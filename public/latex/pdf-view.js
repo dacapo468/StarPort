@@ -210,6 +210,33 @@ function tokenBox({ page, row, from, to }, metrics) {
   return Number.isFinite(left) && right > left ? { page, left, top, width: right - left, height: bottom - top } : null;
 }
 
+// pdf.js sizes a page's canvas in whole CSS pixels, by a simple fraction near the display ratio. At
+// a ratio such as 1.45 the browser then has to stretch the drawn page, which blurs it. Just before
+// pdf.js draws, give the canvas the exact number of screen pixels it will cover.
+function drawOnScreenPixels({ prototype }) {
+  const context = prototype._getRenderingContext;
+  prototype._getRenderingContext = function (canvas, transform, ...rest) {
+    const { viewport } = this, ratio = globalThis.devicePixelRatio || 1;
+    const width = viewport.width * ratio, height = viewport.height * ratio;
+    // The canvas over the visible part of a page that is too large to draw whole.
+    const detail = canvas !== this.canvas;
+    // That page itself is drawn small, to be stretched under the sharp part.
+    if (!detail && canvas.width < width * 0.75) return context.call(this, canvas, transform, ...rest);
+    const ceil = value => Math.ceil(value - 0.01);
+    const left = detail ? Math.floor(-transform[4]) : 0, top = detail ? Math.floor(-transform[5]) : 0;
+    canvas.width = Math.max(1, ceil(detail ? Math.min(width, canvas.width - transform[4]) : width) - left);
+    canvas.height = Math.max(1, ceil(detail ? Math.min(height, canvas.height - transform[5]) : height) - top);
+    // In units of the page scale, so an old canvas still follows the page while a new one is drawn.
+    // The fraction of a pixel keeps the browser's rounding from losing a whole one.
+    const { pageWidth, pageHeight } = viewport.rawDims;
+    const unit = ratio * viewport.width / (viewport.rotation % 180 ? pageHeight : pageWidth);
+    for (const [side, pixels] of Object.entries({ left, top, width: canvas.width, height: canvas.height })) {
+      canvas.style[side] = `calc(var(--total-scale-factor) * ${((pixels + 0.005) / unit).toFixed(7)}px)`;
+    }
+    return context.call(this, canvas, [ratio, 0, 0, ratio, -left, -top], ...rest);
+  };
+}
+
 function libraries() {
   imports ??= (async () => {
     const lib = await import('/vendor/pdfjs/pdf.min.mjs');
@@ -217,6 +244,7 @@ function libraries() {
     // The viewer components read the core library from this global.
     globalThis.pdfjsLib = lib;
     const components = await import('/vendor/pdfjs/pdf_viewer.min.mjs');
+    drawOnScreenPixels(components.PDFPageView);
     return { lib, components };
   })().catch(error => { imports = null; throw error; });
   return imports;
@@ -235,7 +263,7 @@ export async function pdfToImage(data, scale = 2.5) {
   } finally { await loading.destroy().catch(() => {}); }
 }
 
-export async function createPdf({ container, viewerEl, zoomLabel, onPoint, onHistory = () => {} }) {
+export async function createPdf({ container, viewerEl, onZoom = () => {}, onPoint, onHistory = () => {} }) {
   const { lib, components } = await libraries();
   const eventBus = new components.EventBus();
   const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: components.LinkTarget.BLANK, externalLinkRel: 'noopener noreferrer nofollow' });
@@ -256,21 +284,26 @@ export async function createPdf({ container, viewerEl, zoomLabel, onPoint, onHis
   }
 
   eventBus.on('scalechanging', event => {
-    zoomLabel.textContent = Math.round(event.scale * 100) + '%';
+    onZoom(event.scale);
     scrollbar.sync();
   });
   // A hidden pane (the other view, or a frame being taken down) has no size to fit.
   // A document opened while the pane was hidden is fitted once it shows.
-  let resizeFrame = null;
-  new ResizeObserver(() => {
+  let resizeFrame = null, ratio = devicePixelRatio;
+  const resized = () => {
     if (resizeFrame !== null) return;
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = null;
       if (!doc || !container.offsetParent) return;
+      // Zooming the window or moving it to another screen: the same pages cover other pixels.
+      if (ratio !== devicePixelRatio) { ratio = devicePixelRatio; viewer.refresh(); }
       if (pendingView) { restoreView(pendingView); pendingView = null; }
       else if (mode === 'page-width') viewer.currentScaleValue = 'page-width';
     });
-  }).observe(container);
+  };
+  // A new display ratio changes the pane's size in CSS pixels, in screen pixels, or both.
+  new ResizeObserver(resized).observe(container);
+  new ResizeObserver(resized).observe(container, { box: 'device-pixel-content-box' });
   function zoomWheel(event) {
     if (!event.ctrlKey || !doc) return;
     event.preventDefault();
@@ -330,10 +363,12 @@ export async function createPdf({ container, viewerEl, zoomLabel, onPoint, onHis
     if (event.altKey && event.key === 'ArrowLeft' && !event.ctrlKey && !event.shiftKey && !event.metaKey && visited.length) { event.preventDefault(); back(); }
   });
 
-  function zoom(factor) {
+  function zoomTo(scale) {
+    if (!doc) return;
     mode = 'custom';
-    viewer.currentScale = Math.min(5, Math.max(0.25, viewer.currentScale * factor));
+    viewer.currentScale = Math.min(5, Math.max(0.25, scale));
   }
+  const zoom = factor => zoomTo(viewer.currentScale * factor);
   let flash = null, flashTimer;
   function clearSyncBoxes() {
     pendingBoxes = null;
@@ -506,6 +541,7 @@ export async function createPdf({ container, viewerEl, zoomLabel, onPoint, onHis
       scrollbar.sync();
       dispose(old);
     },
+    zoomTo,
     zoomIn: () => zoom(1.15),
     zoomOut: () => zoom(1 / 1.15),
     fit() { mode = 'page-width'; if (doc) viewer.currentScaleValue = 'page-width'; },

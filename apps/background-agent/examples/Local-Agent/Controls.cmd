@@ -1,8 +1,8 @@
 @echo off
 setlocal DisableDelayedExpansion
-set "BGNODE=%~dp0..\BackgroundAgent\runtime\node.exe"
+set "BGNODE=%~dp0..\QuietUse\runtime\node.exe"
 if not exist "%BGNODE%" (
-  echo Extract BackgroundAgent and Local-Agent next to one another first.
+  echo Extract QuietUse and Local-Agent next to one another first.
   pause
   exit /b 1
 )

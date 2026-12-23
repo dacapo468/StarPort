@@ -1,0 +1,14 @@
+node_modules/
+runtime/
+dist/
+build/
+.cache/
+.env
+.env.*
+*.log
+**/__pycache__/
+*.pyc
+.DS_Store
+*.zip
+/DEPENDENCY-LICENSES.json
+/licenses/

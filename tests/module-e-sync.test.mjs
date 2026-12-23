@@ -130,9 +130,17 @@ test('a real concurrent project-policy conflict requires review; synced manual e
   assert.equal(a.workbench.get(p.id).manual_review,false);assert.equal(x.blockedProjectReview(p.id),true);
   const user=a.message(chat.id,'user','codex','这个项目今后使用统一的坐标系。');
   const saved=[],row=a.memory.propose(chat,{kind:'knowledge',title:'坐标系',scope:'project',content:user.content,evidence:user.content},[user],id=>saved.push(id));
-  assert.equal(row.status,'candidate');assert.deepEqual(saved,[]);
+  assert.equal(row.status,'confirmed');assert.deepEqual(saved,[row.id]);
   const conflict=x.status().conflicts.find(row=>row.key==='project:'+p.id);
   const keep=conflict.versions.find(op=>!op.value.manual_review);
   await x.resolve(conflict.key,{version:keep.id,heads:conflict.versions.map(op=>op.id)});
   assert.equal(x.blockedProjectReview(p.id),false);
+  // A project proposal still held for review by an earlier version on the other computer.
+  const held=b.memory.create({kind:'knowledge',title:'旧版候选',content:'旧版电脑提出的项目记忆',project_id:p.id},{origin:'assistant'});
+  const global=b.memory.create({kind:'preference',title:'全局候选',content:'仍需确认的偏好'},{origin:'assistant'});
+  b.memory.settleProjectCandidates=()=>0;
+  await y.sync();await x.sync();
+  assert.equal(a.memory.get(held.id).status,'confirmed');assert.equal(a.memory.get(global.id).status,'candidate');
+  await y.sync();
+  assert.equal(b.memory.get(held.id).status,'confirmed');assert.deepEqual(x.status().conflicts,[]);assert.deepEqual(y.status().conflicts,[]);
 });

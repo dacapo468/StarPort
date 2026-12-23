@@ -1,5 +1,3 @@
-import {computerNames} from '../redacted-mcp.mjs';
-import {computerAuthorizationError,computerModelMatches} from '../computer-use/capabilities.mjs';
 import { retryWindow, retryTimeoutMessage } from './retry-window.mjs';
 import { JsonRpc } from '../process.mjs';
 import { codexPermissions } from '../codex-permissions.mjs';
@@ -19,12 +17,11 @@ export async function connectCodex(runtime, cwd, handlers={}) {
 
 // `ephemeral` asks for a thread Codex keeps out of its saved history (and so out of the Codex
 // app), for one-off desks nobody resumes. A server without the option just saves it as usual.
-export async function runCodex({runtime,options,session,threadName,ephemeral=false,prompt,contextTools,turnMcp,authorizedModel,contextEnv={},images=[],goalObjective,cwd,roomDirs=[],signal,emit,setControl,reconcileIntervalMs=15000,reconcileAfterMs=45000,retryTimeoutMs}) {
+export async function runCodex({runtime,options,session,threadName,ephemeral=false,prompt,contextTools,contextEnv={},images=[],goalObjective,cwd,roomDirs=[],signal,emit,setControl,reconcileIntervalMs=15000,reconcileAfterMs=45000,retryTimeoutMs}) {
   const permissions=codexPermissions(options,cwd,roomDirs);
-  let modelDrift;
   let rpc,threadId,turnId,canceled=false,pendingTurn=null,goal=null,paused=false,model=null;
   // Turns that already ended. Their late deltas must not append to the answer.
-  const parts=new Map(), approvals=new Map(), activityState={}, doneTurns=new Set(),computerRequestIds=new Set();
+  const parts=new Map(), approvals=new Map(), activityState={}, doneTurns=new Set();
   let lastNativeEventAt=Date.now(),reconcileTimer=null,checking=null,probeError=null,probeDisabled=false;
   const text=()=>[...parts.values()].filter(Boolean).join('\n\n');
   const endTurn=(turn)=>{if(pendingTurn){const resolve=pendingTurn;pendingTurn=null;resolve(turn);}};
@@ -38,13 +35,6 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
     if(rpc) await rpc.close();
   };
   const onAbort=()=>{stop().catch(()=>{});};
-  const revokeModel=()=>{
-    modelDrift=computerAuthorizationError('Codex 实际模型已变更或无法确认');
-    modelDrift.beforeLaunch=false;
-    turnMcp.close?.('revoke');
-    endTurn({status:'failed'});
-    onAbort();
-  };
   const childUpdate=(id,fields,options)=>{
     const event=recordCodexChild(activityState,id,fields,options);
     if(event)emit(event);
@@ -87,11 +77,7 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
     if(doneTurns.has(p.turnId)||method==='turn/completed'&&doneTurns.has(p.turn?.id))return;
     lastNativeEventAt=Date.now();
     if(method.startsWith('item/')||method==='thread/tokenUsage/updated'||method==='turn/completed')retry.clear();
-    if(method==='turn/started'){
-      turnId=p.turn?.id;
-      if(pendingTurn&&threadId&&p.threadId===threadId&&turnId)turnMcp?.confirmIdentity?.();
-      emit({type:'input-state'});
-    }
+    if(method==='turn/started'){turnId=p.turn?.id;emit({type:'input-state'});}
     for(const event of parseCodexActivity(method,p,activityState))emit(event);
     if(method==='serverRequest/resolved'){
       const id=String(p.requestId);if(approvals.delete(id))emit({type:'approval-resolved',id});
@@ -107,28 +93,23 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
     if(method==='thread/tokenUsage/updated') {emit({type:'usage',usage:p.tokenUsage});emit({type:'context',context:codexContext(p.tokenUsage,model)});}
     if(method==='model/rerouted'){
       model=p.toModel;
-      if(turnMcp?.confirmIdentity&&!computerModelMatches('codex',authorizedModel,model)){revokeModel();return;}
       emit({type:'context',context:contextSample({model,basis:'codex-last',status:'waiting'})});
     }
     if(method==='thread/goal/updated') {goal=p.goal;emit({type:'goal',goal});}
     if(method==='thread/goal/cleared') {goal=null;emit({type:'goal',goal:null});}
     if(method==='error') {
-      const nativeError=turnMcp?'Codex 电脑操作轮次执行失败':p.error?.message;
+      const nativeError=p.error?.message;
       if(p.willRetry&&pendingTurn)retry.start();
       else if(p.willRetry===false)retry.clear();
       else emit({type:'notice',text:nativeError || 'Codex 报告执行错误'});
-      emit({type:'diagnostic',kind:'native-error',turnId:p.turnId||turnId,willRetry:p.willRetry,error:nativeError||'',code:turnMcp?undefined:p.error?.codexErrorInfo});
-      if(p.willRetry===false&&pendingTurn)endTurn({id:p.turnId||turnId,status:'failed',error:turnMcp?{message:nativeError}:p.error});
+      emit({type:'diagnostic',kind:'native-error',turnId:p.turnId||turnId,willRetry:p.willRetry,error:nativeError||'',code:p.error?.codexErrorInfo});
+      if(p.willRetry===false&&pendingTurn)endTurn({id:p.turnId||turnId,status:'failed',error:p.error});
     }
-    if(method==='turn/completed'){turnMcp?.suspendIdentity?.();if(p.turn?.id)doneTurns.add(p.turn.id);turnId=null;emit({type:'input-state'});endTurn(p.turn);}
+    if(method==='turn/completed'){if(p.turn?.id)doneTurns.add(p.turn.id);turnId=null;emit({type:'input-state'});endTurn(p.turn);}
   };
   const onRequest=async(request)=>{
     const {id,method,params={}}=request;
     if(method==='item/tool/call'&&contextTools){
-      if(turnMcp&&(params.threadId!==threadId||params.turnId&&params.turnId!==turnId)){
-        rpc.respond(id,{success:false,contentItems:[{type:'inputText',text:'工具仅供当前主会话轮次调用'}]});
-        return;
-      }
       try{const output=await contextTools.call(params.tool,params.arguments);rpc.respond(id,{success:true,contentItems:[{type:'inputText',text:JSON.stringify(output)}]});}
       catch(error){rpc.respond(id,{success:false,contentItems:[{type:'inputText',text:error.message}]});}
     }else if(['item/commandExecution/requestApproval','item/fileChange/requestApproval','item/tool/requestUserInput','tool/requestUserInput'].includes(method)) {
@@ -141,63 +122,11 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       rpc.respond(id,{permissions:{},scope:'turn'});
       emit({type:'notice',text:'工具请求额外权限，当前界面尚未支持此类授权，已保持原权限。'});
     } else if(method==='mcpServer/elicitation/request') {
-      if(turnMcp?.computer&&params.serverName===turnMcp.name){
-        // The native form has no arguments. It only allows the call to reach the gateway.
-        const key=String(id),metadata=params._meta?.tool_name;
-        if(computerRequestIds.has(key)||computerRequestIds.size>=96){
-          turnMcp.close?.('revoke');
-          rpc.respond(id,{action:'decline',content:null});
-          return;
-        }
-        computerRequestIds.add(key);
-        const names=[...computerNames].filter(name=>metadata===name||
-          (params.message||'').includes('__'+name)||
-          new RegExp('(?:^|[^a-z0-9_])'+name+'(?:$|[^a-z0-9_])','i').test(params.message||''));
-        const accepted=!canceled&&params.threadId===threadId&&turnId&&(!params.turnId||params.turnId===turnId)&&params.mode==='form'&&
-          params.requestedSchema?.type==='object'&&!Object.keys(params.requestedSchema.properties??{}).length&&names.length===1;
-        rpc.respond(id,{action:accepted?'accept':'decline',content:accepted?{}:null});
-        return;
-      }
       rpc.respond(id,{action:'cancel'});emit({type:'notice',text:'MCP 请求交互认证，请在原工具完成配置后重试。'});
     } else rpc.respondError(id,`Harness Hub 尚不支持 ${method}`);
   };
   try {
-    if(turnMcp){
-      let original;
-      try{
-        original=await connectCodex(runtime,cwd);
-        const settings=await original.request('config/read',{cwd,includeLayers:false},8000);
-        const existing=settings.config?.shell_environment_policy?.exclude;
-        const exclude=[...(Array.isArray(existing)?existing:[]),turnMcp.envKey];
-        signal?.throwIfAborted();
-        const overrides=[
-          `mcp_servers.${turnMcp.name}.url=${JSON.stringify(turnMcp.url)}`,
-          `mcp_servers.${turnMcp.name}.bearer_token_env_var=${JSON.stringify(turnMcp.envKey)}`,
-          `mcp_servers.${turnMcp.name}.tool_timeout_sec=${Math.ceil((turnMcp.requestTimeoutMs??52000)/1000)+3}`,
-          `shell_environment_policy.exclude=${JSON.stringify(exclude)}`,
-          // Native Codex computer use takes the foreground; this turn uses StarPort's background tools.
-          'features.computer_use=false',
-          'features.multi_agent=false',
-          'features.multi_agent_v2={enabled=false, max_concurrent_threads_per_session=1}',
-          'agents.enabled=false',
-          'agents.max_depth=0',
-        ];
-        runtime={...runtime,prefixArgs:[...runtime.prefixArgs,...overrides.flatMap(value=>['-c',value])]};
-      }finally{await original?.close();}
-    }
-    rpc=await connectCodex(runtime,cwd,{env:{...contextEnv,...turnMcp?.env},onEvent,onRequest});
-    if(turnMcp){
-      const incompatible='当前 Codex 版本无法确认电脑操作的隔离配置，请更新 Codex 后重试';
-      const [{config},{data:features}]=await Promise.all([
-        rpc.request('config/read',{cwd,includeLayers:false},8000),
-        rpc.request('experimentalFeature/list',{limit:200},8000),
-      ]).catch(()=>{throw Error(incompatible);});
-      if(config?.agents?.enabled!==false||config.agents.max_depth!==0||
-        !['multi_agent','multi_agent_v2'].every(name=>features?.some(feature=>feature.name===name&&feature.enabled===false))||
-        features.some(feature=>feature.name==='computer_use'&&feature.enabled!==false)||
-        !config?.shell_environment_policy?.exclude?.includes(turnMcp.envKey))
-        throw Error(incompatible);
-    }
+    rpc=await connectCodex(runtime,cwd,{env:contextEnv,onEvent,onRequest});
     signal?.addEventListener('abort',onAbort,{once:true});
     if(signal?.aborted){await stop();throw Object.assign(new Error('已停止'),{canceled:true});}
     const config={cwd,approvalPolicy:permissions.approvalPolicy,approvalsReviewer:permissions.approvalsReviewer,sandbox:permissions.sandbox};
@@ -215,18 +144,6 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       throw error;
     }
     threadId=result.thread.id;activityState.rootThreadId=threadId;model=result.model;
-    if(turnMcp?.confirmIdentity){
-      if(!computerModelMatches('codex',authorizedModel,model)){
-        turnMcp.close?.('revoke');
-        throw computerAuthorizationError('Codex 实际模型与授权不一致');
-      }
-      const reviewer=result.approvalsReviewer==='guardian_subagent'?'auto_review':result.approvalsReviewer;
-      if(result.approvalPolicy!==permissions.approvalPolicy||reviewer!==permissions.approvalsReviewer||
-          result.sandbox?.type!==permissions.sandboxPolicy.type){
-        turnMcp.close?.('revoke');
-        throw computerAuthorizationError('Codex 实际权限模式与授权不一致');
-      }
-    }
     // Trust what the server made, not what was asked: only a thread it confirms as ephemeral
     // is unnamed, left unresumable and spared the status check (it cannot list its turns).
     const unsaved=!session&&result.thread.ephemeral===true;
@@ -260,7 +177,7 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       })();
     };
     reconcileTimer=setInterval(reconcileTurn,reconcileIntervalMs);reconcileTimer.unref();
-    setControl({stop,inputMode:'steer',canSend:()=>!turnMcp?.computer&&!!turnId&&!canceled,
+    setControl({stop,inputMode:'steer',canSend:()=>!!turnId&&!canceled,
       steer:async(text,{images=[]}={})=>{
         if(!turnId||canceled)throw new Error('当前任务已结束；输入已保留，请重新发送。');
         const input=[{type:'text',text,text_elements:[]},...images.map(image=>({type:'localImage',path:image.path}))];
@@ -313,19 +230,16 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       if(typeof options.fastMode==='boolean')params.serviceTierForTurn=options.fastMode?'priority':'default';
       if(options.model)params.model=options.model;
       const started=await rpc.request('turn/start',params);
-      if(modelDrift)throw modelDrift;
       turnId=started.turn.id;
-      if(!doneTurns.has(turnId))turnMcp?.confirmIdentity?.();
       emit({type:'input-state'});
       firstTurn=false;
       const completed=await Promise.race([complete,rpc.closed.then(error=>{throw error;})]);
       turnId=null;
-      if(modelDrift)throw modelDrift;
       if(canceled)throw Object.assign(new Error('已停止'),{canceled:true});
-      if(completed?.status==='failed')throw new Error(turnMcp?'Codex 电脑操作轮次执行失败':completed.error?.message||'Codex 执行失败');
+      if(completed?.status==='failed')throw new Error(completed.error?.message||'Codex 执行失败');
       if(completed?.status==='interrupted' && !paused)throw Object.assign(new Error('执行已中断'),{canceled:true});
       if(!paused&&completed?.status==='completed'){
-        const followUp=!turnMcp&&companionWaitFollowUp(contextTools,emit);
+        const followUp=companionWaitFollowUp(contextTools,emit);
         if(followUp){
           followedUp=true;
           // The next text event replaces the previous draft without flashing
@@ -348,5 +262,5 @@ export async function runCodex({runtime,options,session,threadName,ephemeral=fal
       emit({type:'final-answer',text:answer});
     }
   } catch(e) {if(canceled)e.canceled=true;throw e;}
-  finally {turnMcp?.suspendIdentity?.();retry.clear();clearInterval(reconcileTimer);signal?.removeEventListener('abort',onAbort);if(rpc)await rpc.close();if(checking)await checking;}
+  finally {retry.clear();clearInterval(reconcileTimer);signal?.removeEventListener('abort',onAbort);if(rpc)await rpc.close();if(checking)await checking;}
 }

@@ -29,12 +29,24 @@ function current(s){
 // This is a detached canvas in the extension's offscreen document. An
 // asynchronous PNG conversion can sit idle for ~1s in a hidden Chromium
 // document. Encode just the proven, size-bounded clean frame, synchronously.
-function encode(canvas){
+function encode(canvas,downsize=true){
   const url=canvas.toDataURL('image/png');
   const head='data:image/png;base64,';
   const length=url.length-head.length;
-  if(!url.startsWith(head)||length<44||length>12*1024*1024||length%4)throw Error('frame');
-  return url.slice(head.length);
+  if(!url.startsWith(head)||length<44||length%4)throw Error('frame');
+  if(length<=12*1024*1024)return url.slice(head.length);
+  // Highly detailed 4K content can exceed the local pipe budget. Downsample
+  // the proven clean bitmap once, never grab a replacement without a proof.
+  const scale=Math.sqrt(2100000/(canvas.width*canvas.height));
+  if(!downsize||!(scale>0&&scale<1))throw Error('frame');
+  const small=document.createElement('canvas');
+  small.width=Math.round(canvas.width*scale);small.height=Math.round(canvas.height*scale);
+  try{
+    const ctx=small.getContext('2d',{alpha:false});
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(canvas,0,0,small.width,small.height);
+    return encode(small,false);
+  }finally{small.width=small.height=1;}
 }
 // grabFrame can outlive the worker's RPC timeout on a hidden, idle tab.
 // Free the proof slot before then. Never inspect a late bitmap, and bound
@@ -63,7 +75,7 @@ function grab(s,camera,deadline){
     });
   });
 }
-async function readFrame(s,markers,clear){
+async function readFrame(s,proof,markers,clear){
   current(s);
   const camera=new ImageCapture(s.track);
   const deadline=performance.now()+1150;
@@ -73,10 +85,13 @@ async function readFrame(s,markers,clear){
     try{
       current(s);
       const {width:w,height:h}=bitmap;
-      if(w<96||h<96||Math.abs(w-s.w)>4||Math.abs(h-s.h)>4)throw Error('geometry');
+      // Chromium rounds the scaled video to even pixels. Never mix sizes
+      // across a challenge, stretch a frame, or raise the original pixel cap.
+      if(w<96||h<96||w>s.w+4||h>s.h+4||w*h>8500000)throw Error('geometry');
+      if(proof.width&&(proof.width!==w||proof.height!==h))throw Error('geometry');
+      if(Math.abs(w*proof.h-h*proof.w)>2*(proof.w+proof.h))continue;
       // Read only the corner on both proof passes. No page code or page
       // canvas participates in the verification or the encoding.
-      if(w*h>8500000)throw Error('geometry');
       canvas=document.createElement('canvas');
       canvas.width=clear?w:10;
       canvas.height=clear?h:10;
@@ -94,7 +109,10 @@ async function readFrame(s,markers,clear){
       });
       // A stray similar-colored pixel on the actual page is not an overlay.
       if(clear?counts.some(n=>n>=10):counts[0]<32)continue;
-      if(!clear)return {matched:true};
+      if(!clear){
+        proof.width=w;proof.height=h;
+        return {matched:true};
+      }
       const data=encode(canvas);
       current(s);
       return {data};
@@ -115,8 +133,10 @@ async function receive(m){
     started=true;
     const s=session={owner:m.owner,until:m.until,w:m.w,h:m.h,inFlight:0};
     pulse(s);
+    // A rigid size letterboxes the shared page after a window resize. Allow
+    // the same track to fit the viewport inside its original capture budget.
     const video={mandatory:{chromeMediaSource:'tab',chromeMediaSourceId:m.stream,
-      minWidth:s.w,maxWidth:s.w,minHeight:s.h,maxHeight:s.h,minFrameRate:8,maxFrameRate:12}};
+      minWidth:96,maxWidth:s.w,minHeight:96,maxHeight:s.h,minFrameRate:8,maxFrameRate:12}};
     const stream=await navigator.mediaDevices.getUserMedia({audio:false,video});
     try{
       alive(s);
@@ -138,18 +158,21 @@ async function receive(m){
   const old=s.proof;
   s.proof=null;
   try{
+    const {w,h}=m.viewport||{};
+    if(![w,h].every(v=>Number.isInteger(v)&&v>=128&&v<=8192)||
+       (m.phase!=='first'&&(w!==old?.w||h!==old?.h)))throw Error('geometry');
     // Do not encode even one frame until two different markers have been
     // seen in order on this track. A proof cannot be replayed.
     if(m.phase==='clean'){
       if(old?.colors.length!==2||Date.now()-old.at>5200||
           !m.rgb.every((v,i)=>v===old.colors[1][i]))throw Error('missing');
-      return await readFrame(s,old.colors,true);
+      return await readFrame(s,old,old.colors,true);
     }
-    if(m.phase==='first')s.proof={at:Date.now(),colors:[]};
+    if(m.phase==='first')s.proof={at:Date.now(),colors:[],w,h};
     else if(m.phase==='second'&&old?.colors.length===1&&Date.now()-old.at<3600&&
             m.rgb.some((v,i)=>Math.abs(v-old.colors[0][i])>=64))s.proof=old;
     else throw Error('missing');
-    const result=await readFrame(s,[m.rgb],false);
+    const result=await readFrame(s,s.proof,[m.rgb],false);
     s.proof.colors.push(m.rgb);
     return result;
   }catch(error){s.proof=null;throw error;}

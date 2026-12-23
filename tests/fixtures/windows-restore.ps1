@@ -9,6 +9,7 @@ public static class WindowProbe {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, int w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern int GetClassLong(IntPtr h, int index);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetFocus();
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr h);
@@ -137,6 +138,11 @@ function Check-Restore($Form, $Kind, $Restore, [switch]$Caption) {
 }
 try {
     $main.Show()
+    # The taskbar uses the class icons when startup is too busy to answer WM_GETICON.
+    foreach ($index in -14,-34) {
+        if (![WindowProbe]::GetClassLong($main.Handle, $index)) { throw "Missing class icon $index" }
+    }
+    $startupIcon = [WindowProbe]::SendMessage($main.Handle, 0x7f, 1, [IntPtr]::Zero)
     $interactiveDesktop = [WindowProbe]::GetForegroundWindow() -ne [IntPtr]::Zero
     if (!$interactiveDesktop) { 'No foreground desktop: checking restore geometry and cancellation only' }
     [void][WindowProbe]::ShowWindow($main.Handle, 6)
@@ -150,6 +156,8 @@ try {
         }
         $type.GetField('ready', $instance).GetValue($main)
     }
+    if ([WindowProbe]::SendMessage($main.Handle, 0x7f, 1, [IntPtr]::Zero) -eq $startupIcon) { throw 'Window icon was not refreshed when ready' }
+    'Class icon fallback and ready icon refresh passed'
     if (!$pending.GetValue($main) -or ![WindowProbe]::IsIconic($main.Handle)) {
         throw "Startup focus pending=$($pending.GetValue($main)) state=$($main.WindowState) active=$([Windows.Forms.Form]::ActiveForm -eq $main)"
     }

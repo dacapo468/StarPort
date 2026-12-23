@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>星港 · 后台操作练习</title>
+<title>QuietUse · 后台操作练习</title>
 <style>
 :root{color-scheme:light;--ink:#14342f;--tint:#54746b;--accent:#116855;--paper:#fffefa;--rule:#d7dfda;--wash:#e9f3ee;font:15px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:var(--ink);background:#f3f5ef}
 *{box-sizing:border-box}body{margin:0}main{max-width:1080px;margin:auto;padding:clamp(16px,4vh,54px) 4.5% 24px}
@@ -12,6 +12,7 @@ small,.number,.eyebrow,.measure{font:600 12px/1.5 Consolas,"Cascadia Mono",monos
 .eyebrow{letter-spacing:.11em;color:var(--accent);display:flex;gap:9px;align-items:center}
 .eyebrow:before{content:"";width:20px;height:13px;border:1.6px solid currentColor;border-radius:3px;box-shadow:4px 3px 0 -1px #f3f5ef,4px 3px 0 currentColor;margin-right:5px}
 .fine,footer{color:var(--tint);font-size:13px}.progress{text-align:right;min-width:135px;flex-shrink:0}
+#openFront{margin-left:.7em;color:var(--accent);font-weight:600;text-underline-offset:3px}
 #readout{font-size:14px;white-space:nowrap}#score{font:500 29px/1.4 Consolas,monospace;letter-spacing:-.045em;color:var(--accent)}
 #marks{display:flex;gap:4px}#marks i{height:5px;flex:1;border-radius:4px;background:#d5ddd7}#marks .ok{background:var(--accent)}
 .grid{display:grid;grid-template-columns:1fr 1fr .88fr;gap:0;background:var(--paper);border:1px solid var(--rule);border-radius:16px;box-shadow:0 12px 32px #192d2410}
@@ -43,7 +44,7 @@ footer{display:flex;justify-content:space-between;gap:12px;align-items:baseline;
 <header>
   <div><div class="eyebrow">WINDOWS &nbsp; / &nbsp; BACKGROUND</div>
     <h1>后台操作练习</h1>
-    <p class="fine">授权本页后，遮住或最小化浏览器，回到命令窗口按回车。</p>
+    <p class="fine" id="guide">授权本页后，遮住或最小化浏览器，回到命令窗口按回车。</p>
   </div>
   <div class="progress"><p id="readout">已完成　<span id="score">0 / 6</span></p>
     <div id="marks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
@@ -66,11 +67,35 @@ footer{display:flex;justify-content:space-between;gap:12px;align-items:baseline;
     <p id="draglog">按下 0　移动 0　松开 0</p></section>
 </div>
 <footer><span id="message">这里只记录本页发生的事件。数据保留在内存里，刷新页面即可清空。</span>
-<span class="measure">LOCAL &nbsp; / &nbsp; 0.3.0</span></footer>
+<span class="measure">LOCAL &nbsp; / &nbsp; __VERSION__</span></footer>
 </main>
 <script>
 const get=id=>document.getElementById(id);
+const parallel='__PARALLEL__'==='yes';
+const channel=parallel?new BroadcastChannel('practice-__PRACTICE_ID__'):null;
+if(parallel){
+ const link=document.createElement('a');
+ link.href='front';link.id='openFront';link.target='_blank';link.rel='noopener';link.textContent='打开前台练习页';
+ get('guide').textContent='在扩展中允许切换标签，配对并授权本页后';
+ get('guide').append(link);
+}
 const sections=[...document.querySelectorAll('section')],bars=[...get('marks').children];
+const english=location.hash==='#en';
+if(english){
+ document.documentElement.lang='en'; document.title='Background practice';
+ document.querySelector('h1').textContent='Background practice';
+ get('readout').firstChild.textContent='Verified  ';
+ const names=['Draft title','Folder','Stamp','Keyboard','Scroll list','Drag down'];
+ const tasks=['Type','Choose','Click','Key','Scroll','Drag'];
+ for(const [i,section] of sections.entries()){
+   const heading=section.querySelector('h2');
+   (heading.querySelector('label')||heading.childNodes[1]).textContent=names[i];
+   section.querySelector('.result').textContent=tasks[i];
+ }
+ get('from').textContent='A  Press';get('to').textContent='B  Release';
+ document.querySelector('#route p').textContent='Drag from A to B and release.';
+ get('message').textContent='A local exercise using Chinese test data. Close to discard.';
+}
 const hints=sections.map(s=>s.querySelector('.result').textContent);
 let clicks=0,entered=false,scrolled=false,dragged=false,down=0,moves=0,up=0,pointer=null;
 for(const [index,name] of ['序章','起点','星图','航标','云层','观察窗','远山','岛屿','晚风','极光','归途','终点'].entries()){
@@ -81,17 +106,18 @@ for(const [index,name] of ['序章','起点','星图','航标','云层','观察�
 function update(){
  const ok=[get('title').value==='星港 0042',get('folder').selectedIndex===1,clicks===1,entered,scrolled,dragged];
  const count=ok.filter(Boolean).length;
+ channel?.postMessage({op:'step',count});
  get('readout').setAttribute('aria-label','练习-__PRACTICE_ID__-'+ok.map(Number).join(''));
  get('score').textContent=count+' / 6';
  for(const [i,passed] of ok.entries()){
    bars[i].classList.toggle('ok',passed);
    sections[i].classList.toggle('pass',passed);
-   sections[i].querySelector('.result').textContent=passed?'已核对':hints[i];
+   sections[i].querySelector('.result').textContent=passed?(english?'Verified':'已核对'):hints[i];
  }
- get('seal').textContent=clicks?'已盖章 '+clicks+' 次':'盖章';
- get('enter').textContent=entered?'已收到 Enter':'按 Enter 确认';
- get('draglog').textContent='按下 '+down+'　移动 '+moves+'　松开 '+up;
- if(count===6)get('message').textContent='六项都已在本页核对。你可以关闭本页，或重新打开练习再试。';
+ get('seal').textContent=english?(clicks?'Stamped '+clicks:'Stamp'):clicks?'已盖章 '+clicks+' 次':'盖章';
+ get('enter').textContent=english?(entered?'Enter received':'Press Enter'):entered?'已收到 Enter':'按 Enter 确认';
+ get('draglog').textContent=english?'Down '+down+'   Move '+moves+'   Up '+up:'按下 '+down+'　移动 '+moves+'　松开 '+up;
+ if(count===6)get('message').textContent=english?'All six actions received. You can close this page.':'六项都已在本页核对。你可以关闭本页，或重新打开练习再试。';
 }
 get('title').addEventListener('input',update);
 get('folder').addEventListener('change',update);
@@ -99,13 +125,26 @@ get('seal').addEventListener('click',()=>{clicks++;update()});
 get('enter').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.isTrusted){entered=true;update()}});
 get('rows').addEventListener('scroll',()=>{if(get('rows').scrollTop>24){scrolled=true;update()}});
 const from=get('from');
+let originX,originY,span;
+function progress(op,e){
+ if(!channel)return;
+ const time=performance.timeOrigin+e.timeStamp;
+ const clamp=v=>Math.max(-1,Math.min(1,v));
+ channel.postMessage({op,time,along:Math.max(0,clamp((e.clientY-originY)/span)),
+   across:clamp((e.clientX-originX)/Math.min(32,span*.18)),dragged,moves});
+}
 from.addEventListener('pointerdown',e=>{
  if(e.button!==0||!e.isTrusted)return;
  pointer=e.pointerId;down++;moves=0;from.setPointerCapture(pointer);update();
+ originX=e.clientX;originY=e.clientY;
+ const end=get('to').getBoundingClientRect();
+ span=Math.max(1,end.top+end.height/2-originY);
+ progress('start',e);
 });
 from.addEventListener('pointermove',e=>{
  if(pointer!==e.pointerId||!(e.buttons&1)||!e.isTrusted)return;
  moves++;
+ progress('point',e);
  const track=from.parentElement.getBoundingClientRect();
  get('puck').style.top=Math.max(43,Math.min(track.height-61,e.clientY-track.top-9))+'px';
 });
@@ -114,9 +153,10 @@ from.addEventListener('pointerup',e=>{
  const end=get('to').getBoundingClientRect();
  up++;pointer=null;
  dragged=moves>0&&e.clientX>=end.left&&e.clientX<end.right&&e.clientY>=end.top&&e.clientY<end.bottom;
+ progress('end',e);
  get('puck').style.top='';update();
 });
-from.addEventListener('pointercancel',()=>{pointer=null;get('puck').style.top='';update()});
+from.addEventListener('pointercancel',e=>{pointer=null;progress('cancel',e);get('puck').style.top='';update()});
 update();
 </script>
 </html>

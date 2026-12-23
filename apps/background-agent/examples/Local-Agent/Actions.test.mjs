@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {computerTools,textComputerTools} from '../BackgroundAgent/src/computer-use/agent-gateway.mjs';
+import {browserToolset,computerTools,textComputerTools} from '../QuietUse/src/computer-use/agent-gateway.mjs';
 import {taskSteps,makeView,runTask,validTask,toolkit} from './Actions.mjs';
 import {oneGrant} from './Session.mjs';
 import {parse,payload} from './Predict.mjs';
@@ -38,6 +38,10 @@ test('one ordinary line, explicit literal text, complete tool inventory',()=>{
   for(const x of ['','\u0007','\n','ab\r\ncd','\u202e','a'.repeat(901)])assert.equal(validTask(x),false);
   assert.equal(validTask('滚动一下'),true);
   assert.throws(()=>toolkit(computerTools.slice(1)));
+  const browser=browserToolset(computerTools);
+  assert.deepEqual([...toolkit(browser).keys()],[...schemas.keys()]);
+  assert.throws(()=>toolkit([...browser,browser.at(-1)]));
+  assert.throws(()=>toolkit([...browser,{name:'other_tool'}]));
   assert(!find('fill_empty',make({},1,'任意文字')));
   assert(!find('fill_empty',make({},1,'单击“输入”按钮')));
   assert(!find('fill_empty',make({},1,'勾选“保留草稿”')));
@@ -84,6 +88,10 @@ test('controls-only views omit references and coordinates but support tree and s
   assert.throws(()=>v({image:{width:500,height:400}}));
   assert.throws(()=>v({controls:[{...obs.controls[0],point:[50,100]}]}));
   assert.throws(()=>v({snapshot:secret(1)}));
+  const web=v({snapshot:secret(1),browser:{windowState:'minimized'}});
+  assert.equal(web.data.snapshot,'s2');
+  assert(!find('click_at',web)&&!find('drag_points',web));
+  assert.doesNotMatch(JSON.stringify(web.data),/[0-9]{40}/);
   const view=v();
   assert.equal(view.data.controls[1].frame,2);
   assert.equal(view.data.snapshot,undefined);

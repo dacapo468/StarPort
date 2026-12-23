@@ -4,7 +4,7 @@
 // quote card, over a BroadcastChannel shared with Starport's page (public/latex-dock.js).
 import { createSource } from './source.js?v=0.2.22';
 import { mergeLines } from './diff.js';
-import { createPdf, pdfToImage } from './pdf-view.js?v=11';
+import { createPdf, pdfToImage } from './pdf-view.js?v=12';
 import { refineSyncTex } from './synctex-refine.js?v=6';
 import { createSnip } from './pdf-snip.js';
 import { createVisual } from './visual.js?v=0.2.4';
@@ -144,6 +144,22 @@ if (inWorld) {
   }, true);
 }
 
+// The zoom box: shows the PDF's zoom, and takes a typed one.
+let shownZoom = '100%';
+function showZoom(scale) {
+  const box = $('#zoom-level'), typing = box.value !== shownZoom;
+  shownZoom = Math.round(scale * 100) + '%';
+  if (!typing) box.value = shownZoom;
+}
+function applyZoom() {
+  const box = $('#zoom-level');
+  if (box.value === shownZoom) return;
+  // NFKC: a Chinese input method may type full-width digits.
+  const [, percent] = /^(\d+(?:\.\d+)?)\s*%?$/.exec(box.value.normalize('NFKC').trim()) || [];
+  if (percent) pdf?.zoomTo(percent / 100);
+  box.value = shownZoom;
+}
+
 function translatePage() {
   if (!embedded) document.documentElement.lang = globalThis.StarportI18n?.language === 'en' ? 'en' : 'zh-CN';
   for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
@@ -260,7 +276,7 @@ function renderSetup(data) {
       await save();
       if (state.dirty || state.conflict) { toast(state.conflict ? t('请先处理文件冲突') : t('未保存')); return; }
       const project = await buildRequest('link', { root });
-      if (project) { applyProject(project); await start(); }
+      if (project) { state.project = project; await start(); }
     }
     catch (error) { toast(error.message); }
   };
@@ -437,9 +453,8 @@ async function followMain(path, text) {
   try { data = await buildRequest('link', { root: path }); }
   catch (error) { toast(error.message); return; }
   if (!data?.root || path !== state.path) return;
-  applyProject(data);
+  applyProject(data, { autoOpen: true });
   toast(t('主文件已换成 {path}', { path }));
-  if (data.tex && !data.build?.at && state.auto) compile();
 }
 async function chooseRoot() {
   await save();
@@ -583,13 +598,18 @@ async function buildRequest(path, body) {
     if (buildPending === revision) buildPending = 0;
   }
 }
-async function compile(force = false) {
+async function compile(force = false, opening) {
   if (!pluginEnabled || !state.project?.root) return;
+  const { root, workspace } = state.project;
+  const pending = opening && { ...opening, state: 'running' };
+  if (pending) onBuild(pending);
   try {
-    const build = await buildRequest('compile', { force, root: state.project.root });
+    const build = await buildRequest('compile', { force, root, ...(opening ? { after: opening.id } : {}) });
     if (build) onBuild(build);
   } catch (error) {
-    if (force) { manualError = error.message; renderBuild(); }
+    if (!pluginEnabled || root !== state.project?.root || workspace !== state.project?.workspace) return;
+    if (pending && state.build === pending) onBuild(opening);
+    if (force && !opening) { manualError = error.message; renderBuild(); }
     toast(error.message);
   }
 }
@@ -619,22 +639,26 @@ function clearPdf() {
   $('#pdf-empty').textContent = '';
   $('.pdf-frame').classList.remove('stale');
 }
-function applyProject(data) {
+function applyProject(data, { autoOpen = false } = {}) {
   if (!data) return;
   state.project = data;
   manualError = '';
   clearPdf();
   $('#compile').disabled = !data.tex;
   $('#lua-revoke').hidden = !data.luaAllowed;
-  onBuild(data.build);
+  if (autoOpen && state.auto && data.tex && data.build?.state === 'idle' && !data.build.needsLua)
+    void compile(true, data.build);
+  else onBuild(data.build);
   renderProblems(); diagnose(); renderFiles();
   if (state.visual && data.root) refreshContextSoon();
 }
 function onBuild(build) {
+  const wasIdle = state.build?.state === 'idle';
   state.build = build;
   if (!build?.pdf && (state.pdfId || pdfOpening || pdfFailed || pdf?.loaded)) clearPdf();
   if (!build?.pdf && !build?.buildId) state.shownBuild = 0;
   if (build?.buildId && build.buildId !== state.shownBuild && build.state === 'idle') { state.shownBuild = build.buildId; renderProblems(); diagnose(); renderFiles(); if (!$('#tree-pane').hidden) refreshFiles(); visual?.built(); refreshContextSoon(); }
+  else if (wasIdle !== (build?.state === 'idle')) { renderProblems(); diagnose(); }
   updatePreview();
   renderBuild();
   renderLua();
@@ -696,7 +720,7 @@ function diagnose() { if (source && state.path) source.diagnose(problems().filte
 function renderProblems() {
   const build = state.build, list = problems(), footer = $('#problems'), toggle = $('#problems-toggle'), items = $('#problem-list');
   const errors = build?.errors?.length || 0, warnings = build?.warnings?.length || 0;
-  const show = !!build && (errors || warnings || build.tail || build.missing || build.badboxes);
+  const show = build?.state === 'idle' && (errors || warnings || build.tail || build.missing || build.badboxes);
   footer.hidden = !show;
   if (!show) return;
   toggle.replaceChildren(...[
@@ -788,7 +812,7 @@ async function toSource({ context, alternates = [], samples, ...point }) {
     if (!data.source) { toast(t(syncTexMessages[data.reason] || '这个 PDF 位置没有对应的源码记录')); return; }
     if (state.view === 'pdf') setView('split');
     await openFile(data.source.path, { line: data.source.line, column: data.source.column, context, current,
-      focus: focusRevision === editorFocusRevision, file: files.get(data.source.path) });
+      focus: focusRevision === editorFocusRevision, file: files.get(data.source.path), preserveMain: true });
   } catch (error) { if (current()) toast(error.message); }
 }
 
@@ -1031,7 +1055,7 @@ async function openReference(input) {
     try { window.focus(); } catch {}
     if (state.view === 'pdf') setView('split');
     if (!state.file || project.workspace !== state.project.workspace || project.root !== state.project.root) {
-      applyProject(project);
+      state.project = project;
       await start(cursor);
     } else {
       state.project = project;
@@ -1101,10 +1125,11 @@ async function saveAndCloseForDock({ requestId: id, hostId }) {
 }
 
 // --- start ---------------------------------------------------------------------------------------
-async function start(cursor) {
+async function start(cursor, { autoOpen = true } = {}) {
   const data = state.project;
   showOwner(data.chatTitle);
   if (!data.root) {
+    applyProject(data);
     renderSetup(data);
     if (pendingWorldEditorFocus) {
       pendingWorldEditorFocus = false;
@@ -1133,7 +1158,7 @@ async function start(cursor) {
   if (!tree) tree = createTree($('#tree'), { chatId, t, onOpen: path => openFile(path) });
   if (!pdf) {
     try {
-      pdf = await createPdf({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), zoomLabel: $('#zoom-fit'), onPoint: toSource, onHistory: count => { $('#pdf-back').hidden = !count; } });
+      pdf = await createPdf({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), onZoom: showZoom, onPoint: toSource, onHistory: count => { $('#pdf-back').hidden = !count; } });
       pdfInitError = '';
     } catch (error) { pdfInitError = t('PDF 预览没能加载：{error}', { error: error.message }); }
     if (pdf && !standalone) createSnip({ container: $('#pdf-container'), viewerEl: $('#pdf-viewer'), button: $('#pdf-snip'), pdf: () => pdf, onSnip: attachSnip, onError: error => toast(error.message) });
@@ -1142,6 +1167,7 @@ async function start(cursor) {
   const movedPath = moveCursor.get('path');
   const restoreCursor = movedPath && (movedPath === data.root || data.files?.includes(movedPath));
   state.path = null; state.file = null;
+  applyProject(data, { autoOpen });
   await openFile(cursor?.file.path || (restoreCursor ? movedPath : data.files?.includes(remembered) ? remembered : data.root), cursor || (restoreCursor ? {
     line: Number(moveCursor.get('line')) || 1,
     column: Number(moveCursor.get('column')) || 0,
@@ -1157,10 +1183,6 @@ async function start(cursor) {
     source?.focus?.();
   }
   fitTree();
-  if (state.project === data) {
-    onBuild(data.build);
-    if (data.tex && !data.build?.at && (state.auto || (!cursor && !standalone))) compile();
-  }
 }
 // Every 1.5 s (4 s while hidden), and at once when the editor is looked at again.
 let pollTimer = null, polling = false;
@@ -1172,7 +1194,10 @@ async function poll() {
     if (state.project && !movingEditor) {
       const revision = buildRevision, watchedFile = state.file;
       const current = () => pluginEnabled && !movingEditor && revision === buildRevision;
-      const data = await api('watch', { query: { path: state.path || '', auto: state.auto && !manualBuild && !state.saving ? '1' : '0' } }), stamp = data.file;
+      const data = await api('watch', { query: {
+        path: state.path || '', root: state.project.root || '',
+        auto: state.auto && watchedFile && !buildPending && !manualBuild && !state.saving ? '1' : '0'
+      } }), stamp = data.file;
       if (!current()) return;
       showOwner(data.chatTitle);
       if (!buildPending) {
@@ -1184,7 +1209,7 @@ async function poll() {
           const project = await api('project');
           if (!current() || state.dirty || state.saving || state.conflict || source?.view.compositionStarted) return;
           $('#work').inert = true;
-          try { applyProject(project); await start(); }
+          try { state.project = project; await start(undefined, { autoOpen: false }); }
           finally { if (!movingEditor) $('#work').inert = false; }
           return;
         }
@@ -1192,10 +1217,12 @@ async function poll() {
           const project = await api('project');
           if (!current()) return;
           if (project.root !== state.project.root) {
-            applyProject(project);
-            if (!project.root) renderSetup(project);
-            else if (!state.file) await start();
-            else {
+            if (project.root && !state.file) {
+              state.project = project;
+              await start(undefined, { autoOpen: false });
+            } else {
+              applyProject(project);
+              if (!project.root) { renderSetup(project); return; }
               $('#setup').hidden = true; $('#work').hidden = false;
               document.body.classList.remove('choosing');
             }
@@ -1240,6 +1267,15 @@ async function boot() {
   $('#zoom-in').addEventListener('click', () => pdf?.zoomIn());
   $('#zoom-out').addEventListener('click', () => pdf?.zoomOut());
   $('#zoom-fit').addEventListener('click', () => pdf?.fit());
+  const zoomBox = $('#zoom-level');
+  // After the click has placed its caret, so typing replaces the number.
+  zoomBox.addEventListener('focus', () => requestAnimationFrame(() => zoomBox.select()));
+  zoomBox.addEventListener('blur', applyZoom);
+  zoomBox.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') { event.preventDefault(); applyZoom(); zoomBox.select(); }
+    else if (event.key === 'Escape') { event.preventDefault(); zoomBox.value = shownZoom; zoomBox.select(); }
+  });
   $('#pdf-back').addEventListener('click', () => pdf?.back());
   $('#to-pdf').addEventListener('click', toPdf);
   $('#problems-toggle').addEventListener('click', () => {

@@ -90,13 +90,12 @@ export function parseClaudeEvent(e,state={}) {
   if(e.type==='user'&&Array.isArray(e.message?.content))for(const block of e.message.content)if(block.type==='tool_result'){
     if(known.has(block.tool_use_id))emit('tool',{id:block.tool_use_id,status:block.is_error?'error':'complete',
       summary:computerResultSummary(block.content),nativeType:'tool_use',scope});
-    else if(publicTools.has(block.tool_use_id)||!state.computerTurn&&!state.historyImport)
+    else if(publicTools.has(block.tool_use_id)||!state.historyImport)
       emit('tool',{id:block.tool_use_id,status:block.is_error?'error':'complete',output:blockText(block.content),nativeType:'tool_use',scope});
   }
   if(e.type==='tool_progress')emit('tool',{id:e.tool_use_id,name:e.tool_name,status:'running',durationMs:e.elapsed_time_seconds*1000,
     scope:scope&&scope!==e.tool_use_id?scope:undefined,nativeType:'tool_use'});
   if(e.type==='system'&&['task_started','task_progress','task_updated','task_notification'].includes(e.subtype)){
-    if(state.computerTurn)return events;
     if(isPreviousSessionTaskNotice(e,state)){
       emit('notice',{text:'上一轮有后台命令未完成。这是旧任务的通知，不表示本次请求已停止；旧命令是否留下结果需查看原日志。'});
       return events;
@@ -121,7 +120,7 @@ export function parseClaudeEvent(e,state={}) {
     if(modelUsage?.contextWindow){state.windowTokens=modelUsage.contextWindow;emit('context',{context:claudeContext(state.requestUsage,state.windowTokens,state.model)});}
     for(const denied of e.permission_denials||[])emit('tool',{id:denied.tool_use_id,name:denied.tool_name,input:denied.tool_input,status:'denied'});
     if(e.permission_denials?.length)emit('notice',{text:`${e.permission_denials.length} 个操作未获权限，未执行。`});
-    if(failed)emit('error',{message:state.computerTurn?'Claude 电脑操作轮次未正常结束。':(e.errors||[]).join('\n')||e.result||e.subtype});
+    if(failed)emit('error',{message:(e.errors||[]).join('\n')||e.result||e.subtype});
   }
   return events;
 }

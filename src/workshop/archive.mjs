@@ -8,7 +8,7 @@ const inflate = promisify(inflateRaw);
 const MiB = 1024 * 1024;
 export const bounds = Object.freeze({ zip: 96 * MiB, expanded: 160 * MiB, file: 40 * MiB,
   count: 1500, manifest: 512 * 1024, catalog: 4 * MiB, preview: 256 * 1024 });
-export const themeBounds = Object.freeze({ ...bounds, zip: 24 * MiB, expanded: 24 * MiB, file: 16 * MiB, count: 32 });
+export const themeBounds = Object.freeze({ ...bounds, zip: 24 * MiB, expanded: 24 * MiB, file: 16 * MiB, count: 31 });
 export const sha256 = data => createHash('sha256').update(data).digest('hex');
 export function failure(message, status = 400) {
   return Object.assign(new Error(message), { status });

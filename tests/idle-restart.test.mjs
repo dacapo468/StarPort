@@ -392,7 +392,7 @@ for(const mode of ['legacy Edge','busy on recheck','new runtime','retry succeeds
   });
 }
 
-test('the fresh server serves four All Hands seats and shuts down with a live Edge poll',async t=>{
+test('the fresh server serves five All Hands seats and shuts down with a live Edge poll',async t=>{
   const dataDir=await mkdtemp(join(tmpdir(),'starport-edge-shutdown-'));
   let close, allowClose;
   const closing=new Promise(resolve=>{allowClose=resolve;});
@@ -418,7 +418,7 @@ test('the fresh server serves four All Hands seats and shuts down with a live Ed
     const hands=collaborations.find(template=>template.id==='builtin_all_hands');
     assert.equal(hands.name,'军师点头再动手');
     assert.deepEqual(hands.roles.map(({id,name})=>[id,name]),[
-      ['commander','总指挥'],['scout','侦察与调研'],['builder','核心执行'],['inspector','副脑 · 方案审计与漏洞排查']
+      ['commander','总指挥'],['scout','侦察与调研'],['designer','创作与设计'],['builder','核心执行'],['inspector','副脑 · 方案审计与漏洞排查']
     ]);
     const swarm=collaborations.find(template=>template.id==='builtin_swarm');
     assert.equal(swarm.name,'伙伴们！出动！');

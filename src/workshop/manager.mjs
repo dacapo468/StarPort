@@ -1,11 +1,12 @@
 import { readFileSync, existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 import sharp from 'sharp';
 import { check, failure, bounds, sha256 } from './archive.mjs';
-import { parseJson, verifyCatalog, openPackage, isId } from './format.mjs';
+import { parseJson, verifyCatalog, openPackage, isId, retiredIds } from './format.mjs';
 import { catalogName, readSeed, validateCatalogEdition } from './catalog-version.mjs';
 import { PackageStorage, atomicWrite, regularFile } from './storage.mjs';
 import { FirstView } from './first-view.mjs';
@@ -23,6 +24,7 @@ const version = bundled('../../package.json').version;
 const refreshInterval = 6 * 3600 * 1000;
 const dataTypes = new Set(['workflow', 'companion', 'player']);
 const artwork = item => item.source === 'official' && ['portrait', 'world'].includes(item.type);
+const retired = item => item.source === 'official' && retiredIds.has(item.id);
 const needsConsent = item => item.source === 'community' && item.type === 'plugin';
 
 function message(error) {
@@ -40,8 +42,8 @@ function legacyVersion(dataDir) {
     if (/^0\.3\.[0-5]$/.test(version)) return version;
   } catch { /* A clean installation has no legacy defaults. */ }
 }
-export async function validateData(item, manifest, files) {
-  if (dataTypes.has(item.type) || item.type === 'theme') return validateWorkshopData(manifest, files);
+export async function validateData(item, manifest, files, themeOptions) {
+  if (dataTypes.has(item.type) || item.type === 'theme') return validateWorkshopData(manifest, files, themeOptions);
   if (item.type === 'portrait' && item.source === 'community') {
     const bytes = files.get(manifest.entry);
     check(bytes?.length && bytes.length <= 16 * 1024 * 1024 && files.size <= 3, '立绘文件过大或缺失');
@@ -67,7 +69,7 @@ export class Workshop {
     managed = !!release || !existsSync(new URL('../../public/world/companion-portraits/chatgpt.png', import.meta.url)),
     initialCatalog, publicKeys = keys,
     appVersion = release?.version || version, localDir = sourceDir(root), fetcher, mirror, preferChina,
-    autoRefresh = managed, themes, storage = new PackageStorage(dataDir, publicKeys) } = {}) {
+    autoRefresh = managed, avatarRetryDelays = [5_000, 20_000, 60_000, 300_000], themes, storage = new PackageStorage(dataDir, publicKeys) } = {}) {
     this.root = root;
     this.themes = themes;
     this.store = store;
@@ -93,6 +95,7 @@ export class Workshop {
     this.downloading = new Map();
     this.previews = new Map();
     this.avatarPreviews = new Map();
+    this.avatarRetryDelays = avatarRetryDelays;
     this.download = limitConcurrency(3);
     this.smallDownload = limitConcurrency(4);
     this.switching = Promise.resolve();
@@ -107,9 +110,9 @@ export class Workshop {
     } else seed = readSeed(moduleRoot, this.version, this.keys);
     this.activeEdition = seed.name;
     this.seed = seed.document;
-    this.releaseItems = new Map(this.seed.items.map(item => [item.id, item]));
+    this.releaseItems = new Map(this.seed.items.filter(item => !retired(item)).map(item => [item.id, item]));
     this.firstView = managed && root ? new FirstView(root, this.releaseItems) : null;
-    this.localItems = new Set(!managed ? this.seed.items.filter(item =>
+    this.localItems = new Set(!managed ? [...this.releaseItems.values()].filter(item =>
       item.source === 'official' && existsSync(join(root, item.entry))).map(item => item.id) : []);
     this.portraitCache = new PortraitPreviewCache(dataDir);
     this.portraitDownloads = new PortraitDownloads((item, signal) => this.sources.get(item, { signal }),
@@ -123,8 +126,8 @@ export class Workshop {
   useCatalog(document) {
     const previous = this.items;
     this.document = document;
-    this.items = new Map(document.items.map(item => [item.id, item]));
-    for (const original of this.seed.items) {
+    this.items = new Map(document.items.filter(item => !retired(item)).map(item => [item.id, item]));
+    for (const original of this.releaseItems.values()) {
       const next = this.items.get(original.id);
       // A remote directory cannot reassign an official ID. Defaults and their
       // supported variants are fixed by this client release's gallery metadata.
@@ -214,6 +217,8 @@ export class Workshop {
         if (this.localItems.has(id)) continue;
         this.inactive.set(id, pointer.item);
         const { item, migrating } = pointer;
+        // Its code is never read or started. The receipt stays so the user can remove it.
+        if (retired(item)) { this.errors.set(id, retiredIds.get(id)); continue; }
         if (!semver.satisfies(this.version, item.engine) && !this.canKeepLegacyArtwork(item)) {
           const upgrade = await this.bundledReplacement(item);
           check(upgrade, '已安装的包与当前星港版本不兼容', 409);
@@ -223,7 +228,7 @@ export class Workshop {
           continue;
         }
         const { record, files } = await this.storage.readVersion(item);
-        const payload = await validateData(record, record.manifest, files);
+        const payload = await validateData(record, record.manifest, files, { measure: pointer.adaptiveTheme === true });
         pending.set(id, { record, payload, migrating });
       } catch (error) { this.errors.set(id, message(error)); }
     }
@@ -241,7 +246,8 @@ export class Workshop {
           try {
             await this.activate({ ...record, hydrating: true, migrating }, payload);
             if (upgrade) {
-              try { await this.storage.commit(id, { item: upgrade.item, ...(migrating ? { migrating: true } : {}) }); }
+              try { await this.storage.commit(id, { item: upgrade.item, ...(migrating ? { migrating: true } : {}),
+                ...(record.type === 'theme' ? { adaptiveTheme: true } : {}) }); }
               catch (error) { await this.deactivate(record); throw error; }
             }
           } catch (error) {
@@ -336,26 +342,65 @@ export class Workshop {
     check(spec && this.managed, '头像图片不存在', 404);
     const id = companionWorldPack(name);
     const key = this.items.get(id)?.preview?.sha256;
-    const fallback = { mime: 'image/svg+xml', safe: name, placeholder: true,
+    const picture = (bytes, placeholder) => ({ safe: name, bytes, mime: 'image/webp', placeholder });
+    // Read this release's own picture directly. It must not wait for a download
+    // slot, the network or the deadline below.
+    const bundled = await this.bundledAvatar(id, name);
+    if (bundled && (!key || key === bundled.sha256)) return picture(bundled.bytes);
+    if (key) {
+      let entry = this.avatarPreviews.get(id);
+      if (entry?.key !== key) {
+        clearTimeout(entry?.timer);
+        entry = { key, attempts: 0 };
+        this.avatarPreviews.set(id, entry);
+        this.loadAvatar(id, entry);
+      }
+      // With a picture to show meanwhile, there is nothing to wait for.
+      if (entry.loading && !bundled) {
+        let timer;
+        await Promise.race([entry.loading, new Promise(resolve => { timer = setTimeout(resolve, 1200); timer.unref(); })]);
+        clearTimeout(timer);
+      }
+      if (entry.bytes) return picture(entry.bytes);
+      // Tell open pages when the real picture arrives.
+      entry.late = true;
+    }
+    if (bundled) return picture(bundled.bytes, true);
+    return { mime: 'image/svg+xml', safe: name, placeholder: true,
       bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
         '<text x="32" y="46" font-size="42" text-anchor="middle" fill="#8295ad">' + spec.avatar + '</text></svg>') };
-    if (!key) return fallback;
-    const known = this.avatarPreviews.get(id);
-    if (known?.key === key && known.until > Date.now()) return known.promise;
-    const entry = { key, until: Infinity };
-    this.avatarPreviews.set(id, entry);
-    let late = false, timer;
-    const fetch = this.previewBytes(id).then(bytes => {
-      const result = { safe: name, bytes, mime: 'image/webp' };
-      entry.promise = Promise.resolve(result);
-      if (late && this.avatarPreviews.get(id) === entry) this.emit(id, 'avatar');
-      return result;
-    }).catch(() => { entry.until = Date.now() + 30000; return fallback; });
-    const deadline = new Promise(resolve => {
-      timer = setTimeout(() => { late = true; resolve(fallback); }, 1200);
-      timer.unref();
-    });
-    return entry.promise = Promise.race([fetch, deadline]).finally(() => clearTimeout(timer));
+  }
+  // Installed releases carry these pictures in first-view, a checkout in the art folder.
+  async bundledAvatar(id, name) {
+    const item = this.releaseItems.get(id);
+    const file = item?.preview;
+    if (!file || item.source !== 'official') return null;
+    const packaged = await this.firstView?.preview(item);
+    if (packaged) return { bytes: packaged, sha256: file.sha256 };
+    try {
+      const bytes = await regularFile(join(this.root, 'public/world/companion-avatars/default'),
+        name.replace(/\.png$/, '.webp'), bounds.preview);
+      return sha256(bytes) === file.sha256 ? { bytes, sha256: file.sha256 } : null;
+    } catch { return null; }
+  }
+  loadAvatar(id, entry) {
+    const current = () => !this.controller.signal.aborted && this.avatarPreviews.get(id) === entry;
+    clearTimeout(entry.timer);
+    entry.loading = this.previewBytes(id).then(bytes => {
+      if (!current()) return;
+      entry.bytes = bytes;
+      if (entry.late) this.emit(id, 'avatar');
+    }).catch(() => {
+      if (!current()) return;
+      const delay = this.avatarRetryDelays[Math.min(entry.attempts++, this.avatarRetryDelays.length - 1)];
+      entry.timer = setTimeout(() => { if (current()) this.loadAvatar(id, entry); }, delay);
+      entry.timer.unref();
+    }).finally(() => { entry.loading = null; });
+  }
+  // Give consumers that cache by URL a new address once a late picture is ready.
+  avatarVersion(name) {
+    const entry = this.avatarPreviews.get(companionWorldPack(name));
+    return entry?.late && entry.bytes ? entry.key.slice(0, 16) : '';
   }
   async previewBytes(id) {
     check(!this.controller.signal.aborted, '工坊已关闭', 503);
@@ -463,7 +508,7 @@ export class Workshop {
       included: !!(hasPortrait || (bundled && this.firstView.world.includes(id))),
       removing: this.removing.has(id), cleanupPending: Boolean(cleanup),
       offlineInstall: !!(bundled && this.firstView.archives.has(id)),
-      installed: !!installedVersion, installedVersion, repair: this.inactive.has(id),
+      installed: !!installedVersion, installedVersion, retired: retired(item), repair: this.inactive.has(id) && !retired(item),
       compatible: semver.satisfies(this.version, item.engine),
       updateAvailable: !!current && semver.gt(item.version, current.version),
       status: this.downloading.has(id) ? 'downloading' : error ? 'error' : installedVersion ? 'installed' : 'idle',
@@ -506,7 +551,8 @@ export class Workshop {
         if (!active()) return;
         this.useCatalog(next);
         this.activeEdition = edition;
-        for (const [id, entry] of this.avatarPreviews) if (entry.until !== Infinity) this.avatarPreviews.delete(id);
+        // The source works again, so do not wait for the next scheduled attempt.
+        for (const [id, entry] of this.avatarPreviews) if (!entry.bytes && !entry.loading) this.loadAvatar(id, entry);
         this.cachedAt = new Date().toISOString();
         this.error = '';
         this.offline = false;
@@ -616,9 +662,11 @@ export class Workshop {
           check(this.items.get(id)?.signature === item.signature && this.records.get(id) === before && this.inactive.get(id) === broken,
             '工坊包已变更，请重试', 409);
           this.dependencies(item);
+          const previousPointer = record.type === 'theme' && (before || broken) ? await this.storage.readPointer(id) : null;
           await this.activate(record, payload, before);
           try {
-            await this.storage.commit(id, { item, ...(needsConsent(item) ? { confirmedHash: item.sha256 } : {}) });
+            await this.storage.commit(id, { item, ...(needsConsent(item) ? { confirmedHash: item.sha256 } : {}),
+              ...(record.type === 'theme' ? { adaptiveTheme: true } : {}) });
           } catch (error) {
             if (before) await this.reactivate(before);
             else await this.deactivate(record);
@@ -627,7 +675,7 @@ export class Workshop {
           if (record.type === 'theme') {
             try { this.themes?.track(record.id, payload.theme); }
             catch (error) {
-              await this.storage.commit(id, before ? { item: (({ dir, manifest, ...item }) => item)(before) } : broken ? { item: broken } : { removed: true });
+              await this.storage.commit(id, previousPointer || { removed: true });
               throw error;
             }
           }
@@ -689,6 +737,8 @@ export class Workshop {
       if (listing.type === 'portrait') await this.invalidatePortraits(new Set([id]));
       try {
         await this.storage.discardInactive(listing);
+        // Its own page used to clear this download. Nothing else can now.
+        if (retired(listing) && this.dataDir) await rm(join(this.dataDir, 'plugins', id), { recursive: true, force: true });
         await this.storage.commit(id, { removed: true });
         this.cleanupPending.delete(id);
         this.errors.delete(id);
@@ -704,6 +754,7 @@ export class Workshop {
   async close() {
     clearInterval(this.timer);
     this.controller.abort();
+    for (const { timer } of this.avatarPreviews.values()) clearTimeout(timer);
     this.invalidatePortraits();
     await this.ready;
     for (;;) {

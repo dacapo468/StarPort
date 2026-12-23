@@ -961,6 +961,11 @@ export class WorldRealm {
     }
   }
 
+  deletePortraitUpload(companionId, selection) {
+    const comp = this.readCompanionsFromDb().find(comp => comp.id === companionId);
+    return this.portraitGallery.removeUpload(comp, this.listPortraits(), this.portraitBindings(), selection);
+  }
+
   deletePortrait(name) {
     const safe = validPortraitFilename(name);
     try { rmSync(join(this.portraitsDir, safe), { force: true }); } catch {}
@@ -971,11 +976,13 @@ export class WorldRealm {
     let entries = [];
     try { entries = readdirSync(this.companionAvatarsDir, { withFileTypes: true }); } catch { return []; }
     const list = [];
+    const builtin = new Set(BUILTIN_COMPANION_SPECS.map(spec => spec.avatarImage));
     const append = (filename, full) => {
       let info;
       try { info = statSync(full); } catch { return; }
       const stem = basename(filename, extname(filename));
       list.push({ filename, label: prettyAvatarLabel(stem), size: info.size, updatedAt: info.mtime.toISOString(),
+        ...(builtin.has(filename) ? {} : { custom: true }),
         url: '/api/world/companion-avatar?name=' + encodeURIComponent(filename) + '&t=' + Math.floor(info.mtimeMs) });
     };
     for (const entry of entries) {
@@ -987,9 +994,11 @@ export class WorldRealm {
       if (local.has(avatarImage)) continue;
       const installed = this.workshop?.asset('/world/companion-avatars/' + avatarImage);
       if (installed) append(avatarImage, installed);
-      else if (this.workshop?.managed) list.push({ filename: avatarImage,
-        label: prettyAvatarLabel(basename(avatarImage, '.png')), size: 0,
-        url: '/api/world/companion-avatar?name=' + encodeURIComponent(avatarImage) });
+      else if (this.workshop?.managed) {
+        const version = this.workshop.avatarVersion?.(avatarImage);
+        list.push({ filename: avatarImage, label: prettyAvatarLabel(basename(avatarImage, '.png')), size: 0,
+          url: '/api/world/companion-avatar?name=' + encodeURIComponent(avatarImage) + (version ? '&v=' + version : '') });
+      }
     }
     return list.sort((a, b) => a.filename.localeCompare(b.filename));
   }
@@ -1038,8 +1047,36 @@ export class WorldRealm {
 
   deleteCompanionAvatar(name) {
     const safe = validPortraitFilename(name);
-    try { rmSync(join(this.companionAvatarsDir, safe), { force: true }); } catch {}
-    return { ok: true, companionAvatars: this.listCompanionAvatars() };
+    if (BUILTIN_COMPANION_SPECS.some(spec => spec.avatarImage === safe.toLowerCase())) throw fail('内置头像不能删除');
+    rmSync(join(this.companionAvatarsDir, safe), { force: true });
+    const db = this.store.db;
+    // Everyone still using the picture goes back to the default: a built-in companion's own
+    // avatar, otherwise the initial. Project settings follow the companion again.
+    const reset = {};
+    withTx(db, () => {
+      const save = db.prepare('UPDATE companions SET data=?, updated=? WHERE id=?');
+      for (const row of db.prepare("SELECT id,data FROM companions WHERE json_extract(data,'$.avatarImage')=?").all(safe)) {
+        const data = JSON.parse(row.data);
+        data.avatarImage = BUILTIN_COMPANION_SPECS.find(spec => spec.id === data.builtinKey)?.avatarImage || '';
+        reset[row.id] = data.avatarImage;
+        save.run(JSON.stringify(data), new Date().toISOString(), row.id);
+      }
+      for (const table of ['room_members', 'project_members']) {
+        if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)) continue;
+        db.prepare(`UPDATE ${table} SET member_config=json_remove(member_config,'$.avatarImage')
+          WHERE json_valid(member_config) AND json_extract(member_config,'$.avatarImage')=?`).run(safe);
+      }
+      const configs = this.store.setting('workflows.workbenchConfigs', {}) || {};
+      if (Object.values(configs).some(config => config?.avatarImage === safe)) {
+        this.store.setSetting('workflows.workbenchConfigs', Object.fromEntries(Object.entries(configs).map(([id, config]) => {
+          if (config?.avatarImage !== safe) return [id, config];
+          const { avatarImage, ...rest } = config;
+          return [id, rest];
+        })));
+      }
+    });
+    this.store.intimacy?.broadcast('workflows', { reason: 'workbench' });
+    return { ok: true, companionAvatars: this.listCompanionAvatars(), reset };
   }
 
   companionBehaviors() {
@@ -2409,6 +2446,9 @@ export class WorldRealm {
       }
       if (path === '/api/world/portrait' && method === 'DELETE') {
         const input = await read();
+        if (Object.hasOwn(input, 'companionId')) {
+          return { status: 200, data: { gallery: this.deletePortraitUpload(input.companionId, input.selection) } };
+        }
         return { status: 200, data: this.deletePortrait(input.name) };
       }
       if (path === '/api/world/companion-avatar' && method === 'GET') {

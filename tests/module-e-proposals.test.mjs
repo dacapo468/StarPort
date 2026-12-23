@@ -22,7 +22,7 @@ function fixture(t){
   return {store,project,chat,user,proposal,saved,candidates,propose,capture};
 }
 
-test('only actual project writes earn saved receipts; pending records survive retries and disabling review',async t=>{
+test('only actual project writes earn saved receipts; a restored record stays pending when proposed again',async t=>{
   const {store,project,proposal,saved,candidates,propose,capture}=fixture(t),m=store.memory;
   const first=await propose({});
   assert.equal(first.status,'confirmed');
@@ -30,19 +30,16 @@ test('only actual project writes earn saved receipts; pending records survive re
   const epoch=m.epoch;
   assert.equal((await propose({})).status,'unchanged');assert.deepEqual(capture({}),[]);
   assert.equal(m.epoch,epoch);assert.deepEqual(saved,[first.id]);
-  store.workbench.update(project.id,{manual_review:true});
-  const pending=await propose({kind:'value',title:'可靠性',content:'保留审阅'});
-  store.workbench.update(project.id,{manual_review:false});
-  await propose({content:'保留审阅'});
   const archived=m.create({...proposal,project_id:project.id,content:'旧备份未审核'},{origin:'backup'});
   capture({content:'旧备份未审核'});
-  assert.equal(m.get(archived.id).status,'candidate');assert.equal(m.get(pending.id).status,'candidate');
-  assert.deepEqual(saved,[first.id]);assert.ok(candidates.includes(pending.id));
-  const colliding=capture({title:'  测温　',content:'规范化标题冲突'});
-  assert.equal(m.get(colliding[0]).status,'candidate');assert.deepEqual(saved,[first.id]);
+  assert.equal(m.get(archived.id).status,'candidate');
+  assert.deepEqual(saved,[first.id]);
+  assert.deepEqual(capture({title:'  测温　',content:'规范化标题冲突'}),[]);
+  assert.equal(saved.length,2);assert.equal(m.get(saved[1]).status,'confirmed');
+  assert.equal(m.get(first.id).content,proposal.content);assert.deepEqual(candidates,[]);
 });
 
-test('supersedes updates only the unedited revision read by the model; other changes await review',async t=>{
+test('supersedes replaces only the current revision; an outdated or conflicting one is never overwritten',async t=>{
   const {store,project,propose,saved,capture}=fixture(t),m=store.memory;
   const initial=await propose({}),id=initial.id;
   const base={supersedes:id,target_revision:1};
@@ -50,33 +47,39 @@ test('supersedes updates only the unedited revision read by the model; other cha
   assert.equal(update.id,id);assert.equal(update.status,'confirmed');assert.equal(m.get(id).revision,2);
   assert.deepEqual(saved,[id,id]);
   const stale=await propose({...base,content:'陈旧的提议'});
-  assert.equal(stale.status,'candidate');
-  assert.equal(m.get(stale.id).supersedes,id);
+  assert.equal(stale.status,'revise');assert.deepEqual(saved,[id,id]);
   assert.equal(m.get(id).content,'记录室外温度');
   m.update(id,{revision:2,kind:'fact',title:'人工核对'});
-  const protectedItem=capture({title:'人工核对',supersedes:id,target_revision:3,content:'修改保护条目'});
-  assert.equal(m.get(protectedItem[0]).status,'candidate');assert.equal(m.get(id).user_edited,1);
+  assert.deepEqual(capture({title:'人工核对',supersedes:id,target_revision:3,content:'修改人工条目'}),[]);
+  assert.equal(m.get(id).content,'修改人工条目');assert.equal(m.get(id).user_edited,1);
   const manual=m.create({kind:'fact',title:'手写',content:'用户写的正文',project_id:project.id},{confirmed:true});
-  assert.equal((await propose({title:'手写',supersedes:manual.id,target_revision:1,content:'覆盖手写'})).status,'candidate');
+  assert.equal((await propose({title:'手写',supersedes:manual.id,target_revision:1,content:'更新手写'})).id,manual.id);
   const ordinary=await propose({title:'另一测点',content:'采集远端'});
   store.memorySync={blockedMemoryIds:()=>new Set([ordinary.id]),rememberCandidate(){}};
-  assert.equal((await propose({title:'另一测点',supersedes:ordinary.id,target_revision:1,content:'条目同步冲突'})).status,'candidate');
+  const beside=await propose({title:'另一测点',supersedes:ordinary.id,target_revision:1,content:'条目同步冲突'});
+  assert.equal(beside.status,'confirmed');assert.notEqual(beside.id,ordinary.id);assert.equal(m.get(ordinary.id).content,'采集远端');
   store.memorySync.blockedProjectReview=()=>true;
-  assert.equal((await propose({title:'第三测点',content:'项目审核开关同步冲突'})).status,'candidate');
+  assert.equal((await propose({title:'第三测点',content:'项目同步冲突'})).status,'confirmed');
   delete store.memorySync;
 });
 
-test('omitted scopes stay with the project; global evidence must describe a durable personal attribute',async t=>{
-  const {store,project,propose,capture}=fixture(t);
+test('omitted scopes stay with the project; global proposals are judged by meaning, not by fixed phrases',async t=>{
+  const {store,project,user,propose,capture}=fixture(t);
   for(const kind of ['fact','knowledge','goal','value','preference']){
     const row=await propose({kind,title:kind,content:kind+' 属于项目'});
     assert.equal(store.memory.get(row.id).project_id,project.id);
   }
   const personal={scope:'global',kind:'preference',title:'回答风格',content:'用户喜欢简洁作答',evidence:'我一直偏好简洁作答'};
-  const row=await propose(personal);assert.equal(row.status,'candidate');assert.equal(store.memory.get(row.id).project_id,null);
-  for(const fields of [{kind:'knowledge'},{content:'这个项目只保留一种输出'},{evidence:'今天把输出改为 CSV'}]){
-    await assert.rejects(propose({...personal,...fields}),/长期记忆/);
+  for(const [index,evidence] of ['我一直偏好简洁作答','我日常用 Edge 用得最多','我想要看清未来，这是我现在最想做的事情','今天说清楚：别再替我下结论'].entries()){
+    if(index)user.content+='\n'+evidence;
+    const row=await propose({...personal,title:'第'+index+'条',content:'内容'+index,evidence});
+    assert.equal(row.status,'candidate');assert.equal(store.memory.get(row.id).project_id,null);
+  }
+  for(const fields of [{kind:'knowledge'},{evidence:'用户没有说过的话'},{content:'password: ExampleSecret'}]){
+    const before=store.memory.list({view:'candidate'}).total;
+    await assert.rejects(propose({...personal,...fields}));
     assert.deepEqual(capture({...personal,...fields}),[]);
+    assert.equal(store.memory.list({view:'candidate'}).total,before);
   }
 });
 

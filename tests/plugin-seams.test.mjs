@@ -41,18 +41,8 @@ test('official plugins mount and unmount routes, polls and assets while mobile r
   }
   const initial = await catalog();
   const flags = id => initial.plugins.filter(p => p.id === id).map(p => [p.defaultEnabled, p.enabled, p.active]);
-  assert.deepEqual(initial.plugins.map(p => p.id), ['citation-check', 'computer-use', 'edge-bridge', 'focus-timer', 'latex', 'music', 'voice-input']);
+  assert.deepEqual(initial.plugins.map(p => p.id), ['citation-check', 'edge-bridge', 'focus-timer', 'latex', 'music', 'voice-input']);
   assert.deepEqual(flags('voice-input'), [[true, true, true]]);
-  assert.deepEqual(flags('computer-use'), [[false, false, false]]);
-  assert.equal((await call('/api/computer-use','POST',{action:'state'})).status,404);
-  assert.equal((await toggle('computer-use',true)).status,200);
-  assert.equal((await call('/api/computer-use','POST',{action:'state'})).status,403);
-  const computerLocal={...headers,Origin:base};
-  assert.equal((await call('/api/computer-use','POST',{action:'state'},computerLocal)).status,200);
-  assert.equal((await call('/api/computer-use/stop','POST',{},computerLocal)).status,200);
-  assert.equal((await call('/plugins/computer-use/computer-use.js')).status,200);
-  assert.equal((await toggle('computer-use',false)).status,200);
-  assert.equal((await call('/plugins/computer-use/computer-use.js')).status,404);
   assert.deepEqual(flags('edge-bridge'), [[false, false, false]]);
   assert.deepEqual(flags('citation-check'), [[true, true, true]]);
   assert.deepEqual(flags('focus-timer'), [[true, true, true]]);
@@ -117,34 +107,6 @@ test('official plugins mount and unmount routes, polls and assets while mobile r
   const pairing = await hub.mobileLink.issuePairing();
   const { deviceToken } = await (await call('/api/mobile/pair', 'POST', { code: pairing.code }, {}, remote)).json();
   const device = { 'X-Starport-Device': deviceToken };
-  assert.equal((await toggle('computer-use',true)).status,200);
-  const remoteComputer={...device,Origin:remote};
-  assert.equal((await call('/api/computer-use','POST',{action:'state'},remoteComputer,remote)).status,403);
-  assert.equal((await call('/api/computer-use/stop','POST',{},remoteComputer,remote)).status,403);
-  const computerChat=hub.store.newChat({title:'Local approval fixture',workspace:dataDir,provider:'codex'});
-  let answerCount=0,steerCount=0;
-  const computerRun={id:'local-only-run',provider:'codex',turnMcp:{close(){}},controller:new AbortController(),
-    approvals:new Map([['7',{id:'7',kind:'permission',params:{toolName:'Desk fixture'}}]]),inputChain:Promise.resolve(),
-    control:{inputMode:'steer',answer:async()=>{answerCount++;},steer:async()=>{steerCount++;}}};
-  hub.runner.active.set(computerChat.id,computerRun);
-  try{
-    const path='/api/chats/'+computerChat.id;
-    const response=await call(path,'GET',undefined,remoteComputer,remote);
-    const remoteState=await response.json();
-    assert.equal(response.status,200,JSON.stringify(remoteState));
-    assert.deepEqual(remoteState.run.approvals,[]);
-    const liveResponse=await call('/api/live?chatId='+computerChat.id,'GET',undefined,remoteComputer,remote);
-    const remoteLive=await liveResponse.json();
-    assert.equal(liveResponse.status,200,JSON.stringify(remoteLive));
-    assert.deepEqual(remoteLive.run.approvals,[]);
-    assert.equal((await call(path+'/approval','POST',{id:'7',runId:computerRun.id,decision:'accept'},remoteComputer,remote)).status,403);
-    assert.equal((await call(path+'/guidance','POST',{runId:computerRun.id,clientId:'remote-turn',text:'blocked'},remoteComputer,remote)).status,403);
-    assert.equal((await call(path+'/approval','POST',{id:'7',runId:'old-run',decision:'accept'},computerLocal)).status,409);
-    assert.deepEqual([answerCount,steerCount],[0,0]);
-  }finally{hub.runner.active.delete(computerChat.id);}
-  const beforeClear=await (await call('/api/computer-use','POST',{action:'state'},computerLocal)).json();
-  assert.equal((await call('/api/computer-use','POST',{action:'clear-and-disable',version:beforeClear.version},computerLocal)).status,200);
-  assert.equal((await call('/api/computer-use','POST',{action:'state'},computerLocal)).status,404);
   assert.equal((await call('/api/plugins/catalog', 'GET', undefined, device, remote)).status, 200);
   const blocked = await call('/api/plugins/edge-bridge', 'PATCH', { enabled: false }, device, remote);
   assert.equal(blocked.status, 403);

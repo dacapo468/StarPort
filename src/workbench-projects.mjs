@@ -6,6 +6,8 @@ function migratedId(...parts) {
   const h = hash(['starport-workbench-v1', ...parts]);
   return [h.slice(0,8), h.slice(8,12), '8'+h.slice(13,16), 'a'+h.slice(17,20), h.slice(20,32)].join('-');
 }
+// Copies made from a legacy folder keep this ID shape on every synced computer.
+export const isMigratedId = id => id[14] === '8';
 const missing = () => Object.assign(new Error('工作台项目不存在'), {status:404});
 const fingerprint = row => hash([row.kind,row.title,row.content,row.status,row.origin,row.evidence,row.source_title,row.source_provider]);
 export {fingerprint as legacyMemoryFingerprint};
@@ -493,6 +495,8 @@ export class WorkbenchProjects {
       const patch={project_id:projectId};
       if(chat.follow_project&&project)Object.assign(patch,{workspace:project.workspace,_keepFoldersList:project.workspaces,follow_project:1});
       this.store.updateChat(id,patch);
+      // A saved place belongs to the old project; start at the top of the new one.
+      if(chat.project_id!==projectId)this.store.touchChatActivity(id);
       if(!project)this.db.prepare('UPDATE chats SET follow_project=0 WHERE id=?').run(id);
       this.store.projectFolders?.sync([id]);
       return this.store.chat(id);

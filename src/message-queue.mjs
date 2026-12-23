@@ -159,7 +159,7 @@ export class MessageQueue {
   }
   // attachments: metadata of rows the caller has already checked; they go out with the message.
   // collab / workflow / provider+options: the target architecture or model this draft waits to run with.
-  add(chatId,{text,clientId,replyTo,attachments=[],collab=null,workflow=null,provider=null,options=null,companion,runRef=null,request=null}={}){
+  add(chatId,{text,clientId,replyTo,attachments=[],collab=null,workflow=null,provider=null,options=null,companion,runRef=null,request=null,themeTurn=null}={}){
     validateInput(text);if(typeof clientId!=='string'||!/^[-\w]{1,100}$/.test(clientId))throw new Error('排队消息标识无效');
     const collabTarget=normalizeCollab(collab),workflowTarget=normalizeWorkflow(workflow);
     if(collabTarget&&workflowTarget)throw new Error('不能同时指定协作架构和工作流');
@@ -173,8 +173,9 @@ export class MessageQueue {
     const original=(attachments.length?text+'\0'+attachments.map(row=>row.id).join(','):text)+targetKey;
     const hash=(version)=>createHash('sha256').update(original+(version>=2&&cleanComp?.gearId?'\0gear:'+cleanComp.gearId:'')+
       (version>=3&&explicitTool?'\0bare-tool':'')+
-      (version>=4&&collabTarget?.snapshot?'\0seats:'+JSON.stringify(stable(collabTarget.snapshot)):'')).digest('hex');
-    const inputHash=hash(4);
+      (version>=4&&collabTarget?.snapshot?'\0seats:'+JSON.stringify(stable(collabTarget.snapshot)):'')+
+      (version>=5&&themeTurn?'\0theme:'+JSON.stringify(stable(themeTurn)):'')).digest('hex');
+    const hashVersion=themeTurn?5:4,inputHash=hash(hashVersion);
     const old=this.receipt(chatId,clientId);
     if(old){
       if((old.details.inputHash||createHash('sha256').update(old.content).digest('hex'))!==hash(old.details.hashVersion))throw conflict('消息标识已用于另一条消息');
@@ -195,7 +196,7 @@ export class MessageQueue {
     if(this.list(chatId).length>=64)throw conflict('队列已满，请先处理待发送消息');
     const reply=!collabTarget&&!workflowTarget?validateReply(this.store,chatId,replyTo):null,now=new Date().toISOString(),id=randomUUID();
     const rowProvider=explicitProvider?provider:chat.provider;
-    const details={inputHash,hashVersion:4,targetVersion:1,workId:'queue:'+chatId+':'+clientId,...reply?{replyTo:reply}:{},...attachments.length?{attachments}:{},
+    const details={inputHash,hashVersion,targetVersion:1,...themeTurn?{themeTurn}:{},workId:'queue:'+chatId+':'+clientId,...reply?{replyTo:reply}:{},...attachments.length?{attachments}:{},
       ...collabTarget?{collab:collabTarget}:{},...workflowTarget?{workflow:workflowTarget}:{},
       ...cleanOpts?{options:cleanOpts}:{},...(cleanComp||explicitTool)?{companion:cleanComp}:{},...cleanRunRef?{runRef:cleanRunRef}:{}};
     return this.store.memory.atomic(()=>{
@@ -221,12 +222,13 @@ export class MessageQueue {
   }
   beginEdit(chatId,id,revision){const row=this.editable(chatId,id,revision);return this.change(row,'editing',{...row.details,editingFrom:row.state==='editing'?row.details.editingFrom||'held':row.state});}
   cancelEdit(chatId,id,revision){const row=this.editable(chatId,id,revision);return row.state==='editing'?this.change(row,this.isPaused(chatId)?'held':'queued',{...row.details,editingFrom:undefined,revised:true}):row;}
-  edit(chatId,id,revision,text,target=null,attachments){
+  edit(chatId,id,revision,text,target=null,attachments,themeTurn){
     const row=this.editable(chatId,id,revision);
     if(typeof text==='string'&&!text.trim()&&(attachments??row.details.attachments)?.length)text='请查看这些附件。';
     validateInput(text);
     const nextState=this.isPaused(chatId)?'held':'queued';
     const details={...row.details,editingFrom:undefined,revised:true};
+    if(themeTurn!==undefined){if(themeTurn)details.themeTurn=themeTurn;else delete details.themeTurn;}
     if(!row.details.seatSnapshotInvalid||target){delete details.error;delete details.seatSnapshotInvalid;}
     // inputHash identifies the original enqueue request, including after an edit/retry.
     if(attachments!==undefined){

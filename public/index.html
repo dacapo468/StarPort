@@ -108,8 +108,8 @@
   <link rel="stylesheet" href="/spaceport.css">
   <link rel="stylesheet" href="/deep-space.css">
   <link rel="stylesheet" href="/workbench-surfaces.css">
-  <link rel="stylesheet" href="/theme-studio.css">
   <link rel="stylesheet" href="/primitives.css">
+  <link rel="stylesheet" href="/theme-studio.css">
   <link rel="stylesheet" href="/voice-input.css">
   <link rel="stylesheet" href="/files.css">
   <link rel="stylesheet" href="/activity.css">
@@ -166,6 +166,7 @@
   <script defer src="/runtime-restart.js"></script>
   <script defer src="/workbench-drafts.js"></script>
   <script defer src="/theme-wallpaper.js"></script>
+  <script defer src="/theme-mascot.js"></script>
   <script defer src="/theme-studio.js"></script>
   <script defer src="/chat-actions.js"></script>
   <script defer src="/app-start.js"></script>
@@ -894,16 +895,16 @@
           <span class="profile-settings-name"><img class="user-avatar" id="settings-profile-avatar" src="/world/player-avatars/navigator-male.png" alt=""><strong id="settings-profile-name" data-i18n="用户">用户</strong></span>
           <button id="settings-edit-user-profile" type="button" class="secondary-button" aria-haspopup="dialog" data-i18n="编辑个人资料">编辑个人资料</button>
         </div>
-        <div class="settings-row settings-row-stack">
+        <div class="settings-row settings-row-stack theme-gallery">
           <div class="settings-text">
             <h3><b class="i18n-text" data-i18n="界面主题">界面主题</b></h3>
             <p><b class="i18n-text" data-i18n="已连接的手机会同步外观。">已连接的手机会同步外观。</b></p>
           </div>
           <div class="theme-cards" role="group" aria-label="界面主题" data-i18n-aria-label="界面主题">
-            <button type="button" class="theme-card" data-theme-choice="light" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="晴空">晴空</b><small class="i18n-text" data-i18n="自然纸白">自然纸白</small></button>
-            <button type="button" class="theme-card" data-theme-choice="sea" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="蔚蓝">蔚蓝</b><small class="i18n-text" data-i18n="海面与星空">海面与星空</small></button>
-            <button type="button" class="theme-card" data-theme-choice="port" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="星港">星港</b><small class="i18n-text" data-i18n="未来星际飞船港">未来星际飞船港</small></button>
-            <button type="button" class="theme-card" data-theme-choice="deep-space" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="深空">深空</b><small class="i18n-text" data-i18n="星际飞船航站">星际飞船航站</small></button>
+            <button type="button" class="theme-card" data-theme-choice="light" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="晴空">晴空</b></button>
+            <button type="button" class="theme-card" data-theme-choice="sea" aria-pressed="true"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="蔚蓝">蔚蓝</b></button>
+            <button type="button" class="theme-card" data-theme-choice="port" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="星港">星港</b></button>
+            <button type="button" class="theme-card" data-theme-choice="deep-space" aria-pressed="false"><span class="theme-swatch" aria-hidden="true"></span><b class="i18n-text" data-i18n="深空">深空</b></button>
           </div>
         </div>
         <section id="my-themes"></section>

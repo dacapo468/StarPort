@@ -48,7 +48,7 @@ function mp4(bytes) {
   need(!movie.some(box => box.name === 'mvex'));
   const tracks = movie.filter(box => box.name === 'trak');
   need(tracks.length > 0 && tracks.length <= 2);
-  let video = 0;
+  let video = 0, dimensions;
   for (const track of tracks) {
     const list = children(track);
     const tkhd = one(list, 'tkhd', 84);
@@ -60,7 +60,8 @@ function mp4(bytes) {
     const time = timing(media, 'mdhd');
     if (picture) {
       video++;
-      allowed(u32(tkhd.end - 8) / 65536, u32(tkhd.end - 4) / 65536, time.seconds);
+      dimensions = { width: u32(tkhd.end - 8) / 65536, height: u32(tkhd.end - 4) / 65536 };
+      allowed(dimensions.width, dimensions.height, time.seconds);
     }
     const minf = children(one(media, 'minf'));
     const dref = one(children(one(minf, 'dinf')), 'dref', 8);
@@ -126,6 +127,7 @@ function mp4(bytes) {
     need(sample === samples);
   }
   need(video === 1);
+  return dimensions;
 }
 
 function webm(bytes) {
@@ -179,7 +181,7 @@ function webm(bytes) {
   const seconds = (size === 4 ? bytes.readFloatBE(d.start) : bytes.readDoubleBE(d.start)) * timeUnit;
   const tracks = kids(one(segment, 0x1654ae6b));
   need(tracks.length <= 3);
-  let video = 0;
+  let video = 0, dimensions;
   const trackIds = new Set();
   for (const track of tracks.filter(e => e.id === 0xae)) {
     const fields = kids(track);
@@ -192,7 +194,8 @@ function webm(bytes) {
     if (type === 1) {
       need(['V_VP8', 'V_VP9', 'V_AV1'].includes(codec));
       const geometry = kids(one(fields, 0xe0));
-      allowed(integer(one(geometry, 0xb0)), integer(one(geometry, 0xba)), seconds);
+      dimensions = { width: integer(one(geometry, 0xb0)), height: integer(one(geometry, 0xba)) };
+      allowed(dimensions.width, dimensions.height, seconds);
       video++;
     } else need(type === 2 && ['A_OPUS', 'A_VORBIS'].includes(codec));
   }
@@ -213,12 +216,13 @@ function webm(bytes) {
     }
   }
   need(blocks > 0);
+  return dimensions;
 }
 
 export const videoLimit = 16 * 1024 * 1024;
 export function verifyVideo(content, extension) {
   need(content.length >= 32 && content.length <= videoLimit);
-  if (extension === 'mp4') mp4(content);
-  else if (extension === 'webm') webm(content);
-  else need(false);
+  if (extension === 'mp4') return mp4(content);
+  if (extension === 'webm') return webm(content);
+  need(false);
 }

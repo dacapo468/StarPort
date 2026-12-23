@@ -2,12 +2,14 @@ import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {driverError} from './maa-runtime.mjs';
+import {openBrowserWindow} from './maa-driver.mjs';
 
 export const extensionPath=fileURLToPath(new URL('./browser/',import.meta.url));
 const secret=()=>randomBytes(24).toString('base64url');
 const ensure=(ok,code='web_disconnected')=>{if(!ok)throw driverError(code);};
 const errors=new Set(['drop_refused','invalid_control','action_unverified','invalid_coordinates','snapshot_failed','web_disconnected','invalid_parameters',
   'web_changed','web_view_changed','nonempty_document','invalid_write','write_unverified','background_failed',
+  'browser_close_guard','browser_in_use','browser_unavailable','browser_tab_count','browser_restore_first','browser_unverified',
   'web_permission','web_at_limit','web_scroll_unverified','web_busy','authorization_revoked','text_changed','control_changed']);
 const roles=new Set(['Button','Edit','Hyperlink','CheckBox','RadioButton','ComboBox','List','Text','Document','TreeItem','TabItem','ListItem','Slider','Row']);
 function hostName(origin){
@@ -36,11 +38,12 @@ const reply=(res,status,data={})=>{
 
 // The listener exists only during an explicit local pairing or a connected tab. It has
 // no route for submitting commands. Only the authorized gateway calls execute().
-export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,lifeMs=900000,timeoutMs=10000}={}){
+export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,lifeMs=900000,timeoutMs=10000,openWindow=openBrowserWindow}={}){
   let session;
   function finish(s,notify=false){
     if(!s||session!==s)return;
     session=undefined;
+    s.window?.close();
     clearTimeout(s.timer);clearTimeout(s.lost);
     s.waiter?.({stop:true});
     s.pending?.reject(driverError('web_disconnected'));
@@ -75,14 +78,36 @@ export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,l
     if(req.url==='/pair'){
       const payload=await body(req,1024);
       const origin=hostName(payload.origin);
-      ensure(session===s&&!s.target&&origin&&s.code&&payload.code===s.code&&s.until>Date.now());
+      ensure(session===s&&!s.target&&!s.pairing&&origin&&s.code&&payload.code===s.code&&s.until>Date.now());
+      const needsWindow=payload.manageWindow===true||payload.closeWindow===true;
+      if(payload.protocol===2&&payload.browserTools===true&&(payload.focusCheck===true||needsWindow)){
+        const {state,w,h,popupWidth,popupHeight}=payload.bounds??{};
+        ensure(['Chrome','Edge'].includes(payload.family)&&['normal','maximized','fullscreen'].includes(state)&&
+          [w,h,popupWidth,popupHeight].every(v=>Number.isSafeInteger(v)&&v>0&&v<=65536));
+        s.pairing=true;
+        try{
+          s.window=openWindow();
+          const bound=await s.window.request({command:'bind',family:payload.family,state,w,h,popupWidth,popupHeight},9500);
+          ensure(bound==='ok'&&session===s&&s.until>Date.now());
+        }catch{
+          s.window?.close();s.window=null;
+          // Failure to bind a read-only focus probe cannot grant any window
+          // actions. Older systems can still use the extension's own guard.
+          if(needsWindow){reply(res,200,{error:'browser_unavailable'});return;}
+          ensure(session===s&&s.until>Date.now());
+        }finally{s.pairing=false;}
+      }
       s.code=null;
       s.ext=ext;s.token=secret();
       // Never resolve browser windows by page title. Do not send tab ids, URLs or profile paths to agents.
       const id='web-'+secret();
       s.target={kind:'web',name:payload.family==='Edge'?'Edge':'Chrome',title:origin,
         protocol:payload.protocol===2?2:1,background:payload.protocol===2&&payload.background===true,
+        ...payload.protocol===2&&payload.browserTools===true?{browserTools:true,manageWindow:payload.manageWindow===true,allowClose:payload.allowClose===true,closeWindow:payload.closeWindow===true}:{},
         ...payload.protocol===2&&payload.path===true?{path:true}:{},
+        ...s.window&&payload.focusCheck===true?{focusCheck:true}:{},
+        ...payload.protocol===2&&payload.browserTools===true&&payload.screenOnly===true?{screenOnly:true}:{},
+        ...s.window&&payload.manageWindow===true&&payload.resizeOnRestore===true?{resizeOnRestore:true}:{},
         ...payload.protocol===2&&payload.scrollMetrics===true?{scrollMetrics:true}:{},
         ...payload.protocol===2&&payload.passages===true&&payload.textRange===true?{passages:true}:{},
         ...payload.protocol===2&&payload.pageRead===true&&payload.scrollMetrics===true?{pageRead:true}:{},
@@ -99,7 +124,10 @@ export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,l
         hwnd:id,pid:0,created:id,documentId:id,klass:'BrowserTab',x:0,y:0,w:0,h:0,enabled:true,owned:false,minimized:false};
       s.canShare=payload.live===true&&s.target.protocol===2;
       expire(s,lifeMs);touch(s);
-      reply(res,200,{token:s.token,until:s.until,protocol:s.target.protocol,...s.canShare?{live:true}:{},...s.target.textRange?{textRange:true}:{},...s.target.passages?{passages:true}:{},...s.target.tableRows?{tableRows:true}:{},...s.target.inlineText?{inlineText:true}:{},...s.target.cards?{cards:true}:{},...s.target.frames?{frames:true}:{},...s.target.sameOrigin?{sameOrigin:true}:{}});changed();return;
+      reply(res,200,{token:s.token,until:s.until,protocol:s.target.protocol,
+        ...s.target.focusCheck?{focusCheck:true}:{},
+        ...s.target.resizeOnRestore?{resizeOnRestore:true}:{},
+        ...s.target.browserTools?{browserTools:true,manageWindow:s.target.manageWindow,allowClose:s.target.allowClose,closeWindow:s.target.closeWindow}:{},...s.canShare?{live:true}:{},...s.target.textRange?{textRange:true}:{},...s.target.passages?{passages:true}:{},...s.target.tableRows?{tableRows:true}:{},...s.target.inlineText?{inlineText:true}:{},...s.target.cards?{cards:true}:{},...s.target.frames?{frames:true}:{},...s.target.sameOrigin?{sameOrigin:true}:{}});changed();return;
     }
     ensure(s.target&&s.ext===ext&&req.headers.authorization==='Bearer '+s.token);
     const msg=await body(req,req.url==='/result'?13000000:256);
@@ -122,7 +150,7 @@ export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,l
       });
       s.waiter=complete;deliver(s);
     }else if(req.url==='/leave'){
-      reply(res,200);finish(s,true);
+      reply(res,200);if(!s.closing)finish(s,true);
     }else{
       const pending=s.pending;
       ensure(s.authorized&&pending?.issued&&pending.id===msg.id&&!pending.signal.aborted);
@@ -130,13 +158,86 @@ export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,l
       if(req.url==='/check'){
         reply(res,200,{allowed:true});return;
       }
+      if(req.url==='/focus'){
+        const {state,w,h}=msg;
+        ensure(s.window&&s.target.focusCheck&&!s.closing&&!pending.checkingFocus&&
+          ['normal','maximized','fullscreen'].includes(state)&&
+          [w,h].every(v=>Number.isSafeInteger(v)&&v>0&&v<=65536));
+        pending.checkingFocus=true;
+        try{
+          const status=await s.window.request({command:'focus',state,w,h},900).catch(()=>'unknown');
+          ensure(s===session&&pending===s.pending&&!pending.signal.aborted);
+          pending.guard();
+          reply(res,200,{focus:['foreground','background','inactive_desktop','web_view_changed'].includes(status)?status:'unknown'});
+        }finally{pending.checkingFocus=false;}
+        return;
+      }
+      if(req.url==='/closing'){
+        // Keep the pending call alive across extension shutdown. The helper
+        // can only observe the bound HWND disappearing, never close anything.
+        ensure(s.window&&!s.closing&&s.target.closeWindow&&pending.payload.op==='browser'&&
+          pending.payload.action==='close_window');
+        s.closing=true;
+        reply(res,200,{allowed:true});
+        try{
+          const status=await s.window.request({command:'removed'},4600);
+          ensure(s===session&&pending===s.pending&&!pending.signal.aborted&&status==='ok');
+          pending.guard();
+          pending.resolve({confirmed:true,closed:'close_window'});
+        }catch{pending.reject(driverError('browser_unverified'));}
+        // Let the tool deliver its receipt before revoking the transport.
+        setImmediate(()=>finish(s,true));
+        return;
+      }
+      if(req.url==='/window'){
+        const task=pending.payload;
+        ensure(s.window&&s.target.manageWindow&&task.op==='browser'&&!pending.windowSent&&
+          (['restore','maximize','minimize','resize'].includes(task.action)||
+           task.action==='resize_on_restore'&&s.target.resizeOnRestore&&msg.state==='minimized'));
+        const {state,w,h}=msg;
+        const observed=pending.observedBrowser;
+        ensure(observed&&!observed.focused&&!observed.pageFullscreen&&
+          state===observed.windowState&&w===observed.width&&h===observed.height);
+        const exitFull=state==='fullscreen'&&s.target.name==='Edge'&&task.action==='restore';
+        ensure((exitFull||['normal','maximized','minimized'].includes(state))&&
+          [w,h].every(n=>Number.isSafeInteger(n)&&n>0&&n<=65536));
+        pending.windowSent=true;
+        try{
+          const result=await s.window.request({command:'window',action:task.action,state,w,h,
+            width:task.width,height:task.height},3000);
+          ensure(s===session&&s.pending===pending&&!pending.signal.aborted);
+          pending.guard();
+          pending.windowApplied=result==='ok';
+          reply(res,200,result==='ok'?{applied:true}:{error:errors.has(result)?result:'browser_unverified'});
+        }catch{reply(res,200,{error:'browser_unverified'});}
+        return;
+      }
       ensure(req.url==='/result');
       reply(res,200);
+      if(s.closing)return;
+      if(pending.payload.op==='browser'&&pending.payload.action==='close_window'&&msg.ok===true){
+        pending.reject(driverError('browser_unverified'));return;
+      }
+      if(msg.ok===true&&pending.observedBrowser){
+        const {action}=pending.payload,from=pending.observedBrowser.windowState;
+        const native=action==='resize'||action==='resize_on_restore'||action==='minimize'&&from!=='minimized'||
+          action==='maximize'&&from!=='maximized'||
+          action==='restore'&&from!=='normal'&&(from!=='fullscreen'||s.target.name==='Edge');
+        if(native&&!pending.windowApplied){pending.reject(driverError('browser_unverified'));return;}
+      }
       if(msg.ok!==true){
         const code=errors.has(msg.error)?msg.error:'background_failed';
         pending.reject(driverError(code));
         if(['web_changed','web_disconnected','web_permission'].includes(code))finish(s,true);
-      }else pending.resolve(msg.result);
+      }else{
+        // The extension may go away without sending /leave. Seal the
+        // session now, then let the host deliver the final tool receipt.
+        const closed=pending.payload.op==='browser'&&pending.payload.action==='close_tab'&&
+          msg.result?.confirmed===true&&msg.result.closed==='close_tab';
+        if(closed)s.closing=true;
+        pending.resolve(msg.result);
+        if(closed)setImmediate(()=>finish(s,true));
+      }
     }
   }
   async function pair(owner){
@@ -164,27 +265,31 @@ export function createWebTab({changed=()=>{},disconnected=()=>{},pairMs=120000,l
   function owns(chatId,binding){
     return session?.owner?.chatId===chatId&&session?.owner?.selectionKey===binding?.selectionKey;
   }
-  async function execute(identity,payload,guard,signal){
+  async function execute(identity,payload,guard,signal,observedBrowser){
     const s=session;
     ensure(s?.authorized&&target()?.hwnd===identity.hwnd&&!signal.aborted);
-    ensure(!s.pending,'web_busy');
+    ensure(!s.pending&&!s.closing,'web_busy');
     guard();
     return new Promise((resolve,reject)=>{
       const interrupt=()=>finish(s,true);
-      const timer=setTimeout(interrupt,timeoutMs);
+      const extra=identity.browserTools&&payload.op==='drag'&&Number.isSafeInteger(payload.durationMs)?Math.min(10000,payload.durationMs):0;
+      const timer=setTimeout(interrupt,timeoutMs+extra);
       const done=fn=>value=>{
         if(s.pending!==task)return;
         clearTimeout(timer);signal.removeEventListener('abort',interrupt);
         s.pending=null;
         fn(value);
       };
-      const task=s.pending={id:secret(),payload,guard,signal,resolve:done(resolve),reject:done(reject)};
+      const task=s.pending={id:secret(),payload,guard,signal,observedBrowser,resolve:done(resolve),reject:done(reject)};
       signal.addEventListener('abort',interrupt,{once:true});
       deliver(s);
     });
   }
   return {pair,target,owns,execute,
-    state:()=>({connecting:!!session&&!session.target,connected:!!session?.target,until:session?.until,...session?.target?.frames?{frames:true}:{},...session?.target?.sameOrigin?{sameOrigin:true}:{}}),
+    state:()=>({connecting:!!session&&!session.target,connected:!!session?.target,until:session?.until,
+      ...session?.target?.manageWindow?{manageWindow:true}:{},...session?.target?.allowClose?{allowClose:true}:{},
+      ...session?.target?.closeWindow?{closeWindow:true}:{},
+      ...session?.target?.frames?{frames:true}:{},...session?.target?.sameOrigin?{sameOrigin:true}:{}}),
     sharing:identity=>session?.target?.hwnd===identity.hwnd&&session?.sharing===true&&session?.allowImages===true,
     authorize(identity,binding){
       if(identity.kind==='web'){
@@ -217,6 +322,34 @@ export function tableContext(value,role){
   if(size<=480)return {size,fields,data:{table,headings:[...headings],values:[...values],...column?{column}:{}}};
 }
 
+export function browserActions(target){
+  if(target?.kind!=='web'||target.protocol!==2||!target.browserTools)return [];
+  return ['zoom',...target.manageWindow?['minimize','restore','maximize','resize']:[],
+    ...target.manageWindow&&target.resizeOnRestore?['resize_on_restore']:[],
+    ...target.allowClose?['close_tab']:[],...target.closeWindow?['close_window']:[]];
+}
+export function browserRequest({action,percent,width,height},allowed){
+  ensure(allowed.includes(action),'web_permission');
+  if(action==='zoom'){
+    ensure(Number.isSafeInteger(percent)&&percent>=25&&percent<=500&&width===undefined&&height===undefined,'invalid_parameters');
+    return {action,percent};
+  }
+  ensure(percent===undefined,'invalid_parameters');
+  if(action==='resize'||action==='resize_on_restore'){
+    ensure(Number.isSafeInteger(width)&&width>=500&&width<=7680&&Number.isSafeInteger(height)&&height>=360&&height<=4320,'invalid_parameters');
+    return {action,width,height};
+  }
+  ensure(width===undefined&&height===undefined,'invalid_parameters');
+  return {action};
+}
+function decodeBrowser(value){
+  const {windowState,focused,active,onlyTab,width,height,zoomPercent}=value??{};
+  ensure(['normal','minimized','maximized','fullscreen'].includes(windowState)&&
+    [focused,active,onlyTab].every(v=>typeof v==='boolean')&&
+    [width,height,zoomPercent].every(v=>Number.isSafeInteger(v)&&v>0&&v<=65536),'browser_unverified');
+  return {windowState,focused,active,onlyTab,width,height,zoomPercent,
+    ...value.pageFullscreen===true?{pageFullscreen:true}:{},...value.tabCloseGuarded===true?{tabCloseGuarded:true}:{}};
+}
 function decodeView(value,target,withImage,sharing,scanMore,reader,passages,rowPage){
   ensure(value&&Array.isArray(value.items)&&value.items.length<=(scanMore?320:140)&&typeof value.snapshot==='string'&&
     /^[0-9a-f-]{36}$/.test(value.snapshot),'snapshot_failed');
@@ -326,6 +459,7 @@ function decodeView(value,target,withImage,sharing,scanMore,reader,passages,rowP
   const png=withImage&&(surface||!inactive&&!value.minimized)&&value.png;
   if(png)ensure(typeof png==='string'&&png.length<=12582912&&width*height<=10000000&&png.startsWith('iVBORw0KGgo'),'snapshot_failed');
   return {structuredContent:{pid:target.pid,window_id:target.hwnd,coordinate_frame:'window',client_only:true,
+    ...target.browserTools&&value.browser?{browser:decodeBrowser(value.browser)}:{},
     elements,scan_limited:value.limited===true||scanMore&&value.scanMore!==true,web_surface:!!(surface&&png),web_snapshot:value.snapshot,inactive_tab:inactive,web_minimized:value.minimized===true,
     screenshot_composited:false,screenshot_width:width,screenshot_height:height,
     window_bounds:{x:0,y:0,width,height}},content:png?[{type:'image',mimeType:'image/png',data:png}]:[]};
@@ -359,6 +493,12 @@ export function withWebTab(native,web,{installed=()=>true}={}){
       if(identity.kind!=='web')return native.call(method,args,identity,guard,verify,signal);
       await verify();guard();
       if(method==='get_window_state'){
+        if(args.screenOnly===true&&identity.screenOnly){
+          ensure(args.include_screenshot===true&&!args.scanMore&&!args.passages&&!args.fieldPage,'invalid_parameters');
+          const frame=await web.execute(identity,{op:'inspect',image:true,screenOnly:true},guard,signal);
+          ensure(Array.isArray(frame?.items)&&frame.items.length===0,'snapshot_failed');
+          return decodeView(frame,identity,true,web.sharing?.(identity));
+        }
         const scanMore=identity.protocol===2&&args.scanMore===true;
         const reader=identity.protocol===2&&identity.pageRead&&args.allowRead===true;
         const passages=args.passages===true;
@@ -371,6 +511,24 @@ export function withWebTab(native,web,{installed=()=>true}={}){
         return decodeView(value,identity,args.include_screenshot,web.sharing?.(identity),scanMore,
           reader&&(scanMore&&args.fieldPage||{}),passages,
           identity.tableRows&&args.allowRead===true&&(scanMore&&args.fieldPage||{}));
+      }
+      if(method==='browser'){
+        ensure(args.delivery_mode==='background'&&typeof args.webSnapshot==='string','invalid_parameters');
+        const request=browserRequest(args,browserActions(identity));
+        const before=decodeBrowser(args.observedBrowser);
+        if(request.action==='resize_on_restore')ensure(before.windowState==='minimized','web_view_changed');
+        const result=await web.execute(identity,{op:'browser',snapshot:args.webSnapshot,...request},guard,signal,before);
+        const close=request.action.startsWith('close_');
+        ensure(result?.confirmed===true&&(!close||result.closed===request.action),'browser_unverified');
+        const browser=close?undefined:decodeBrowser(result.browser);
+        if(!close){
+          ensure(!browser.focused||request.action==='zoom'&&before.focused&&!browser.active,'browser_in_use');
+          ensure(!browser.pageFullscreen&&browser.active===before.active,'web_view_changed');
+          const expected={minimize:'minimized',maximize:'maximized',restore:'normal',resize:'normal',resize_on_restore:'minimized'};
+          ensure(request.action==='zoom'?browser.zoomPercent===request.percent:browser.windowState===expected[request.action]&&
+            (request.width===undefined||browser.width===request.width&&browser.height===request.height),'browser_unverified');
+        }
+        return {structuredContent:{delivery:{mode:'background'},effect:'confirmed',...close?{closed:request.action}:{browser}}};
       }
       ensure(['click','scroll','drag','set_value','press_key'].includes(method)&&args.delivery_mode==='background'&&
         typeof args.webSnapshot==='string','invalid_parameters');
@@ -395,7 +553,8 @@ export function withWebTab(native,web,{installed=()=>true}={}){
       }
       const result=await web.execute(identity,{op:method,snapshot:args.webSnapshot,key:args.element_token,
         ...args.drop_token?{toKey:args.drop_token}:{},rangeValue:args.rangeValue,gesture:args.gesture,optionIndex:args.optionIndex,pressKey:args.key,
-        ...selecting?{selectText:args.selectText}:{},axis:args.axis,editMode:args.editMode,expected:args.expected,match:args.match,matchAt:args.matchAt,
+        ...args.copy&&selecting&&identity.browserTools?{copy:true}:{},
+        ...args.paste&&method==='set_value'&&identity.browserTools?{paste:true}:{},...selecting?{selectText:args.selectText}:{},axis:args.axis,editMode:args.editMode,expected:args.expected,match:args.match,matchAt:args.matchAt,
         x:args.x,y:args.y,toX:args.toX,toY:args.toY,durationMs:args.durationMs,via:args.via,steps:args.steps,value:args.value},guard,signal);
       ensure(result?.confirmed===true,method==='set_value'?'write_unverified':'background_failed');
       return {structuredContent:{delivery:{mode:'background'},effect:(method==='click'&&!tree&&args.optionIndex===undefined)||method==='drag'&&!slider&&!selecting||method==='press_key'?'sent':'confirmed'}};

@@ -149,7 +149,6 @@ async function sendMessage(text, metadata = {}) {
   let attachmentIds = metadata.replyTo ? [] : globalThis.StarportComposer?.ids() || [];
   const sourceDraft = draftKey();
   const originalInput = $('#prompt').value;
-  const computerAuthorizationVersion=metadata.replyTo||themeDescription(text)!==null?null:visibleComputerAuthorization(state.chat?.id);
   // A quote card from the LaTeX editor (latex-dock.js) can go out on its own, like an attachment.
   const quoted = !metadata.replyTo && !!state.chat && !!globalThis.StarportLatexDock?.has(state.chat.id);
   if (!text.trim() && !attachmentIds.length && !quoted) return;
@@ -234,11 +233,11 @@ async function sendMessage(text, metadata = {}) {
     const sentDraft = draftKey();
     const path = messagePath(chatId);
     const body = messageBody(chatId, text, attachmentIds, state.chat.provider || p?.id, metadata.replyTo,
-      created?.companionId ?? (target ? target.companion?.id || null : undefined), created?.gearId || target?.companion?.gearId,
-      computerAuthorizationVersion);
+      created?.companionId ?? (target ? target.companion?.id || null : undefined), created?.gearId || target?.companion?.gearId);
+    if (!metadata.replyTo && themeDescription(text)!==null && metadata.baseMessageId) body.baseMessageId=metadata.baseMessageId;
     if (expectedTarget && state.chat.project_bound && !state.chat.options?.desk) body.expectedTarget = expectedTarget;
     if (receipt) body.draftReceipt = receipt;
-    if (!metadata.replyTo && !quoted && !attachmentIds.length &&
+    if (!metadata.replyTo && !quoted && !attachmentIds.length && !body.viewport &&
         !globalThis.StarportWorkRequests.has(path, body) &&
         await globalThis.StarportMobileOffline?.submit(chatId, text, target, receipt, originalInput)) {
       if (useDraft) clearSentDraft(sentDraft, originalInput, receipt, true);
@@ -283,7 +282,8 @@ async function sendGuidance(text, metadata = {}) {
   const runId = state.run?.id || null;
   let attachmentIds = metadata.replyTo ? [] : globalThis.StarportComposer?.ids() || [];
   const quoted = !metadata.replyTo && !!globalThis.StarportLatexDock?.has(chatId);
-  if (attachmentIds.length && state.run && state.run.takesAttachments !== true) {
+  const queuedTheme = !direct && !metadata.replyTo && !state.chat.options?.desk && themeDescription(text)!==null;
+  if (!queuedTheme && attachmentIds.length && state.run && state.run.takesAttachments !== true) {
     throw new Error(t('运行中的补充消息暂仅支持文字，请先移除附件。'));
   }
   if (attachmentIds.length && globalThis.StarportComposer?.busy) throw new Error(t('请等待附件添加完成'));
@@ -320,7 +320,7 @@ async function sendGuidance(text, metadata = {}) {
       await globalThis.StarportComposer?.beforeSend?.(text);
       if (!unchanged()) throw new Error(t('发送前对话或输入已改变，请检查草稿后重试'));
       attachmentIds = globalThis.StarportComposer?.ids() || [];
-      if (attachmentIds.length && state.run && state.run.takesAttachments !== true) {
+      if (!queuedTheme && attachmentIds.length && state.run && state.run.takesAttachments !== true) {
         throw new Error(t('运行中的补充消息暂仅支持文字，请先移除附件。'));
       }
     }
@@ -341,13 +341,18 @@ async function sendGuidance(text, metadata = {}) {
           ...(attachmentIds.length ? { attachments: attachmentIds } : {}),
           ...(metadata.replyTo ? { replyTo: metadata.replyTo } : {})
         };
+    if (queuedTheme) {
+      payload.viewport=globalThis.StarportThemeCommand?.viewport?.();
+      if (metadata.baseMessageId) payload.baseMessageId=metadata.baseMessageId;
+    }
     const useDraft = !metadata.replyTo && !metadata.preserveDraft;
     const receipt = useDraft && globalThis.StarportDrafts?.capture(chatId, originalInput);
     if (receipt) payload.draftReceipt = receipt;
     const submission = globalThis.StarportWorkRequests?.started?.();
-    const inOutbox = !metadata.replyTo && !quoted && !attachmentIds.length &&
+    const inOutbox = !metadata.replyTo && !quoted && !attachmentIds.length && !payload.viewport &&
       await globalThis.StarportMobileOffline?.submit(chatId, sentText, target, receipt, originalInput);
-    const result = inOutbox ? {} : await api('/chats/' + chatId + (direct ? '/guidance' : '/queue'), 'POST', payload);
+    const path = '/chats/' + chatId + (direct ? '/guidance' : '/queue');
+    const result = inOutbox ? {} : payload.viewport ? await globalThis.StarportWorkRequests.post(api, path, payload) : await api(path, 'POST', payload);
     if (['not-delivered', 'unconfirmed'].includes(result.delivery)) {
       throw new Error(result.user?.details?.error || t('未送达原工具'));
     }
@@ -400,12 +405,6 @@ function messagePath(chatId) {
   return '/chats/' + chatId + '/messages';
 }
 
-function visibleComputerAuthorization(chatId) {
-  if(typeof currentId==='function'&&typeof opts==='function'&&currentId()==='codex'&&opts('codex')?.mode==='goal')return null;
-  const data=globalThis.document?.querySelector?.('.sp-computer-bar[data-computer-authorization]')?.dataset;
-  return data?.computerChat===chatId&&data?.computerAuthorization?Number(data.computerAuthorization):null;
-}
-
 function themeDescription(text) {
   return globalThis.StarportThemeCommand ? globalThis.StarportThemeCommand.describe(text) :
     /^\/theme\s*$/u.test(text) ? '' : /^\/theme[ \t]+(\S[\s\S]*)$/u.exec(text)?.[1] ?? null;
@@ -414,8 +413,7 @@ function missingThemeReference(text, attachmentIds) {
   return themeDescription(text) === '' && !globalThis.StarportComposer?.hasImages?.(attachmentIds);
 }
 
-function messageBody(chatId, text, attachmentIds, providerId, replyTo, companionId, gearId,
-  computerAuthorizationVersion=visibleComputerAuthorization(chatId)) {
+function messageBody(chatId, text, attachmentIds, providerId, replyTo, companionId, gearId) {
   const companion = globalThis.StarportAgentsRoom?.activeCompanion?.();
   if (companionId === undefined && companion?.id && companion.provider === providerId) companionId = companion.id;
   if (companionId && companion?.id === companionId && !gearId) {
@@ -427,7 +425,7 @@ function messageBody(chatId, text, attachmentIds, providerId, replyTo, companion
   return {
     text: replyTo ? text : globalThis.StarportLatexDock?.withQuote(chatId, text) ?? text,
     attachments: attachmentIds,
-    ...(computerAuthorizationVersion!=null && (replyTo || themeDescription(text)===null) ? { computerAuthorizationVersion } : {}),
+    ...(!replyTo && themeDescription(text)!==null && !state.chat?.options?.desk ? { viewport: globalThis.StarportThemeCommand?.viewport?.() } : {}),
     ...(companionId ? { companionId, ...(gearId ? { gearId } : {}) } : {}),
     ...(replyTo ? { replyTo } : {})
   };

@@ -16,7 +16,7 @@ While Starport is running, it checks the folder every 15 seconds. **Sync now** c
 ## Shared and local data
 
 - Shared: confirmed memories, candidates, memory kind/scope, evidence quotes and source labels; saved personal preferences and project requirements; project identities and names. The user profile is derived from the confirmed global memories.
-- Confirmed items retain confirmation, and candidates remain candidates. Synchronization is a trusted replica of your own memory space; the separate backup importer still requires review.
+- Confirmed items retain confirmation, and global candidates remain candidates. Project proposals held for review by an earlier version are saved directly after they arrive. Synchronization is a trusted replica of your own memory space; the separate backup importer still requires review.
 - Local: chat text, messages, source-message links, native sessions, tool permissions, provider credentials, attachments, generated files, work-folder paths, browser state and unsaved drafts. A source title/quote can be read on another computer, but retrieving its original chat requires separately importing that chat.
 - Project memory follows the shared project identity. A remote project is created with an empty local work path; select it for a chat independently of that chat's work folder. Existing same-named projects with different identities remain separate.
 
