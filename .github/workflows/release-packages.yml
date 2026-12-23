@@ -63,28 +63,37 @@ jobs:
           node scripts/package-release.mjs --platform win-x64
           if ($LASTEXITCODE) { throw 'Installer build failed' }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          ./scripts/release/windows-drill.ps1 -CandidateVersion $version -NoScreenshot
+          $prior = '0.5.0'
+          $setup = "output/release/dist/StarPort-$prior-win-x64-setup.exe"
+          Invoke-WebRequest "https://github.com/dacapo468/StarPort/releases/download/v$prior/StarPort-$prior-win-x64-setup.exe" -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'DDBCA8D6C5DDD7FC183F582CD6879F9E19B1CCEB4524B76944CD4150FF3C711F') { throw 'Prior installer checksum mismatch' }
+          ./scripts/release/windows-drill.ps1 -CandidateVersion $version -PriorVersion $prior -NoScreenshot
       - name: Verify install, upgrade, recovery and uninstall
         if: runner.os != 'Windows' && !(inputs.cross_arm && matrix.platform == 'darwin-arm64')
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
           npm run package -- --platform "$PLATFORM"
-          # Exercise the actual 0.4 → 0.5 Workshop migration. A synthetic
-          # prerelease would select the wrong catalog and has no signed seed.
-          prior=0.4.0
-          case "$PLATFORM" in
-            linux-x64) ext=tar.gz; sha=f557cb811104d7f99e619a526d51d3ac8213c189fbdb0998870dbcffc2289f86 ;;
-            darwin-x64) ext=zip; sha=266b7bdd741efbe7b25d1137af87f6638e4075dd6860064bc2d72403de3a6387 ;;
-            darwin-arm64) ext=zip; sha=74bae60c0104273d58ac98941caf6295c4931aa4199c39a8da6ed7634bf960af ;;
-            *) exit 1 ;;
-          esac
-          file="StarPort-$prior-$PLATFORM.$ext"
-          path="output/release/dist/$file"
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
-            "https://github.com/dacapo468/StarPort/releases/download/v$prior/$file" -o "$path"
-          printf '%s  %s\n' "$sha" "$path" | shasum -a 256 -c -
-          sh scripts/release/unix-drill.sh "$PLATFORM" "$prior" "$version"
+          # Upgrade published packages, including the actual 0.4 → 0.5 Workshop
+          # migration. A synthetic prerelease would select the wrong catalog and
+          # has no signed seed.
+          for prior in 0.4.0 0.5.0; do
+            case "$prior-$PLATFORM" in
+              0.4.0-linux-x64) ext=tar.gz; sha=f557cb811104d7f99e619a526d51d3ac8213c189fbdb0998870dbcffc2289f86 ;;
+              0.4.0-darwin-x64) ext=zip; sha=266b7bdd741efbe7b25d1137af87f6638e4075dd6860064bc2d72403de3a6387 ;;
+              0.4.0-darwin-arm64) ext=zip; sha=74bae60c0104273d58ac98941caf6295c4931aa4199c39a8da6ed7634bf960af ;;
+              0.5.0-linux-x64) ext=tar.gz; sha=37d3e0babc73da140a5fb67f4ee2f58efb161aa442116afb0117f2bc82182dd0 ;;
+              0.5.0-darwin-x64) ext=zip; sha=a7cf20b213203261f3d727cd1d13a5692f5260622b3a0d273f5b2aa2bf7deddc ;;
+              0.5.0-darwin-arm64) ext=zip; sha=fe527002c416459017b0e8651c0fc2c6c477770c9b2c830223f132ffb7da0889 ;;
+              *) exit 1 ;;
+            esac
+            file="StarPort-$prior-$PLATFORM.$ext"
+            path="output/release/dist/$file"
+            curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+              "https://github.com/dacapo468/StarPort/releases/download/v$prior/$file" -o "$path"
+            printf '%s  %s\n' "$sha" "$path" | shasum -a 256 -c -
+            sh scripts/release/unix-drill.sh "$PLATFORM" "$prior" "$version"
+          done
       - name: Cross-build and check Apple silicon bundle on Intel
         if: inputs.cross_arm && matrix.platform == 'darwin-arm64'
         shell: bash

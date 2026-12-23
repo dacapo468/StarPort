@@ -1,9 +1,9 @@
 {
   "schema": 1,
-  "sequence": 1797827558383,
+  "sequence": 1798031594379,
   "items": [
     {
-      "version": "0.5.0",
+      "version": "0.5.1",
       "engine": ">=0.5.0 <0.6.0",
       "capabilities": [],
       "dependencies": {},
@@ -18,11 +18,11 @@
       "entry": "src/plugins/citation-check.mjs",
       "type": "plugin",
       "source": "official",
-      "url": "https://github.com/dacapo468/StarPort-Workshop/releases/download/v0.5.0/citation-check-0.5.0.zip",
-      "bytes": 611065,
-      "sha256": "64052b42f4f5b02662c4222473f337a9b92a0ab883640b646b34bf746149fd3b",
-      "manifestSha256": "3703f6f16c5e978e38cda1c047e548dd0be59bdf7ae1c971f565fe132f95d67e",
-      "signature": "Gt1Mx1Lt6qzVr8jyFOXCVMToBZCv6GSqmu8JzDex6xqtTwxir5UztTq12/znaxY9mvZ4MDBR7cLVoovt6bCdCw=="
+      "url": "https://github.com/dacapo468/StarPort-Workshop/releases/download/v0.5.1/citation-check-0.5.1.zip",
+      "bytes": 611134,
+      "sha256": "a87986eaee796ee64c7d65a55ff7b1584a5bada881121d277b182c13bfa6a13e",
+      "manifestSha256": "6b4858ccd0151396d87424748bd69f383ad84e17d8c6fd06327af7b0fc7f41f8",
+      "signature": "aJAvlR1keEwz1WoHxC/QSabNmbuO1KsCWDXUS6uzzQCRcEERIGiPRDLs4OQtL0S/s5NVxfL19SPSWOHC6duzAQ=="
     },
     {
       "version": "0.5.0",
@@ -91,7 +91,7 @@
       "signature": "5H/1eFGlYgmnOjsIu8bryBDjCCX7Yj3RIv7DF65rNq5/AVcaDjSUY6vKd4SYBDq6pgkrlZ0+mTerdu75piCXBw=="
     },
     {
-      "version": "0.5.0",
+      "version": "0.5.1",
       "engine": ">=0.5.0 <0.6.0",
       "capabilities": [],
       "dependencies": {},
@@ -106,11 +106,11 @@
       "entry": "src/plugins/latex.mjs",
       "type": "plugin",
       "source": "official",
-      "url": "https://github.com/dacapo468/StarPort-Workshop/releases/download/v0.5.0/latex-0.5.0.zip",
-      "bytes": 783405,
-      "sha256": "16e4e21476136cfd6cce0f8e3d393168f89d705c7568900a7a1c67afb309a3f9",
-      "manifestSha256": "9b2cba91662e8f4147ed121ffe4b8c8651dcb7c1938dc1ee7db0b3590e326ca7",
-      "signature": "y/Di7DNMSI9fG6//sjzu8BGKu0wyApapHQ6b2WD79CMazodbMfHCQKdPo/psOHTtmp9oUOUhnAI+EUMSN57cDA=="
+      "url": "https://github.com/dacapo468/StarPort-Workshop/releases/download/v0.5.1/latex-0.5.1.zip",
+      "bytes": 785255,
+      "sha256": "13ef5f2c947c2d8d82842877a2eacd136ed84c003b0e315ab028afc5713db217",
+      "manifestSha256": "f8c41319a501e8dec87957c1f97f898f1093126de35f288e647cef40c393511c",
+      "signature": "1K2E8BNYiTAcHJg1IaEFBjujst8eF1EQUdW23wrho2R/08Rw8uFf+qhX/xaBNEtNqa6g2hAo8LVQ0ibAoncdDw=="
     },
     {
       "version": "0.5.0",
@@ -2130,5 +2130,5 @@
       "signature": "MwgIvUYz7I0zpXBNhrB2HnmQzSDs5fbFIFj95kWjas3wX0zFM7XMnWPTks2rzmIbt1ZDql+6ZzCjCJouf69dCw=="
     }
   ],
-  "signature": "Jo0g24F6KRLzWP5lcl6kkgosKbnuv7HuDk8+g6i0sF1FUImrLBajnDXEttHFFktDki8lK5twPFr9SUUVBVYECw=="
+  "signature": "8cpCxkLTWY1Of9cVVwfZ/6aQ9xm2Ih4qhAUP6AY6jLfCenYBID52IeZ3t6YWMGcAjwxZECd8Stp7kJe7fE/DCA=="
 }

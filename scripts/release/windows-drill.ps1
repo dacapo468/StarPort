@@ -4,6 +4,8 @@ param(
     [switch]$NoScreenshot,
     [string]$ReleaseDirectory,
     [string]$CandidateVersion,
+    # A published version whose installer is in dist. Upgrade it to the candidate.
+    [string]$PriorVersion,
     [string]$PrivateMarkers
 )
 $ErrorActionPreference = 'Stop'
@@ -225,6 +227,23 @@ try {
         Uninstall-StarPort -Purge
         if (Test-Path $data) { throw 'Purge did not delete user data.' }
         Require-FreePorts
+        if ($PriorVersion) {
+            Remove-Item -LiteralPath $workspace -Recurse -Force
+            Install-StarPort $PriorVersion $firstDestination
+            Run-Node $launcher --no-open
+            Smoke quiet $PriorVersion
+            Smoke seed $PriorVersion
+            $oldPid = (Get-Content (Join-Path $data 'server.json') -Raw | ConvertFrom-Json).pid
+            Install-StarPort $version1 $dirAttempt
+            if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { throw 'Upgrade left the old server running.' }
+            Run-Node $launcher --no-open
+            Smoke quiet $version1
+            Smoke verify $version1
+            Uninstall-StarPort -Purge
+            if (Test-Path $data) { throw 'Purge did not delete user data.' }
+            Require-FreePorts
+            Write-Host "Upgrade from $PriorVersion passed."
+        }
         Write-Host "Candidate drill passed. Evidence: $drill"
         return
     }

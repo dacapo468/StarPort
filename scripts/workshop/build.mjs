@@ -17,11 +17,14 @@ const { values } = parseArgs({ options: {
   'art-root': { type: 'string', default: root }, embed: { type: 'boolean' },
   'legacy-root': { type: 'string', multiple: true }, sequence: { type: 'string' },
   version: { type: 'string' }, 'legacy-mirror': { type: 'string' },
+  // Rebuild these official plugins alone. index.mjs then adds them to the published catalog.
+  only: { type: 'string', multiple: true },
 } });
 const out = resolve(values.out);
 const source = join(root, 'src', 'workshop');
 const keys = JSON.parse(readFileSync(join(source, 'keys.json')));
-const official = keyFor('official', keys.official), catalog = keyFor('catalog', keys.catalog);
+check(!values.only || !values.embed && !values['legacy-root'], 'Use --only without --embed or --legacy-root.');
+const official = keyFor('official', keys.official), catalog = values.only ? null : keyFor('catalog', keys.catalog);
 const version = values.version || JSON.parse(readFileSync(join(root, 'package.json'))).version;
 const sequence = Number(values.sequence ?? Date.now());
 const release = 'v' + version;
@@ -39,12 +42,14 @@ const normalize = (path, content) => {
 const artRoot = resolve(values['art-root']);
 const artMetadata = ['CHARACTER-ART-LICENSE.md', 'companion-portraits/gallery.json', 'assets/manifest.json',
   'assets/LICENSE.txt', 'companion-avatars/LICENSE.txt'];
-for (const path of artMetadata) {
+if (!values.only) for (const path of artMetadata) {
   const file = 'public/world/' + path;
   const bytes = normalize(file, readFileSync(join(artRoot, file)));
   check(bytes.equals(normalize(file, readFileSync(join(root, file)))), 'Sync the client art metadata first: ' + path);
 }
-const definitions = [...officialPlugins(root), ...officialArt(artRoot)];
+const definitions = values.only ? officialPlugins(root).filter(plugin => values.only.includes(plugin.id)) :
+  [...officialPlugins(root), ...officialArt(artRoot)];
+check(!values.only || definitions.length === new Set(values.only).size, 'Unknown official plugin in --only.');
 for (const definition of definitions) {
   const { files, legacy, ...metadata } = definition;
   for (const [path, bytes] of files) {
@@ -78,6 +83,10 @@ for (const definition of definitions) {
   write(join(out, 'StarPort-Workshop', mirrorName(full)), pkg.bytes);
   json(join(out, 'index', 'official', full.id + '.json'), full);
   if (values['legacy-root']?.length) migration.push({ item: full, files, legacy, manifest: pkg.manifest });
+}
+if (values.only) {
+  console.log(JSON.stringify(items.map(({ id, version, engine, bytes, sha256 }) => ({ id, version, engine, bytes, sha256 }))));
+  process.exit();
 }
 const document = signed('catalog', { schema: 1, sequence, items }, catalog);
 verifyCatalog(document, keys);

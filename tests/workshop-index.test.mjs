@@ -69,6 +69,17 @@ test('the index rejects self-approval, changed metadata, private paths and missi
   await assert.rejects(build({ signKey }), /Unrecognized/);
 });
 
+test('an update keeps the published catalog order and appends new packages', async t => {
+  const { p, put, build } = await indexFixture(t);
+  const release = (id, version) => p.release({ id, version, source: 'official' },
+    new Map([['main.mjs', Buffer.from('export default ' + JSON.stringify(id + version))]]));
+  const previous = p.catalog([release('latex', '1.0.0'), release('citation-check', '1.0.0')], 1);
+  await Promise.all([previous.items[0], release('citation-check', '1.1.0'), release('edge-bridge', '1.0.0')]
+    .map(item => put('official/' + item.id + '.json', item)));
+  const doc = await build({ previous });
+  assert.deepEqual(doc.items.map(item => item.id + '@' + item.version), ['latex@1.0.0', 'citation-check@1.1.0', 'edge-bridge@1.0.0']);
+});
+
 test('public data validation includes credit files, even when the image itself is valid', async t => {
   const { p, list, build } = await indexFixture(t);
   const image = await sharp({ create: { width: 10, height: 16, channels: 3, background: '#404080' } }).png().toBuffer();

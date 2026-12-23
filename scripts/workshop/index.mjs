@@ -126,6 +126,10 @@ export async function compileIndex({ root, sources, keys, previous, proposed, si
     validated.push(entry);
   }
   check(Number.isSafeInteger(sequence) && sequence > previous.sequence, 'Use a newer catalog sequence.');
+  // Clients list packages in catalog order. Keep the published order and append new ones.
+  const order = new Map(previous.items.map((item, index) => [item.id, index]));
+  const position = item => order.get(item.id) ?? order.size;
+  validated.sort((a, b) => position(a) - position(b));
   const doc = { schema: 1, sequence, items: validated };
   const result = signKey ? verifyCatalog(signed('catalog', doc, signKey), keys, previous.sequence + 1) : doc;
   check(Buffer.byteLength(json(result)) <= bounds.catalog, 'Catalog is too large.');
