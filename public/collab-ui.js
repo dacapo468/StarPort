@@ -482,7 +482,7 @@
 
   function roleVisibility(role, policy, engine) {
     if (engine === 'council' && role.kind === 'synthesizer') return 'conversation';
-    if (engine === 'review' && role.kind === 'author') return role.visibility;
+    if (engine === 'review' && role.kind !== 'reviewer') return role.visibility;
     return policy?.isolated || role.visibility === 'isolated' ||
       role.kind === 'reviewer' && policy?.blindReview ? 'isolated' : 'conversation';
   }
@@ -575,7 +575,7 @@
       };
     }
     if (engine === 'review') {
-      const author = roles.some(role => role.kind === 'author');
+      const author = hasAuthor(template, roles);
       const reviewers = roles.filter(role => role.kind === 'reviewer');
       const locked = reviewers.filter(role => role.visibility === 'isolated');
       const allBlind = policy.blindReview || reviewers.length > 0 && locked.length === reviewers.length;
@@ -593,9 +593,12 @@
         });
         else review = tr('{count} 位复核方并行检查', { count });
       }
+      const maker = id === 'builtin_maker_checker' && !template.customized;
+      const planned = roles.some(role => role.kind === 'lead') ? [tr('先定目标与标准')] : [];
       return {
-        steps: author ? [tr('产出方起草'), review, ...(retries ? [tr('驳回后修订，重新复核')] : [])] :
-          [reviewers.length > 1 ? review : tr('复核已有内容')],
+        steps: [...planned, ...(maker ? [tr('制作'), tr('上手把关'), ...(retries ? [tr('没调顺就打回再调')] : [])] :
+          author ? [tr('产出方起草'), review, ...(retries ? [tr('驳回后修订，重新复核')] : [])] :
+          [reviewers.length > 1 ? review : tr('复核已有内容')])],
         modes: [visibility, isolation, author ? tr('修订 {count} 轮', { count: retries }) : tr('直接复核')].filter(Boolean),
         notes: [
           !reviewers.length && tr('请选择至少一位复核方。'),
@@ -638,6 +641,12 @@
         tr('协调员派活 → 行动席并行施工与留言板 @ 对表 → 预合并验收后写回'),
         tr('最少只填 1 个行动席即可单席多工位裂变，也可多席跨厂商混编并各自设并发上限。'),
         tr('Git 仓库自动创建无痕临时工作树隔离并在集结区预合并，非 Git 目录自动退化为排队写锁。')
+      ];
+    } else if (id === 'builtin_maker_checker' && !template.customized) {
+      lines = [
+        tr('制作 → 上手把关 → 没调顺就打回再调'),
+        tr('只需制作和把关两席。加策划会先定目标与标准，加体验把关会多一位伙伴从使用者角度检查。'),
+        tr('把关方看成果本身，打回时附依据。打回次数用完仍未通过时停下，由你决定。')
       ];
     } else if (engine === 'review') {
       lines = id === 'builtin_review' && !template.customized ? [
@@ -1053,6 +1062,11 @@
     ]);
   }
 
+  // A required author seat never means direct review, even before someone is picked for it.
+  function hasAuthor(template, seats) {
+    return [...seats, ...template.roles.filter(role => role.required)].some(role => role.kind === 'author');
+  }
+
   function mountOptionStatus(template, policy, assigned, statuses) {
     const seats = template.roles.filter(role => assigned(role.id));
     const reviewers = seats.filter(role => role.kind === 'reviewer');
@@ -1063,7 +1077,7 @@
       const fallback = valueText(template.policy[key]);
       let current = valueText(policy[key]), reason = '';
       if (template.engine === 'review') {
-        if (key === 'maxRetries' && !seats.some(role => role.kind === 'author')) {
+        if (key === 'maxRetries' && !hasAuthor(template, seats)) {
           current = roundsText(0);
           reason = tr('直接复核');
         }

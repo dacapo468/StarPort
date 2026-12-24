@@ -38,7 +38,7 @@ StarPort keeps your conversations, shared memory, and workflows **local on your 
 - **Per-companion presets**: Configure multiple presets (tool, model, reasoning effort) per companion and pick them independently for each chat or collaboration seat.
 
 ### Cross-Vendor Collaboration Architectures
-Different models shine at different jobs. Assign any companion and preset to any seat, inspect every step in one collapsible card, or build and import/export your own JSON templates. Five architectures ship out of the box:
+Different models shine at different jobs. Assign any companion and preset to any seat, inspect every step in one collapsible card, or build and import/export your own JSON templates. Six architectures ship out of the box:
 
 | Architecture | Engine | How it works |
 | --- | --- | --- |
@@ -47,6 +47,7 @@ Different models shine at different jobs. Assign any companion and preset to any
 | **All hands! Let's roll!** | Swarm | A coordinator dispatches parallel Action Seats in isolated workspaces with `@mentions` on a shared board and an Independent Verifier before merge. |
 | **Let's talk it through** | Council | Multiple panelists draft independently and peer-review anonymously by default, then a host synthesizes consensus and dissents. |
 | **Let's check it out** | Review | Independent blind reviewers check code, proofs, or drafts for gaps and counterexamples, returning work for revision if needed. |
+| **Maker & Checker** | Review | One companion makes, an independent one tries the real result and sends it back with evidence until it holds up. Optional Planner and Experience Checker seats. |
 
 ### Local Shared Memory & Workspace Ergonomics
 - **Shared memory you control**: Global and per-folder project memories live locally in SQLite (FTS5). Project memories are saved as you talk and stay editable; global ones wait as **candidates** until you approve them. Explicit personal preferences and project requirements are managed separately. See [Shared memory](docs/shared-memory.md).

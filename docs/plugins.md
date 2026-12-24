@@ -20,7 +20,7 @@ Click the microphone in the composer to install offline dictation and the recogn
 
 StarPort no longer offers the **Computer Use** plugin. If you installed it earlier, updating StarPort turns it off. Open its entry in Workshop and choose **Uninstall** to remove the plugin and the driver it downloaded. Past conversations stay as they were.
 
-To let an agent control a window, use the features built into its CLI, or connect [QuietUse](../apps/background-agent/README.md), a separate MCP server for Windows x64 that works with any CLI supporting MCP.
+To let an agent control a window, use the features built into its CLI.
 
 ### Trust and permissions
 

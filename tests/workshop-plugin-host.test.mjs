@@ -227,7 +227,7 @@ test('managed host loads all five official packages from the data directory, wit
   assert.deepEqual(definitions.map(d => d.id), ['citation-check', 'edge-bridge', 'focus-timer', 'latex', 'voice-input']);
   assert.ok(definitions.find(d => d.id === 'voice-input').files.has('src/voice-input/worker.mjs'));
   assert.ok(definitions.every(d => [...d.files.keys()].every(isOptionalFile)));
-  // The desktop drivers ship with QuietUse, never inside the slim application or a plugin.
+  // Drivers of the retired Computer Use plugin never return to the application or a plugin.
   assert.equal(isOptionalFile('src/computer-use/maa-driver.mjs'), true);
   assert.ok(definitions.every(d => ![...d.files.keys()].some(name => name.startsWith('src/computer-use/'))));
   for (const path of ['src/plugins/music.mjs', 'src/plugins/music-toolbar.mjs', 'public/vendor/katex.min.js', 'src/process.mjs']) {

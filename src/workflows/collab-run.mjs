@@ -112,7 +112,9 @@ export function prepareCollaboration(workflows,chatId,{mountId,collabId,expected
   if(modelGrant){
     for(const seat of seats.values())workflows.assertModelCollabSeat(modelGrant,seat);
   }
-  return {chat,mount,template,policy,seats,lead,host,author,panelists,reviewers};
+  // In a review, a lead sets the goal and the bar once before work starts.
+  const planner=template.engine==='review'?entryFor(roles,'lead',preferred):null;
+  return {chat,mount,template,policy,seats,lead,host,author,panelists,reviewers,planner};
 }
 
 // modelGrant is internal capability data from the tool session. API and queue inputs never supply it.
@@ -137,7 +139,7 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
   const frozen=queued?.details.collab.snapshot?queued.details.collab:null;
   const selection=prepareCollaboration(workflows,chatId,{mountId,collabId,expectedConfig,frozen,modelGrant});
   let {chat,mount}=selection;
-  const {template,policy,seats,lead,host,author,panelists,reviewers}=selection;
+  const {template,policy,seats,lead,host,author,panelists,reviewers,planner}=selection;
 
   const history=progressSince(edit?.prior??workflows.store.messages(chat.id),null);
   // A draft queued earlier keeps one receipt: the queued row becomes the user message it waited as.
@@ -260,16 +262,25 @@ export async function runCollaboration(workflows,chatId,{text:request='',attachm
       await execute(step,{upstream:successes,issues,peerReport});
       if(!run.stopped&&step.status!=='done')markFailure('failed',stepFailure(step));
     }else{
-      let issues=[];
+      let issues=[],plan='';
+      if(planner){
+        const step=add(planner,1);
+        await execute(step);
+        if(run.stopped)return;
+        if(step.status==='done')plan=step.output;
+        else if(planner.required){markFailure('failed',stepFailure(step));return;}
+        else card.notes.push('目标与标准没有定成，已按用户要求直接开始。');
+      }
+      const first=planner?2:1;
       for(let attempt=0;!run.stopped;attempt++){
-        const draft=author?add(author,2*attempt+1,attempt):null;
+        const draft=author?add(author,2*attempt+first,attempt):null;
         if(draft){
-          await execute(draft,{issues});
+          await execute(draft,{issues,plan});
           if(run.stopped)return;
           if(draft.status!=='done'){markFailure('failed',stepFailure(draft));return;}
         }
-        const steps=reviewers.map(role=>add(role,draft?draft.order+1:1,attempt,true));
-        await parallel(steps,{upstream:draft?[draft]:[],directReview:!draft});
+        const steps=reviewers.map(role=>add(role,draft?draft.order+1:first,attempt,true));
+        await parallel(steps,{upstream:draft?[draft]:[],directReview:!draft,plan});
         if(run.stopped)return;
         const rejected=steps.filter(step=>step.verdict==='fail');
         if(rejected.length&&author&&attempt<policy.maxRetries){

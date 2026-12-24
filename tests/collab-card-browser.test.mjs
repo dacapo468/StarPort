@@ -342,7 +342,7 @@ test('Edge keeps collaboration settings readable across modes, seat changes, lan
   await capture('12-add-erwin-levi-desktop');
   await viewport(1440,1400);
   await evaluate(`StarportWorkflows.openCollabLibrary({chatId:${js(chat.id)}}); true`);
-  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] .collab-library-flow').length`),5);
+  assert.equal(await evaluate(`document.querySelectorAll('dialog[open] .collab-library-flow').length`),6);
   await fit();
   await capture('07-template-library');
   await viewport(1440,1100);

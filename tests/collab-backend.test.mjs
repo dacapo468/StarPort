@@ -73,7 +73,8 @@ test('built-ins have stable identities, independent role definitions and restora
     ['builtin_all_hands','军师点头再动手','Scout, aim, fire!','orchestrate',[['commander','lead',true],['scout','worker',false],['designer','worker',false],['builder','worker',true],['inspector','worker',false]],'MIT',true,false],
     ['builtin_swarm','伙伴们！出动！',"All hands! Let's roll!",'swarm',[['coordinator','lead',true],['worker_1','worker',true],['worker_2','worker',false],['worker_3','worker',false],['verifier','reviewer',false]],'MIT',true,false],
     ['builtin_council','让我们好好聊聊',"Let's talk it through",'council',[['panel_1','panelist',true],['panel_2','panelist',true],['panel_3','panelist',false],['panel_4','panelist',false],['host','synthesizer',true]],'MIT',true,false],
-    ['builtin_review','你们互相检查一下',"Let's check it out",'review',[['author','author',false],['reviewer_1','reviewer',true],['reviewer_2','reviewer',false]],'MIT',true,false]
+    ['builtin_review','你们互相检查一下',"Let's check it out",'review',[['author','author',false],['reviewer_1','reviewer',true],['reviewer_2','reviewer',false]],'MIT',true,false],
+    ['builtin_maker_checker','调顺手了再收工','Maker & Checker','review',[['planner','lead',false],['maker','author',true],['checker','reviewer',true],['experience','reviewer',false]],'MIT',true,false]
   ]);
   const hands=collaborations.find(template=>template.id==='builtin_all_hands');
   assert.equal(hands.description,'总指挥统筹拆解，按需并行委派调研、创作与设计、执行与副脑（方案审计与漏洞排查）协同作战（跨厂商多角色编排）。');
@@ -111,9 +112,9 @@ test('custom CRUD, portable round trips, strict schemas and atomic import',async
   assert.notEqual(copy.id,created.id);
   assert.deepEqual(await request('GET',`/collaborations/${copy.id}/export`),portable);
   const bundle=await request('GET','/collaborations/export');
-  assert.equal(bundle.format,'starport-collaborations');assert.equal(bundle.collaborations.length,7);
+  assert.equal(bundle.format,'starport-collaborations');assert.equal(bundle.collaborations.length,8);
   const batch=await request('POST','/collaborations/import',bundle);
-  assert.equal(batch.collaborations.length,7);assert.ok(batch.collaborations.every(item=>!item.builtin));
+  assert.equal(batch.collaborations.length,8);assert.ok(batch.collaborations.every(item=>!item.builtin));
   for(const bad of [
     {...portable,command:'untrusted'},
     {...portable,policy:{token:'untrusted'}},
@@ -126,7 +127,7 @@ test('custom CRUD, portable round trips, strict schemas and atomic import',async
     {...portable,policy:{maxParallel:0}},
     {...portable,schemaVersion:2}
   ])await rejects(request('POST','/collaborations/import',{...bundle,collaborations:[portable,bad]}),400);
-  assert.equal((await request('GET','/collaborations')).collaborations.length,14);
+  assert.equal((await request('GET','/collaborations')).collaborations.length,16);
   await rejects(request('PATCH',path,{resetBuiltin:true}),400);
   await request('DELETE',path);
   await rejects(request('PATCH',path,{name:'已删除'}),404);
@@ -853,6 +854,66 @@ test('review resumes the context-aware author, opens fresh blind review desks an
   ({card,message}=await finish(await run('直接复核问题')));
   assert.equal(card.status,'passed',message.content);assert.equal(drafts,2);
   assert.deepEqual(card.steps.map(step=>[step.order,step.verify]),[[1,true],[1,true]]);
+});
+
+test('Maker & Checker loops until the independent checks pass and works without the optional seats',async t=>{
+  const seen=[];
+  let planFails=false,builds=0,rejectFirst=true;
+  const f=fixture(t,async({prompt,emit})=>{
+    const seat=/位置是「([^」]+)」/.exec(prompt)[1];
+    seen.push([seat,prompt]);
+    if(seat==='策划'){
+      if(planFails)throw new Error('策划额度不足');
+      return reply(emit,'目标标记：打开就能用');
+    }
+    if(seat==='制作')return reply(emit,`成果 ${++builds}`);
+    if(seat==='把关'&&rejectFirst){rejectFirst=false;return reply(emit,'打不开标记\n验收：不通过——打不开');}
+    reply(emit,'验收：通过');
+  });
+  const maker=f.companion('maker'),checker=f.companion('checker');
+  await f.mount('builtin_maker_checker',{planner:f.companion('planner'),maker,checker,experience:f.companion('experience')});
+  let {card}=await f.finish(await f.run('做一个小工具'));
+  assert.equal(card.status,'passed',card.failureReason);
+  assert.deepEqual(card.steps.map(step=>[step.label,step.order,step.attempt,step.verdict]),[
+    ['策划',1,0,null],['制作',2,0,null],['把关',3,0,'fail'],['体验把关',3,0,'pass'],
+    ['制作',4,1,null],['把关',5,1,'pass'],['体验把关',5,1,'pass']]);
+  const prompts=name=>seen.filter(([seat])=>seat===name).map(([,prompt])=>prompt);
+  const [plan]=prompts('策划'),[build,rebuild]=prompts('制作'),[check,recheck]=prompts('把关');
+  assert.doesNotMatch(plan,/## 收口/);
+  for(const prompt of [build,check,recheck])assert.match(prompt,/## 开工前定下的目标与标准\n目标标记：打开就能用/);
+  assert.match(check,/成果 1/);assert.match(recheck,/成果 2/);
+  assert.match(rebuild,/续用同一工位/);assert.match(rebuild,/打不开标记/);
+  // The desk's own history already holds the plan, so the follow-up does not repeat it.
+  assert.equal(rebuild.split('## 开工前定下的目标与标准').length,2);
+  const makerSteps=card.steps.filter(step=>step.label==='制作');
+  assert.equal(makerSteps[0].deskChatId,makerSteps[1].deskChatId);
+
+  // An optional planner that fails does not hold up the work.
+  planFails=true;seen.length=0;
+  ({card}=await f.finish(await f.run('再做一个')));
+  assert.equal(card.status,'passed',card.failureReason);
+  assert.match(card.notes.join('\n'),/目标与标准没有定成/);
+  assert.ok(seen.filter(([seat])=>seat!=='策划').every(([,prompt])=>!prompt.includes('开工前定下的目标与标准')));
+
+  await f.mount('builtin_maker_checker',{planner:null,maker,checker,experience:null});
+  ({card}=await f.finish(await f.run('只用两席')));
+  assert.equal(card.status,'passed',card.failureReason);
+  assert.deepEqual(card.steps.map(step=>[step.label,step.order]),[['制作',1],['把关',2]]);
+});
+
+test('a plan reaches blind checkers separately from the work under review',async t=>{
+  const f=fixture(t,async({prompt,emit})=>{
+    if(prompt.includes('位置是「lead」'))return reply(emit,'计划正文');
+    if(prompt.includes('位置是「author」'))return reply(emit,'草稿正文');
+    assert.match(prompt,/## 开工前定下的目标与标准\n计划正文/);
+    assert.match(prompt,/## 待复核产出\n草稿正文/);
+    reply(emit,'验收：通过');
+  });
+  const template=await f.request('POST','/collaborations',{name:'先定标准再盲审',engine:'review',
+    roles:[role('lead','lead'),role('author','author'),role('reviewer','reviewer')],policy:{blindReview:true,isolated:true}});
+  await f.mount(template.id,{lead:f.companion('lead'),author:f.companion('author'),reviewer:f.companion('reviewer')});
+  const {card}=await f.finish(await f.run('检查计划传递'));
+  assert.equal(card.status,'passed',card.failureReason);
 });
 
 test('disabling both built-in review flags reveals the author and main chat context',async t=>{

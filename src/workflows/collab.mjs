@@ -242,6 +242,19 @@ const presets={
       role('reviewer_2','复核方 2','Reviewer 2','reviewer','独立复核结果，列出具体差错、证据和待证事项。',{required:false})
     ],links:links('author',['reviewer_1','reviewer_2'],'review'),policy:{maxCalls:6,maxParallel:2,maxDepth:1,isolated:true,blindReview:true},
     result:{synthesizer:'author',includeDissents:true,requireVerdict:true}
+  },
+  // Seats state a goal and a boundary. How to reach it is left to the model.
+  builtin_maker_checker:{
+    name:'调顺手了再收工',nameEn:'Maker & Checker',engine:'review',
+    description:'一个负责做，一个负责验：制作方交付后，由独立的把关方亲自上手检查，没调顺就带着依据打回，继续打磨。可加策划先定标准，也可加一位伙伴专看体验。',
+    descriptionEn:'A Maker–Checker loop: one companion builds, an independent one tries the real result and sends it back with evidence until it holds up. Optionally add a planner to set the bar first, or a second checker for the experience.',
+    roles:[
+      role('planner','策划','Planner','lead','开工前想清楚用户真正想要什么、做到什么程度算好，写成制作与把关共用的参考。只定目标、约束和判断标准，做法留给制作方。不动手制作。',{required:false}),
+      role('maker','制作','Maker','author','把用户想要的东西做出来，调到你自己也满意再交付。做法由你决定。交付时说明成果在哪里、怎么打开或使用，以及还拿不准的地方。收到打回意见后自行判断根因并改好，不认同的意见说明理由。',{accessHint:'workspace'}),
+      role('checker','把关','Checker','reviewer','代表用户判断成果是否真正达到了想要的效果。验收对象是成果本身，不是制作方的说明：亲自运行、使用或查看它，方法由你决定。打回时给出依据，让制作方能看到同样的问题；个人偏好只列为建议，不作为打回理由。关键部分没能实际验证时写明原因，不判通过。只检查，不改动成果。',{accessHint:'workspace'}),
+      role('experience','体验把关','Experience Checker','reviewer','以第一次接触这个成果的人的眼光亲自体验，判断它是否好懂、顺手、完整。明显偏离用户要求或妨碍使用时才打回，并给出依据；其他想法列为建议。只体验，不改动成果。',{required:false,accessHint:'workspace'})
+    ],links:[{from:'planner',to:'maker',action:'delegate'},...links('maker',['checker','experience'],'review')],
+    policy:{maxCalls:10,maxParallel:2,maxDepth:1},result:{synthesizer:'maker',includeDissents:true,requireVerdict:true}
   }
 };
 
@@ -256,11 +269,11 @@ export function isBlindReviewer(role,policy){
 
 export function hidesConversation(role,policy,engine){
   if(engine==='council'&&role.kind==='synthesizer')return false;
-  if(engine==='review'&&role.kind==='author')return role.visibility==='isolated';
+  if(engine==='review'&&role.kind!=='reviewer')return role.visibility==='isolated';
   return policy.isolated||role.visibility==='isolated'||isBlindReviewer(role,policy);
 }
 
-export function collaborationPrompt({role,step,companion,collab,request,history,upstream=[],issues=[],caller='',blind=false,continued=false,projection='',peerReport=''}){
+export function collaborationPrompt({role,step,companion,collab,request,history,upstream=[],issues=[],caller='',blind=false,continued=false,projection='',peerReport='',plan=''}){
   const evidence=blind?upstream.map(item=>item.output).join('\n\n'):prompts.upstream(upstream);
   const opening=[
     `## 协作「${collab.name}」\n你在本次协作中的位置是「${role.name}」。\n${role.prompt}${continued?'\n本轮续用同一工位，保留上一轮上下文与操作记录。':''}`,
@@ -268,6 +281,7 @@ export function collaborationPrompt({role,step,companion,collab,request,history,
     continued?'':`## 用户的本次要求\n${request}`,
     !continued&&projection?projection:'',
     !continued&&history?`## 对话近况\n${history}`:'',
+    plan&&!continued?`## 开工前定下的目标与标准\n${clip(plan,12000)}\n\n供参考。与用户的本次要求不一致时，以用户为准。`:'',
     blind&&evidence?`## 待复核产出\n${evidence}`:evidence,
     blind&&evidence?'复核意见会匿名转交给产出方。请勿在答复中写出自己的伙伴名、模型名或复核席编号。':''
   ];
@@ -275,7 +289,7 @@ export function collaborationPrompt({role,step,companion,collab,request,history,
     collab.engine==='council'&&role.kind==='synthesizer'?
       '综合定稿必须分别写出「核心共识」「关键分歧与少数派理由」「未解风险与建议」。依据初稿与可用互评独立判断，平均排名仅供参考。':'',
     issues.length?`## ${role.kind==='author'?'上一轮驳回意见':'未完成的席位'}\n${issues.join('\n\n')}`:'',
-    collab.result.synthesizer===role.id||['lead','synthesizer'].includes(role.kind)
+    collab.result.synthesizer===role.id||role.kind==='synthesizer'||role.kind==='lead'&&collab.engine!=='review'
       ?`## 收口\n根据可用产出给用户完整答复。${collab.result.includeDissents?'明确列出分歧及依据。':''}${collab.result.requireVerdict?'标明验收结论和待证项。':''}`:'',
     prompts.requirements(step,companion)
   ];

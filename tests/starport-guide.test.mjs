@@ -111,7 +111,7 @@ test('a plain question can read the guide in every mode without gaining launch t
     const turn=seen[count];
     assert.ok(turn.names.includes(GUIDE_TOOL),mode);
     assert.ok(!turn.names.includes('starport_collaboration_run'),mode);
-    assert.match(turn.guide.mode,new RegExp(label));assert.equal(turn.guide.architectures.length,5);
+    assert.match(turn.guide.mode,new RegExp(label));assert.equal(turn.guide.architectures.length,6);
     assert.match(turn.guide.launch,/不代表获准启动/);
   }
   assert.match(seen[0].toolInstructions,/先用 starport_guide 查星港指南/);

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 const pdfjs = 'public/vendor/pdfjs/';
 const citationPdfjs = 'src/citation-check/ui/pdfjs/';
 const sharedTeX = ['src/latex/build.mjs', 'src/latex/project.mjs', 'src/latex/inputs.mjs'];
-// The desktop drivers belong to QuietUse, which ships on its own.
-const standalone = 'src/computer-use/';
+// Files of the retired Computer Use plugin, still found in older releases.
+const retired = 'src/computer-use/';
 
 const plugins = [
   {
@@ -42,7 +42,7 @@ const plugins = [
 ].map(plugin => ({ ...plugin, entry: 'src/plugins/' + plugin.id + '.mjs' }));
 
 export function isOptionalFile(relativePath) {
-  return relativePath.startsWith(standalone) || plugins.some(({ entry, paths }) => relativePath === entry || paths.some(path =>
+  return relativePath.startsWith(retired) || plugins.some(({ entry, paths }) => relativePath === entry || paths.some(path =>
     path.endsWith('/') ? relativePath.startsWith(path) : relativePath === path));
 }
 

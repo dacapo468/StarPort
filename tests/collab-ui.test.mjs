@@ -364,19 +364,22 @@ for (const language of ['zh', 'en']) {
     const f = fixture({ language, collabMounts: [
       { id: 'council', chatId: 'chat', collabId: 'builtin_council', active: true, assignments, overrides: {} },
       { id: 'review', chatId: 'chat', collabId: 'builtin_review', active: true,
-        assignments: { author: 'a', reviewer_1: 'b' }, overrides: {} }
+        assignments: { author: 'a', reviewer_1: 'b' }, overrides: {} },
+      { id: 'maker', chatId: 'chat', collabId: 'builtin_maker_checker', active: true,
+        assignments: { maker: 'a', checker: 'b' }, overrides: {} }
     ] });
     const translated = translation(f, language);
     await f.W.load();
     f.W.openCollabLibrary();
     const library = withClass(f.dialog(), 'collab-library-flow');
-    assert.equal(library.length, 5);
+    assert.equal(library.length, 6);
     for (const [index, copy] of [
       [0, '默认共享上下文，返工续聊。开启隔离后，每次委派开新工位。'],
       [1, '可选侦察按需调研。可选创作席出设计与样板。可选副脑事前审方案、事后查漏洞。'],
       [2, '协调员派活 → 行动席并行施工与留言板 @ 对表 → 预合并验收后写回'],
       [3, '观点席起草 → 匿名互评 → 主持人综合'],
-      [4, '留空产出方时直接复核已有内容。选两位复核方可并行检查。']
+      [4, '留空产出方时直接复核已有内容。选两位复核方可并行检查。'],
+      [5, '制作 → 上手把关 → 没调顺就打回再调']
     ]) assert.ok(textOf(library[index]).includes(translated(copy)));
     const mount = id => f.W.openCollabMount({ chatId: 'chat', mountId: id });
     const summary = () => textOf(withClass(f.dialog(), 'collab-mount-summary')[0]);
@@ -403,7 +406,16 @@ for (const language of ['zh', 'en']) {
     assert.ok(summary().includes(translated('复核共享上下文')));
     await choose(0, translated('留空，直接复核已有内容'));
     assert.ok(summary().includes(translated('直接复核仍读取主对话近况')));
+    mount('maker');
+    for (const copy of ['上手把关', '没调顺就打回再调']) assert.ok(summary().includes(translated(copy)), copy);
+    assert.ok(!summary().includes(translated('先定目标与标准')));
+    await choose(0, '乙');
+    assert.ok(summary().includes(translated('先定目标与标准')));
     assert.ok(!summary().includes(translated('产出方起草')));
+    // The maker seat is required, so an unfilled dialog must not promise a direct review.
+    f.W.openCollabMount({ chatId: 'chat', collabId: 'builtin_maker_checker' });
+    assert.ok(summary().includes(translated('没调顺就打回再调')));
+    assert.ok(!textOf(f.dialog()).includes(translated('直接复核仍读取主对话近况')));
   });
 
   test(`mount settings filter overrides and show practical guidance in ${language}`, async () => {
@@ -885,7 +897,7 @@ test('composer selects collaboration templates and chat with per-chat persistenc
     trigger.click();
     const [list] = withClass(f.body, 'room-mode-popover');
     const options = walk(list).filter(row => row.getAttribute('role') === 'option');
-    assert.equal(options.length, 7);
+    assert.equal(options.length, 8);
     assert.ok(options.some(row => textOf(row).includes('新建协作架构')));
     assert.doesNotMatch(textOf(list), /常规工作流|备用工作流/);
     options.find(row => textOf(row).includes(name)).click();

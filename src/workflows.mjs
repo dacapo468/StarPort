@@ -2170,7 +2170,7 @@ export class Workflows {
       const prompt=context.mode==='adhoc'?this.adhocPrompt(chat,companion,context,cursor)
         :peerReview?prompts.councilPeerPrompt(context.anonymize(session.request),context.peerEvidence)
         :collab?collaborationPrompt({role,step,companion:isolated&&role.kind!=='panelist'?{...companion,persona:''}:companion,collab:session.template,request:session.request,
-          peerReport:context.peerReport,
+          peerReport:context.peerReport,plan:context.plan,
           history:!isolated||context.directReview?session.history:'',upstream:context.upstream,issues:context.issues,caller:context.callerName,blind,continued:continuing,projection})
         :context.mode==='call'?this.callPrompt(chat,companion,step,context,run)
         :exam?prompts.examPrompt({companion,instruction:context.exam.instruction,seat:step.seat.dir,knowledge:step.seat.knowledge})

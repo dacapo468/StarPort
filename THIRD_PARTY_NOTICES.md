@@ -60,12 +60,6 @@ All 117 OGG files are StarPort NumPy synthesis and licensed under MIT. The [per-
 
 All third-party AI CLIs, desktop apps, SDKs, models, and subscription services (including Codex, Claude Code, Antigravity, DeepSeek, Ollama, Gemini, Qwen, Kimi, GLM, MiniMax, Hunyuan, and Grok) remain separate software/services governed by their respective providers' terms. StarPort runs locally against tools installed and signed in by the user, does not redistribute provider credentials, and is not affiliated with or endorsed by any AI vendor.
 
-## 7. Optional Windows computer control
-
-[QuietUse](apps/background-agent/README.md), a separate MCP server in this repository, can dynamically load [MaaFramework 6.0.0 for Windows x64](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0), distributed by its authors under the [GNU Lesser General Public License v3.0](https://github.com/MaaXYZ/MaaFramework/blob/v6.0.0/LICENSE.md). See the [corresponding upstream source](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0) and [LGPL and GPL license texts](src/computer-use/licenses/LGPL-3.0-only.txt). QuietUse downloads unmodified runtime files directly from upstream on request and saves the license next to them. Third-party libraries included in that download retain their respective licenses.
-
-You may use a modified, ABI-compatible 6.x build by setting `STARPORT_MAA_DIR` to its DLL directory before launching QuietUse. StarPort imposes no restrictions on modifying the library or reverse engineering the combined work to debug such modifications.
-
-## 8. Optional dictation downloads
+## 7. Optional dictation downloads
 
 Offline dictation downloads [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and the [X-ASR model](https://github.com/Gilgamesh-J/X-ASR) on request. Both projects use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The native runtime includes [ONNX Runtime](https://github.com/microsoft/onnxruntime) under its [MIT license](https://github.com/microsoft/onnxruntime/blob/main/LICENSE). Third-party components retain their upstream terms. The StarPort installer contains the plugin code and pinned download metadata. The model and native speech runtime are separate downloads.

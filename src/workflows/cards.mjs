@@ -11,7 +11,8 @@ const stepVerdict=step=>step.verdict?` · 验收 ${verdictLabel[step.verdict]||s
 const BUILTIN_ROLE_EN={
   '艾尔文 · 规划与验收':'Erwin · Plan & Review','里维 · 精准执行':'Levi · Execute',
   '总指挥':'Commander','侦察与调研':'Scout & Research','核心执行':'Builder','副脑 · 方案审计与漏洞排查':'Second Brain · Audit & Flaw Check',
-  '协调员':'Coordinator','独立验收':'Independent Verifier','主持人 · 综合':'Host · Synthesize','产出方':'Author'
+  '协调员':'Coordinator','独立验收':'Independent Verifier','主持人 · 综合':'Host · Synthesize','产出方':'Author',
+  '策划':'Planner','制作':'Maker','把关':'Checker','体验把关':'Experience Checker'
 };
 function roleLabel(value,lang='zh'){
   if(lang!=='en'||!value)return value;
